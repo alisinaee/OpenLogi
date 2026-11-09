@@ -243,6 +243,11 @@ impl SwitcherLayout {
                         Some(ViewEntry::App(app_entry(id, sources)))
                     }
                     TileContent::Action(entry) => Some(ViewEntry::Action(entry.clone())),
+                    // The designer keeps a banned app's tile in place, so tile
+                    // indices stay aligned with the stage's geometry.
+                    TileContent::App(_) if scope == ViewScope::Designer => {
+                        Some(ViewEntry::EmptySlot)
+                    }
                     TileContent::App(_) | TileContent::Slot => None,
                 })
                 .collect();

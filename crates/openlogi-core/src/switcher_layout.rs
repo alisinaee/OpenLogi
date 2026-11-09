@@ -340,6 +340,9 @@ pub enum LayoutError {
     /// No free cell is left in the row.
     #[error("no free cell in this row")]
     NoFreeCell,
+    /// Pushed tiles have no room left, even with the row at its tallest.
+    #[error("no room for the tiles in this row")]
+    NoRoom,
 }
 
 /// Logical-pixel rectangle, top-left origin.

@@ -2,8 +2,8 @@
 //! then replaces the layout, so a rejected edit changes nothing.
 
 use super::{
-    CellSize, Fill, LayoutError, MAX_NAME_CHARS, Membership, Row, RowKind, SwitcherLayout, Tile,
-    TileContent, Visibility,
+    CellSize, Fill, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership, Row, RowKind,
+    SwitcherLayout, Tile, TileContent, Visibility, tiles_overlap,
 };
 
 impl SwitcherLayout {
@@ -285,10 +285,12 @@ impl SwitcherLayout {
         h: u8,
     ) -> Result<(), LayoutError> {
         self.transact(|layout| {
-            let tile = tile_mut(layout, row_id, index)?;
+            let columns = layout.columns;
+            let row = row_mut(layout, row_id)?;
+            let tile = row.tiles.get_mut(index).ok_or(LayoutError::UnknownTile)?;
             tile.w = w;
             tile.h = h;
-            Ok(())
+            reflow(row, columns, index)
         })
     }
 
@@ -392,4 +394,65 @@ fn set_member(list: &mut Vec<String>, app: &str, membership: Membership) {
         }
         Membership::Unlisted => list.retain(|id| id != app),
     }
+}
+
+/// Make room for the tile at `anchor`, which has just changed size. The anchor
+/// stays put. Tiles that now overlap it, and tiles after it in reading order,
+/// slide to the next free spot in reading order and may wrap to a new line. The
+/// row grows to hold them, up to [`MAX_ROW_HEIGHT`](super::MAX_ROW_HEIGHT).
+/// Only positions change; `row.tiles` keeps its order, so indices stay valid.
+fn reflow(row: &mut Row, columns: u8, anchor: usize) -> Result<(), LayoutError> {
+    let span = |tile: &Tile| (tile.line, tile.col);
+    let anchor_tile = row.tiles[anchor].clone();
+    // The anchor is fixed, and so is any earlier tile that does not overlap it.
+    let mut fixed: Vec<Tile> = Vec::new();
+    let mut moving: Vec<(usize, Tile)> = Vec::new();
+    for (index, tile) in row.tiles.iter().enumerate() {
+        let earlier = span(tile) < span(&anchor_tile);
+        if index == anchor || (earlier && !tiles_overlap(tile, &anchor_tile)) {
+            fixed.push(tile.clone());
+        } else {
+            moving.push((index, tile.clone()));
+        }
+    }
+    moving.sort_by_key(|(index, tile)| (span(tile), *index));
+
+    let mut placed = fixed;
+    let mut positions: Vec<(usize, Tile)> = Vec::new();
+    for (index, tile) in moving {
+        let spot = (tile.line..MAX_ROW_HEIGHT)
+            .flat_map(|line| (0..columns).map(move |col| (line, col)))
+            .filter(|&(line, col)| {
+                u32::from(line) + u32::from(tile.h) <= u32::from(MAX_ROW_HEIGHT)
+                    && u32::from(col) + u32::from(tile.w) <= u32::from(columns)
+            })
+            .find(|&(line, col)| {
+                let candidate = Tile {
+                    col,
+                    line,
+                    ..tile.clone()
+                };
+                !placed.iter().any(|other| tiles_overlap(other, &candidate))
+            })
+            .ok_or(LayoutError::NoRoom)?;
+        let moved = Tile {
+            line: spot.0,
+            col: spot.1,
+            ..tile
+        };
+        placed.push(moved.clone());
+        positions.push((index, moved));
+    }
+    for (index, moved) in positions {
+        row.tiles[index].line = moved.line;
+        row.tiles[index].col = moved.col;
+    }
+    let lowest = row
+        .tiles
+        .iter()
+        .map(|tile| tile.line + tile.h)
+        .max()
+        .unwrap_or(0);
+    row.height = row.height.max(lowest).min(MAX_ROW_HEIGHT);
+    Ok(())
 }

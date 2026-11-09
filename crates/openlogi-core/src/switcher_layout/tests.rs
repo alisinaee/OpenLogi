@@ -354,3 +354,70 @@ fn a_row_cannot_shrink_below_its_lowest_tile() {
     assert_eq!(row.min_height(), 3);
     assert_eq!(layout.rows[0].min_height(), 1);
 }
+
+#[test]
+fn growing_a_tile_pushes_its_neighbour_along() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    layout.place(2, (1, 0), (1, 1), app("com.b")).expect("fits");
+    layout
+        .resize_tile(2, 0, 2, 1)
+        .expect("the neighbour moves out of the way");
+    let row = layout.rows.iter().find(|row| row.id == 2).expect("row");
+    assert_eq!(
+        (row.tiles[0].col, row.tiles[0].line),
+        (0, 0),
+        "the anchor stays put"
+    );
+    assert_eq!(
+        (row.tiles[1].col, row.tiles[1].line),
+        (2, 0),
+        "the neighbour slides right"
+    );
+    assert_eq!(
+        row.tiles[1].content,
+        app("com.b"),
+        "order and content are kept"
+    );
+}
+
+#[test]
+fn a_pushed_tile_wraps_to_the_next_line_and_the_row_grows() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.set_columns(4).expect("fits");
+    layout.place(2, (0, 0), (3, 1), app("com.a")).expect("fits");
+    layout.place(2, (3, 0), (1, 1), app("com.b")).expect("fits");
+    layout.resize_tile(2, 0, 4, 1).expect("the neighbour wraps");
+    let row = layout.rows.iter().find(|row| row.id == 2).expect("row");
+    assert_eq!((row.tiles[1].col, row.tiles[1].line), (0, 1));
+    assert_eq!(row.height, 2);
+}
+
+#[test]
+fn a_resize_with_no_room_leaves_the_layout_unchanged() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.set_columns(4).expect("fits");
+    layout
+        .set_row_height(2, MAX_ROW_HEIGHT)
+        .expect("tallest row");
+    for col in 0..4 {
+        for line in 0..MAX_ROW_HEIGHT {
+            layout
+                .place(2, (col, line), (1, 1), app("com.x"))
+                .expect("a full row");
+        }
+    }
+    let before = layout.clone();
+    assert_eq!(layout.resize_tile(2, 0, 2, 1), Err(LayoutError::NoRoom));
+    assert_eq!(layout, before);
+}
+
+#[test]
+fn reflow_is_stable_on_a_valid_layout() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (2, 1), app("com.a")).expect("fits");
+    layout.place(2, (2, 0), (1, 1), app("com.b")).expect("fits");
+    let before = layout.clone();
+    layout.resize_tile(2, 0, 2, 1).expect("same size");
+    assert_eq!(layout, before);
+}

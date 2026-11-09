@@ -14,6 +14,9 @@ mod stage;
 mod tests;
 mod toolbar;
 
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
 use gpui::{
     App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, Render, SharedString, Size, Styled as _, Subscription, Task, Window, div,
@@ -22,7 +25,7 @@ use gpui::{
 use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::ActionRingEntry;
 use openlogi_core::switcher_layout::{
-    LayoutError, MAX_ROW_HEIGHT, RowKind, SwitcherLayout, SwitcherSources, ViewRow,
+    LayoutError, MAX_ROW_HEIGHT, Rect, RowKind, SwitcherLayout, SwitcherSources, ViewRow,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -82,6 +85,10 @@ pub struct SwitcherDesignerView {
     pub(super) tab: SidebarTab,
     /// The drag in progress on the stage, if any.
     pub(super) gesture: Option<Gesture>,
+    /// Tiles mid-move, keyed by `(row id, index in the row's tiles)`.
+    pub(super) motion: BTreeMap<(u16, usize), Motion>,
+    /// Where each tile was last drawn, to tell when it has moved.
+    targets: BTreeMap<(u16, usize), Rect>,
     focus: FocusHandle,
     appearance_obs: Option<Subscription>,
     _state_obs: Subscription,
@@ -114,6 +121,8 @@ impl SwitcherDesignerView {
             installed: Vec::new(),
             tab: SidebarTab::Apps,
             gesture: None,
+            motion: BTreeMap::new(),
+            targets: BTreeMap::new(),
             focus: cx.focus_handle(),
             appearance_obs: None,
             _state_obs: state_obs,
@@ -146,6 +155,7 @@ impl SwitcherDesignerView {
     ) -> Result<T, LayoutError> {
         let changed_before = self.model.draft().clone();
         let out = self.model.apply(edit)?;
+        self.refresh_motion();
         if *self.model.draft() != changed_before {
             self.save(cx);
         }
@@ -161,6 +171,7 @@ impl SwitcherDesignerView {
             self.model.undo()
         };
         if moved {
+            self.refresh_motion();
             self.save(cx);
             cx.notify();
         }
@@ -198,10 +209,28 @@ impl SwitcherDesignerView {
 
     /// Follow the pointer during a handle drag.
     pub(super) fn drag_to(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
-        if let Some(gesture) = self.gesture {
-            self.gesture = Some(gesture.moved(x, y));
-            cx.notify();
+        let Some(gesture) = self.gesture else {
+            return;
+        };
+        let candidate = gesture.moved(x, y);
+        if candidate != gesture {
+            // Keep the last size the rules accept, so the handle sticks at the limit.
+            let mut probe = self.draft().clone();
+            let accepted = match candidate {
+                Gesture::Tile {
+                    row,
+                    index,
+                    preview,
+                    ..
+                } => probe.resize_tile(row, index, preview.0, preview.1).is_ok(),
+                Gesture::Height { row, preview, .. } => probe.set_row_height(row, preview).is_ok(),
+            };
+            if accepted {
+                self.gesture = Some(candidate);
+                self.refresh_motion();
+            }
         }
+        cx.notify();
     }
 
     /// Commit the drag as one edit: one undo step and one save.
@@ -411,6 +440,112 @@ impl Gesture {
 fn clamp_cells(value: f32, min: u8, max: u8) -> u8 {
     let max = max.max(min);
     value.round().clamp(f32::from(min), f32::from(max)) as u8
+}
+
+/// How long a tile takes to slide to its new place.
+pub(super) const MOTION: Duration = Duration::from_millis(160);
+
+/// One tile sliding from where it was drawn to where it is going.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Motion {
+    pub(super) from: Rect,
+    pub(super) to: Rect,
+    pub(super) start: Instant,
+}
+
+impl SwitcherDesignerView {
+    /// Where every tile of the shown layout is going.
+    fn tile_targets(&self) -> BTreeMap<(u16, usize), Rect> {
+        let layout = self.preview_layout();
+        let geometry = layout.geometry(openlogi_core::switcher_layout::RowFilter::All);
+        geometry
+            .rows
+            .iter()
+            .flat_map(|row| {
+                row.tiles
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, rect)| ((row.id, index), *rect))
+            })
+            .collect()
+    }
+
+    /// Start a slide for every tile whose target changed since it was last drawn.
+    /// Called only when the shown layout changes, never while drawing.
+    pub(super) fn refresh_motion(&mut self) {
+        let now = Instant::now();
+        let next = self.tile_targets();
+        for (key, to) in &next {
+            if let Some(previous) = self.targets.get(key).copied()
+                && previous != *to
+            {
+                let from = self.rect_now(key, now).unwrap_or(previous);
+                self.motion.insert(
+                    *key,
+                    Motion {
+                        from,
+                        to: *to,
+                        start: now,
+                    },
+                );
+            }
+        }
+        self.motion
+            .retain(|_, motion| now.duration_since(motion.start) < MOTION);
+        self.targets = next;
+    }
+
+    /// Where a tile is drawn right now: partway along its slide, or its target.
+    fn rect_now(&self, key: &(u16, usize), now: Instant) -> Option<Rect> {
+        match self.motion.get(key) {
+            Some(motion) => Some(motion.at(now)),
+            None => self.targets.get(key).copied(),
+        }
+    }
+
+    /// Where each tile is drawn now, for every tile of the shown layout.
+    pub(super) fn drawn_rects(&self, now: Instant) -> BTreeMap<(u16, usize), Rect> {
+        self.targets
+            .keys()
+            .filter_map(|key| self.rect_now(key, now).map(|rect| (*key, rect)))
+            .collect()
+    }
+
+    /// Whether any tile is still sliding, so the stage must be redrawn.
+    pub(super) fn is_animating(&self, now: Instant) -> bool {
+        self.motion
+            .values()
+            .any(|motion| now.duration_since(motion.start) < MOTION)
+    }
+}
+
+impl Motion {
+    /// The rectangle partway through the slide, with ease-out motion.
+    fn at(&self, now: Instant) -> Rect {
+        let t =
+            (now.duration_since(self.start).as_secs_f32() / MOTION.as_secs_f32()).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - t).powi(3);
+        Rect {
+            x: lerp(self.from.x, self.to.x, e),
+            y: lerp(self.from.y, self.to.y, e),
+            w: lerp(self.from.w, self.to.w, e),
+            h: lerp(self.from.h, self.to.h, e),
+        }
+    }
+}
+
+/// `a` moved `t` of the way to `b`, rounded to whole logical px.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a blend of two u32 lengths stays in range"
+)]
+fn lerp(a: u32, b: u32, t: f32) -> u32 {
+    let (a, b) = (
+        openlogi_core::switcher_layout::logical_px(a),
+        openlogi_core::switcher_layout::logical_px(b),
+    );
+    (a + (b - a) * t).round() as u32
 }
 
 impl AuxWindow for SwitcherDesignerView {

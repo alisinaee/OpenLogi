@@ -165,8 +165,6 @@ pub struct ActionRingEntry {
 }
 
 impl ActionRingEntry {
-    /// Create a slot with its action-derived icon and label.
-    #[must_use]
     /// The same slot with `label` shown under it, instead of the action's own name.
     #[must_use]
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
