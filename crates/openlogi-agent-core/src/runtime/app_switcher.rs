@@ -53,8 +53,7 @@ impl Overlay {
             port, selection, ..
         } = self;
         let opened = selection.is_none();
-        let selection =
-            selection.get_or_insert_with(|| CanvasSelection::open(port.snapshot()));
+        let selection = selection.get_or_insert_with(|| CanvasSelection::open(port.snapshot()));
         let moved = selection.motion(dx, dy);
         if opened || moved {
             port.show(selection.view());
@@ -66,7 +65,7 @@ impl Overlay {
         self.selection
             .as_ref()?
             .selection()
-            .map(SwitcherTarget::of)
+            .and_then(SwitcherTarget::of)
     }
 
     /// The press was released: take the canvas down, then run the entry the
@@ -130,18 +129,20 @@ impl ActiveHold {
         let watched = Arc::clone(&rows);
         let spawned = thread::Builder::new()
             .name("openlogi-switcher-watchdog".into())
-            .spawn(move || loop {
-                match kicked.recv_timeout(limit) {
-                    // Travel is still arriving: the press is alive, so wait
-                    // another full limit from this movement.
-                    Ok(()) => {}
-                    Err(RecvTimeoutError::Timeout) => {
-                        if end_rows(&watched, Ending::Dismiss) {
-                            warn!(?limit, "app switcher hold never ended — rows taken down");
+            .spawn(move || {
+                loop {
+                    match kicked.recv_timeout(limit) {
+                        // Travel is still arriving: the press is alive, so wait
+                        // another full limit from this movement.
+                        Ok(()) => {}
+                        Err(RecvTimeoutError::Timeout) => {
+                            if end_rows(&watched, Ending::Dismiss) {
+                                warn!(?limit, "app switcher hold never ended — rows taken down");
+                            }
+                            return;
                         }
-                        return;
+                        Err(RecvTimeoutError::Disconnected) => return,
                     }
-                    Err(RecvTimeoutError::Disconnected) => return,
                 }
             });
         if let Err(error) = spawned {

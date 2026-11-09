@@ -436,6 +436,62 @@ fn icon_png(bundle: &str) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 
+/// How long the installed-app catalog is reused before it is read again.
+const CATALOG_TTL: Duration = Duration::from_secs(30);
+
+/// Installed apps' bundle identifiers and bundle paths, read again after
+/// [`CATALOG_TTL`]. Holding it keeps the switcher designer's two-second poll
+/// from re-walking the application folders every time.
+static CATALOG: Mutex<Option<(Instant, HashMap<String, PathBuf>)>> = Mutex::new(None);
+
+/// The bundle path of every installed app, keyed by its bundle identifier.
+fn installed_bundles() -> HashMap<String, PathBuf> {
+    let mut cache = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((read, bundles)) = cache.as_ref()
+        && read.elapsed() < CATALOG_TTL
+    {
+        return bundles.clone();
+    }
+    let bundles: HashMap<String, PathBuf> = appcatalog::applications()
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|app| {
+            let bundle = app.registration.clone();
+            app.identities
+                .into_iter()
+                .filter(|identity| identity.kind() == appcatalog::IdentityKind::MacBundleIdentifier)
+                .map(move |identity| (identity.value().to_owned(), bundle.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    *cache = Some((Instant::now(), bundles.clone()));
+    bundles
+}
+
+/// The icon file of each installed app in `ids`, keyed by app id. An icon that
+/// cannot be drawn within the call's budget is left out, and the next call tries
+/// again. Apps that are not installed are left out too.
+pub(crate) fn app_icons(ids: &[String]) -> BTreeMap<String, String> {
+    let mut icons = BTreeMap::new();
+    let Ok(dir) = openlogi_core::paths::data_dir().map(|dir| dir.join("desktop-icons")) else {
+        return icons;
+    };
+    let bundles = installed_bundles();
+    let deadline = Instant::now() + Duration::from_millis(400);
+    for id in ids {
+        let Some(bundle) = bundles.get(id) else {
+            continue;
+        };
+        let file = dir.join(icon_file_name(id, bundle));
+        let ready = file.exists()
+            || (Instant::now() < deadline && render_icon(&bundle.to_string_lossy(), &file));
+        if ready && let Some(path) = file.to_str() {
+            icons.insert(id.clone(), path.to_owned());
+        }
+    }
+    icons
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

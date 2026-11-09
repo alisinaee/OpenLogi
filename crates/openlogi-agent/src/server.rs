@@ -42,6 +42,8 @@ use crate::pairing::PairingManager;
 // Brings `Listener::accept` into scope for the concrete listener `transport::bind`
 // returns; `as _` keeps it anonymous (method resolution only).
 use interprocess::local_socket::traits::tokio::Listener as _;
+use openlogi_agent_core::switcher::ObservableSwitcher;
+use openlogi_core::switcher_layout::SwitcherSources;
 use openlogi_hook::Hook;
 use tarpc::context::Context;
 use tarpc::server::{BaseChannel, Channel as _};
@@ -632,6 +634,14 @@ impl Agent for AgentServer {
 
     async fn stop_flow_pairing(self, _: Context) {
         self.shared.flow.pairing().stop().await;
+    }
+
+    async fn switcher_sources(self, _: Context, icon_ids: Vec<String>) -> SwitcherSources {
+        // Icon rendering does file I/O and may spend its budget, so it runs off the runtime.
+        let observable = self.observable.clone();
+        tokio::task::spawn_blocking(move || ObservableSwitcher::new(observable).sources(&icon_ids))
+            .await
+            .unwrap_or_default()
     }
 }
 

@@ -358,8 +358,11 @@ fn the_app_switcher_replaces_a_desktop_switch_and_ends_with_its_press() {
 /// An empty canvas, for notices that only need a canvas to post.
 fn empty_canvas() -> openlogi_core::switcher_layout::CanvasView {
     openlogi_core::switcher_layout::CanvasView {
-        canvas: openlogi_core::switcher_layout::Canvas { w: 1040, h: 528 },
-        sections: Vec::new(),
+        w: 1040,
+        h: 528,
+        cell: openlogi_core::switcher_layout::CellSize::M,
+        labels: openlogi_core::switcher_layout::Visibility::Shown,
+        rows: Vec::new(),
         icons: std::collections::BTreeMap::new(),
         cursor: None,
     }

@@ -40,7 +40,9 @@ struct Posted {
 fn is_switcher(kind: &NoticeKind) -> bool {
     matches!(
         kind,
-        NoticeKind::DesktopSwitch { .. } | NoticeKind::AppSwitcher { .. } | NoticeKind::AppCanvas { .. }
+        NoticeKind::DesktopSwitch { .. }
+            | NoticeKind::AppSwitcher { .. }
+            | NoticeKind::AppCanvas { .. }
     )
 }
 

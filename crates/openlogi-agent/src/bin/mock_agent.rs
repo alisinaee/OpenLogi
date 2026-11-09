@@ -95,6 +95,7 @@ mod flow;
 mod profile;
 
 use control::Fault;
+use openlogi_core::switcher_layout::SwitcherSources;
 use profile::{built_in_profile, parse_profile, unsupported_settings, validate_light_command};
 
 /// Unique ID of the scripted Bolt receiver; Bolt routes are matched against it.
@@ -1593,6 +1594,10 @@ impl Agent for MockAgent {
 
     async fn stop_flow_pairing(self, _: Context) {
         self.stop_flow().await;
+    }
+
+    async fn switcher_sources(self, _: Context, _icon_ids: Vec<String>) -> SwitcherSources {
+        SwitcherSources::sample()
     }
 }
 

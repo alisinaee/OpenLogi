@@ -494,6 +494,22 @@ pub fn open_windows() -> (
     }
 }
 
+/// The icon file of each installed app in `ids`, keyed by app id. Apps that
+/// are not installed, or whose icon could not be drawn in time, are left out.
+/// Only macOS draws app icons; elsewhere the map is empty.
+#[must_use]
+pub fn app_icons(ids: &[String]) -> BTreeMap<String, String> {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::app_icons(ids)
+        }
+        _ => {
+            let _ = ids;
+            BTreeMap::new()
+        }
+    }
+}
+
 /// Whether a [`DesktopPosition`] also carries the [`DesktopSchema`] of the
 /// display's desktops. Reading it takes a few milliseconds after the switch is
 /// confirmed and never delays the switch itself; if it overruns its budget the

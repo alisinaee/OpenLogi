@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::binding::ButtonId;
-use openlogi_core::switcher_layout::{CanvasView, SwitcherLayout};
+use openlogi_core::switcher_layout::{CanvasView, SwitcherLayout, SwitcherSources};
 use openlogi_core::switcher_rows::{SwitcherRows, SwitcherWindow};
 
 use super::*;
@@ -22,7 +22,12 @@ fn window_view(ids: &[u32]) -> CanvasView {
             title: String::new(),
         })
         .collect();
-    SwitcherLayout::default_layout().view(&windows, &SwitcherRows::default(), BTreeMap::new())
+    let sources = SwitcherSources {
+        windows,
+        rows: SwitcherRows::default(),
+        icons: BTreeMap::new(),
+    };
+    SwitcherLayout::default_layout().view(&sources)
 }
 
 /// A port that records what the hold shows and takes down, and lists two
@@ -104,7 +109,11 @@ fn travel_draws_the_canvas_and_release_takes_it_down() {
     switchers.start(&token);
 
     switchers.motion(&token, 1, 0);
-    assert_eq!(shown(&port), 1, "the first travel opens and shows the canvas");
+    assert_eq!(
+        shown(&port),
+        1,
+        "the first travel opens and shows the canvas"
+    );
     switchers.motion(&token, TO_SECOND, 0);
     assert_eq!(shown(&port), 2, "moving onto another cell shows it again");
     assert_eq!(hidden(&port), 0, "held while pressed");
@@ -204,7 +213,11 @@ fn a_resting_hold_takes_its_canvas_down_at_the_limit() {
         "a timeout is not a choice, so nothing is activated"
     );
     drop(hold);
-    assert_eq!(hidden(&port), 1, "a retired watchdog does not take it down again");
+    assert_eq!(
+        hidden(&port),
+        1,
+        "a retired watchdog does not take it down again"
+    );
 }
 
 #[test]
@@ -220,5 +233,8 @@ fn ending_before_the_limit_retires_the_watchdog_without_a_second_end() {
         1,
         "a retired watchdog must not take the canvas down again"
     );
-    assert!(activated(&port).is_empty(), "a dropped hold activates nothing");
+    assert!(
+        activated(&port).is_empty(),
+        "a dropped hold activates nothing"
+    );
 }

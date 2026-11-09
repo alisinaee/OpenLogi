@@ -450,6 +450,13 @@ impl Agent for TestAgent {
     async fn stop_flow_pairing(self, _: TarpcContext) {
         unreachable!("profile capture must never pair a computer")
     }
+    async fn switcher_sources(
+        self,
+        _: TarpcContext,
+        _icon_ids: Vec<String>,
+    ) -> openlogi_core::switcher_layout::SwitcherSources {
+        openlogi_core::switcher_layout::SwitcherSources::default()
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,

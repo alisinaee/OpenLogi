@@ -27,7 +27,7 @@ use openlogi_core::hid::{
     PasskeyMethod, PointerSpeed, ReceiverSelector, ReportRate, ReportRateInfo, ScrollWheelMode,
     SidetoneLevel, SmartShiftStatus, WriteError,
 };
-use openlogi_core::switcher_layout::CanvasView;
+use openlogi_core::switcher_layout::{CanvasView, SwitcherSources};
 use openlogi_core::switcher_rows::SwitcherView;
 use serde::{Deserialize, Serialize};
 pub use succession::Identity;
@@ -194,6 +194,9 @@ pub use succession::Identity;
 ///      appended after the original three.
 ///      `NoticeKind::AppCanvas` appended after `AppSwitcher` — the sectioned
 ///      canvas view, [`CanvasView`](openlogi_core::switcher_layout::CanvasView).
+///      The canvas becomes rows of tiles on a pixel-cell grid, and
+///      `switcher_sources` is appended as the last method for the designer's
+///      live preview.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1266,4 +1269,8 @@ pub trait Agent {
     async fn cancel_flow_pairing() -> Result<(), FlowPairingCommandError>;
     /// Close pairing, cancelling an attempt in progress.
     async fn stop_flow_pairing();
+    /// What the app switcher designer fills its preview from: the open windows,
+    /// the app rows, and the icon file of each app named in `icon_ids` that is
+    /// installed. Appended last so older clients keep their method numbers.
+    async fn switcher_sources(icon_ids: Vec<String>) -> SwitcherSources;
 }

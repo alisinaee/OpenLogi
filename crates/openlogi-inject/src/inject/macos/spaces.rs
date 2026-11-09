@@ -1153,7 +1153,7 @@ fn number(info: &Dictionary, key: &'static str) -> Option<u64> {
 }
 
 mod schema;
-pub(crate) use schema::open_windows;
+pub(crate) use schema::{app_icons, open_windows};
 
 #[cfg(test)]
 mod tests;

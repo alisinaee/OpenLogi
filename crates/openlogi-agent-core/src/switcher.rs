@@ -8,7 +8,9 @@
 use std::sync::Arc;
 
 use openlogi_core::binding::{Action, ActionRingEntry};
-use openlogi_core::switcher_layout::{CanvasView, SwitcherLayout, ViewEntry};
+use openlogi_core::switcher_layout::{
+    CanvasView, CellSize, SwitcherLayout, SwitcherSources, TileContent, ViewEntry, Visibility,
+};
 use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRowRules};
 
 use crate::observable::ObservableState;
@@ -73,19 +75,20 @@ pub enum SwitcherTarget {
 }
 
 impl SwitcherTarget {
-    /// The target of the cell's entry, or `None` for an empty selection.
+    /// The target of the tile's entry, or `None` for a slot with nothing in it.
     #[must_use]
-    pub fn of(entry: &ViewEntry) -> Self {
+    pub fn of(entry: &ViewEntry) -> Option<Self> {
         match entry {
-            ViewEntry::Window(window) => Self::Window {
+            ViewEntry::Window(window) => Some(Self::Window {
                 pid: window.pid,
                 id: window.id,
-            },
-            ViewEntry::App(app) => Self::App {
+            }),
+            ViewEntry::App(app) => Some(Self::App {
                 id: app.app.id.clone(),
                 activation: app.activation(),
-            },
-            ViewEntry::Action(entry) => Self::Action(entry.clone()),
+            }),
+            ViewEntry::Action(entry) => Some(Self::Action(entry.clone())),
+            ViewEntry::EmptySlot => None,
         }
     }
 
@@ -107,8 +110,11 @@ pub struct NoSwitcherOverlay;
 impl SwitcherPort for NoSwitcherOverlay {
     fn snapshot(&self) -> CanvasView {
         CanvasView {
-            canvas: openlogi_core::switcher_layout::Canvas { w: 0, h: 0 },
-            sections: Vec::new(),
+            w: 0,
+            h: 0,
+            cell: CellSize::default(),
+            labels: Visibility::Shown,
+            rows: Vec::new(),
             icons: std::collections::BTreeMap::new(),
             cursor: None,
         }
@@ -135,21 +141,68 @@ impl ObservableSwitcher {
     }
 }
 
-impl SwitcherPort for ObservableSwitcher {
-    fn snapshot(&self) -> CanvasView {
-        let (mut windows, icons) = openlogi_inject::open_windows();
+impl ObservableSwitcher {
+    /// What the switcher's views are filled from, read now: the open windows,
+    /// the app rows and the icon file of each app they name. Icons are drawn
+    /// for the apps of the rows, the layout's list tiles and `extra_icon_ids`,
+    /// within a short budget; an icon not ready yet is left out.
+    #[must_use]
+    pub fn sources(&self, extra_icon_ids: &[String]) -> SwitcherSources {
+        let (windows, mut icons) = openlogi_inject::open_windows();
         // An app with a window is running; the rows only ever ask that.
         let running: Vec<String> = windows.iter().map(|w| w.app.id.clone()).collect();
-        self.observable.read_switcher(|inputs| {
-            windows.retain(|w| inputs.rules.admits(openlogi_core::switcher_rows::SwitcherRow::Windows, &w.app.id));
+        let (windows, rows, listed) = self.observable.read_switcher(|inputs| {
+            let mut windows = windows;
+            windows.retain(|w| {
+                inputs.rules.admits(
+                    openlogi_core::switcher_rows::SwitcherRow::Windows,
+                    &w.app.id,
+                )
+            });
             let rows = inputs.usage.rows(
                 &inputs.rules,
                 &inputs.pinned,
                 &running,
                 inputs.frontmost.as_deref(),
             );
-            inputs.layout.view(&windows, &rows, icons)
-        })
+            let listed: Vec<String> = inputs
+                .layout
+                .rows
+                .iter()
+                .flat_map(|row| row.tiles.iter())
+                .filter_map(|tile| match &tile.content {
+                    TileContent::App(id) => Some(id.clone()),
+                    TileContent::Slot | TileContent::Action(_) => None,
+                })
+                .collect();
+            (windows, rows, listed)
+        });
+        let wanted: std::collections::BTreeSet<String> = rows
+            .pinned
+            .iter()
+            .chain(&rows.recent)
+            .chain(&rows.most_used)
+            .map(|app| app.app.id.clone())
+            .chain(listed)
+            .chain(extra_icon_ids.iter().cloned())
+            .filter(|id| !icons.contains_key(id))
+            .collect();
+        let missing: Vec<String> = wanted.into_iter().collect();
+        icons.extend(openlogi_inject::app_icons(&missing));
+        SwitcherSources {
+            windows,
+            rows,
+            icons,
+        }
+    }
+}
+
+impl SwitcherPort for ObservableSwitcher {
+    fn snapshot(&self) -> CanvasView {
+        let layout = self
+            .observable
+            .read_switcher(|inputs| inputs.layout.clone());
+        layout.view(&self.sources(&[]))
     }
 
     fn show(&self, view: &CanvasView) {

@@ -525,6 +525,11 @@ fn notices() {
         },
         "05010b0201075403612e6202414200000000000100010000",
     );
+}
+
+/// The app switcher canvas, and the sources the designer previews from.
+#[test]
+fn switcher_canvas() {
     assert_wire(
         &NoticeObservation {
             generation: 6,
@@ -532,8 +537,11 @@ fn notices() {
                 id: 12,
                 kind: NoticeKind::AppCanvas {
                     view: openlogi_core::switcher_layout::CanvasView {
-                        canvas: openlogi_core::switcher_layout::Canvas { w: 1040, h: 528 },
-                        sections: Vec::new(),
+                        w: 1040,
+                        h: 528,
+                        cell: openlogi_core::switcher_layout::CellSize::M,
+                        labels: openlogi_core::switcher_layout::Visibility::Shown,
+                        rows: Vec::new(),
                         icons: BTreeMap::new(),
                         cursor: None,
                     },
@@ -541,7 +549,11 @@ fn notices() {
             }],
             language: None,
         },
-        "06010c03fb1004fb100200000000",
+        "06010c03fb1004fb1002020000000000",
+    );
+    assert_wire(
+        &openlogi_core::switcher_layout::SwitcherSources::default(),
+        "0000000000",
     );
 }
 
