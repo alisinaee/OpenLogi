@@ -500,25 +500,9 @@ impl SwitcherDesignerView {
             Some(Gesture::Height { row, preview, .. }) => {
                 let _ = layout.set_row_height(row, preview);
             }
-            Some(Gesture::Move {
-                from_row,
-                index,
-                target: Some((row, col, line)),
-                dragging: true,
-                ..
-            }) => {
-                let _ = layout.move_tile(from_row, index, row, (col, line));
-            }
-            Some(Gesture::Item {
-                target: Some((row, col, line)),
-                dragging: true,
-                ..
-            }) => {
-                if let Some(content) = &self.dragged_item {
-                    let _ = layout.drop_tile(row, (col, line), content.clone());
-                }
-            }
-            Some(Gesture::Item { .. } | Gesture::Move { .. }) | None => {}
+            // A move or a drop shows a ghost at its target and reflows only on release,
+            // so the tiles under the pointer stay still while it is aimed.
+            Some(Gesture::Move { .. } | Gesture::Item { .. }) | None => {}
         }
         layout
     }

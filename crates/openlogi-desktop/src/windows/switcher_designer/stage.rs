@@ -52,6 +52,54 @@ pub(super) fn overlay_fit(layout: &SwitcherLayout, cx: &gpui::App) -> Fit {
     fit(geometry.w, geometry.h, usable_w, usable_h)
 }
 
+/// The ghost of a tile being dragged: where it would land if released now.
+fn ghost_layer(
+    view: &SwitcherDesignerView,
+    layout: &SwitcherLayout,
+    geometry: &Geometry,
+    scale: f32,
+) -> Option<gpui::AnyElement> {
+    let (row, col, line, size) = match view.gesture? {
+        Gesture::Move {
+            size,
+            target: Some((row, col, line)),
+            dragging: true,
+            ..
+        } => (row, col, line, size),
+        Gesture::Item {
+            target: Some((row, col, line)),
+            dragging: true,
+            ..
+        } => (row, col, line, (1, 1)),
+        _ => return None,
+    };
+    let body = geometry
+        .rows
+        .iter()
+        .find(|candidate| candidate.id == row)?
+        .body;
+    let (cell, gap) = (layout.cell.px(), layout.cell.gap());
+    let step = cell + gap;
+    let span = |count: u8| u32::from(count) * cell + u32::from(count.saturating_sub(1)) * gap;
+    let (x, y) = (
+        body.x + u32::from(col) * step,
+        body.y + u32::from(line) * step,
+    );
+    Some(
+        div()
+            .absolute()
+            .left(px(logical_px(x) * scale))
+            .top(px(logical_px(y) * scale))
+            .w(px(logical_px(span(size.0)) * scale))
+            .h(px(logical_px(span(size.1)) * scale))
+            .rounded(px(10.0 * scale.max(0.5)))
+            .border_2()
+            .border_color(theme::accent())
+            .bg(theme::accent_tint())
+            .into_any_element(),
+    )
+}
+
 /// The stage element: the overlay, its editing layer, and the state hints.
 #[expect(
     clippy::ignored_unit_patterns,
@@ -128,6 +176,9 @@ pub(super) fn stage(
         .child(card);
     for layer in layers {
         stage = stage.child(layer);
+    }
+    if let Some(ghost) = ghost_layer(view, layout, &geometry, scale) {
+        stage = stage.child(ghost);
     }
 
     let fit = overlay_fit(layout, cx);
