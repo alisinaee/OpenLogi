@@ -344,3 +344,13 @@ fn toml_round_trip_keeps_the_layout() {
     let back: SwitcherLayout = toml::from_str(&text).expect("parse");
     assert_eq!(back, layout);
 }
+
+#[test]
+fn a_row_cannot_shrink_below_its_lowest_tile() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.set_row_height(2, 3).expect("fits");
+    layout.place(2, (0, 2), (1, 1), app("com.a")).expect("fits");
+    let row = layout.rows.iter().find(|row| row.id == 2).expect("row");
+    assert_eq!(row.min_height(), 3);
+    assert_eq!(layout.rows[0].min_height(), 1);
+}

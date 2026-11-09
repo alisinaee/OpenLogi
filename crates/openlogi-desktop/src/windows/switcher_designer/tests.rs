@@ -96,3 +96,42 @@ fn undo_drops_a_selection_whose_tile_is_gone() {
     assert!(model.undo());
     assert_eq!(model.selection(), Selection::None);
 }
+
+#[test]
+fn a_tile_resize_stops_at_its_limit() {
+    use super::Gesture;
+    let gesture = Gesture::Tile {
+        row: 1,
+        index: 0,
+        base: (1, 1),
+        preview: (1, 1),
+        max: (3, 2),
+        start: (0.0, 0.0),
+        px_per_cell: 10.0,
+    };
+    let Gesture::Tile { preview, .. } = gesture.moved(100.0, 0.0) else {
+        unreachable!("a tile gesture stays a tile gesture");
+    };
+    assert_eq!(preview, (3, 1), "grows to the limit, never past it");
+}
+
+#[test]
+fn a_row_height_drag_keeps_the_lowest_tile_visible() {
+    use super::Gesture;
+    let gesture = Gesture::Height {
+        row: 2,
+        base: 3,
+        preview: 3,
+        min: 2,
+        start_y: 0.0,
+        px_per_cell: 10.0,
+    };
+    let Gesture::Height { preview, .. } = gesture.moved(0.0, -500.0) else {
+        unreachable!("a height gesture stays a height gesture");
+    };
+    assert_eq!(preview, 2, "never shorter than the lowest tile");
+    let Gesture::Height { preview, .. } = gesture.moved(0.0, 500.0) else {
+        unreachable!("a height gesture stays a height gesture");
+    };
+    assert_eq!(preview, 6, "never taller than the maximum row height");
+}

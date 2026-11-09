@@ -1,20 +1,27 @@
 //! The stage: the overlay drawn at the layout's own size, with an editing layer
-//! on top. Every rectangle comes from the layout's geometry; this file only
-//! scales it and adds the selection outlines and the drop targets.
+//! on top. Every rectangle comes from the layout's geometry; this file scales
+//! it and adds the grid guides, handles, row controls and context menus.
 
 use gpui::{
-    Context, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Styled as _, Window, div, px,
+    Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    v_flex,
+};
 use openlogi_core::switcher_layout::{
-    Fit, Geometry, Rect, RowFilter, RowKind, SwitcherLayout, fit, logical_px,
+    Fit, Geometry, MAX_ROW_HEIGHT, MAX_TILE_SPAN, Membership, Rect, Row, RowFilter, RowKind,
+    SwitcherLayout, Tile, TileContent, Visibility, fit, logical_px,
 };
 use openlogi_ui::switcher_card::canvas_card;
 
 use super::model::Selection;
 use super::sidebar::{DraggedAction, DraggedApp};
-use super::{SwitcherDesignerView, row_title};
+use super::{Gesture, SwitcherDesignerView, row_title};
 use crate::ui::theme;
 
 /// Room kept free around the overlay on the stage, in drawn px.
@@ -23,6 +30,8 @@ const MARGIN: f32 = 60.0;
 const TOOLBAR_H: f32 = 52.0;
 /// Width of the sidebar, which the stage fits beside.
 const SIDEBAR_W: f32 = 320.0;
+/// Sizes offered in a tile's context menu, as `(columns, rows)`.
+const TILE_SIZES: [(u8, u8); 6] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 2)];
 
 /// The overlay's usable area on the window's display, in logical px.
 pub(super) fn usable(cx: &gpui::App) -> (f32, f32) {
@@ -48,7 +57,8 @@ pub(super) fn stage(
     cx: &mut Context<SwitcherDesignerView>,
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
-    let layout = view.draft();
+    let shown = view.preview_layout();
+    let layout = &shown;
     let geometry = layout.geometry(RowFilter::All);
     let overlay = layout.view_for_designer(&view.sources);
     let viewport = window.viewport_size();
@@ -58,13 +68,14 @@ pub(super) fn stage(
         .min(avail_h / logical_px(geometry.h))
         .min(1.0);
     let at = |v: u32| logical_px(v) * scale;
-    let selection = view.model.selection();
+    let layers = row_layers(layout, &geometry, view.model.selection(), scale, cx);
 
-    let layers = row_layers(layout, &geometry, selection, scale, cx);
     let card = canvas_card(&overlay, scale, &row_title);
-    let width = at(geometry.w);
-    let height = at(geometry.h);
-    let mut stage = div().relative().w(px(width)).h(px(height)).child(card);
+    let mut stage = div()
+        .relative()
+        .w(px(at(geometry.w)))
+        .h(px(at(geometry.h)))
+        .child(card);
     for layer in layers {
         stage = stage.child(layer);
     }
@@ -76,6 +87,13 @@ pub(super) fn stage(
         .items_center()
         .justify_center()
         .bg(pal.page)
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            this.drag_to(f32::from(event.position.x), f32::from(event.position.y), cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.finish_gesture(cx)),
+        )
         .child(stage);
     if !view.live {
         root = root.child(
@@ -102,7 +120,8 @@ pub(super) fn stage(
     root
 }
 
-/// The editing layer of every row: drop targets, empty-list hints, row titles and tile hit areas.
+/// Everything the editing layer draws, row by row: guides, drop targets, row
+/// controls, tile hit areas and height handles.
 fn row_layers(
     layout: &SwitcherLayout,
     geometry: &Geometry,
@@ -111,12 +130,34 @@ fn row_layers(
     cx: &mut Context<SwitcherDesignerView>,
 ) -> Vec<gpui::AnyElement> {
     let pal = theme::palette(cx);
+    let weak = cx.entity().downgrade();
     let at = |v: u32| logical_px(v) * scale;
+    let step = layout.cell.px() + layout.cell.gap();
+    let px_per_cell = scale * logical_px(step);
     let mut layers: Vec<gpui::AnyElement> = Vec::new();
     for (row, rows) in layout.rows.iter().zip(geometry.rows.iter()) {
         let row_id = row.id;
         let body = rows.body;
-        // Drop target for apps: a list row takes an app dropped on its body.
+        // Figma-style guides: one outline per cell of the row's body.
+        for line in 0..row.height {
+            for col in 0..layout.columns {
+                let x = body.x + u32::from(col) * step;
+                let y = body.y + u32::from(line) * step;
+                layers.push(
+                    div()
+                        .absolute()
+                        .left(px(at(x)))
+                        .top(px(at(y)))
+                        .w(px(at(layout.cell.px())))
+                        .h(px(at(layout.cell.px())))
+                        .rounded(px(6.0 * scale.max(0.5)))
+                        .border_1()
+                        .border_color(gpui::white().opacity(0.14))
+                        .into_any_element(),
+                );
+            }
+        }
+        // Lists take apps and actions dropped on their body.
         if row.kind == RowKind::List {
             layers.push(
                 div()
@@ -155,87 +196,391 @@ fn row_layers(
                 );
             }
         }
-        // Row title: selects the row.
-        if let Some(title) = rows.title {
+        // A hidden row is veiled, but its tiles stay editable.
+        if !row.enabled {
             layers.push(
-                div()
+                h_flex()
+                    .absolute()
+                    .left(px(at(body.x)))
+                    .top(px(at(body.y)))
+                    .w(px(at(body.w)))
+                    .h(px(at(body.h)))
+                    .justify_center()
+                    .items_center()
+                    .bg(pal.page.opacity(0.6))
+                    .rounded(px(10.0 * scale.max(0.5)))
+                    .text_size(px(11.0))
+                    .text_color(pal.text_muted)
+                    .child(tr!("switcher_designer.hidden").to_string())
+                    .into_any_element(),
+            );
+        }
+        // Row title: selects the row, right-click opens the row menu, and a
+        // button on the right shows or hides it.
+        if let Some(title) = rows.title {
+            let row_info = RowInfo::of(row);
+            let enabled = row.enabled;
+            layers.push(
+                h_flex()
+                    .id(gpui::ElementId::Name(format!("row-title-{row_id}").into()))
                     .absolute()
                     .left(px(at(title.x)))
                     .top(px(at(title.y)))
                     .w(px(at(title.w)))
                     .h(px(at(title.h)))
                     .cursor_pointer()
-                    .when_selected_row(selection, row_id)
+                    .when(selection == Selection::Row(row_id), |this| {
+                        this.text_color(theme::accent())
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             this.select(Selection::Row(row_id), cx);
                         }),
                     )
+                    .context_menu(row_menu(weak.clone(), row_info))
+                    .child(div().flex_1().child(""))
+                    .child(
+                        div().pr_1().child(
+                            Button::new(gpui::ElementId::Name(
+                                format!("row-toggle-{row_id}").into(),
+                            ))
+                            .small()
+                            .ghost()
+                            .label(if row.enabled {
+                                tr!("switcher_designer.hide_row").to_string()
+                            } else {
+                                tr!("switcher_designer.show_row").to_string()
+                            })
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let next = if enabled {
+                                        Visibility::Hidden
+                                    } else {
+                                        Visibility::Shown
+                                    };
+                                    let _ = this
+                                        .edit(cx, |layout| layout.set_row_enabled(row_id, next));
+                                },
+                            )),
+                        ),
+                    )
                     .into_any_element(),
             );
         }
-        // Tiles: the first `row.tiles.len()` are the row's own, the rest are fill slots.
+        // Tiles: the first `row.tiles.len()` are the row's own; the rest are fill slots.
         for (index, rect) in rows.tiles.iter().enumerate() {
-            if index < row.tiles.len() {
+            if let Some(tile) = row.tiles.get(index) {
+                let max = (
+                    MAX_TILE_SPAN.min(layout.columns.saturating_sub(tile.col)),
+                    MAX_TILE_SPAN.min(row.height.saturating_sub(tile.line)),
+                );
                 layers.push(tile_hit(
-                    *rect,
-                    scale,
-                    Selection::Tile(row_id, index),
-                    selection,
+                    TileHit {
+                        rect: *rect,
+                        scale,
+                        px_per_cell,
+                        row_id,
+                        index,
+                        tile,
+                        max,
+                        selected: selection == Selection::Tile(row_id, index),
+                    },
+                    weak.clone(),
                     cx,
                 ));
             }
         }
+        // Bottom edge handle: drag to change the row's height.
+        let handle_y = at(body.y + body.h) - 4.0;
+        let row_base = row.height;
+        let row_min = row.min_height();
+        layers.push(
+            div()
+                .absolute()
+                .left(px(at(body.x)))
+                .top(px(handle_y))
+                .w(px(at(body.w)))
+                .h(px(8.0))
+                .cursor_row_resize()
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(at(body.w) / 2.0 - 16.0))
+                        .top(px(2.0))
+                        .w(px(32.0))
+                        .h(px(3.0))
+                        .rounded(px(2.0))
+                        .bg(theme::accent().opacity(0.5)),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.begin_gesture(
+                            Gesture::Height {
+                                row: row_id,
+                                base: row_base,
+                                preview: row_base,
+                                min: row_min,
+                                start_y: f32::from(event.position.y),
+                                px_per_cell,
+                            },
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                )
+                .into_any_element(),
+        );
     }
     layers
 }
 
-/// The hit area of one of the row's own tiles, outlined when selected.
-fn tile_hit(
+/// What a tile's hit area needs to draw and to edit it.
+struct TileHit<'a> {
     rect: Rect,
     scale: f32,
-    target: Selection,
-    selection: Selection,
+    px_per_cell: f32,
+    row_id: u16,
+    index: usize,
+    tile: &'a Tile,
+    /// The largest size the tile can grow to, in cells, from its position.
+    max: (u8, u8),
+    selected: bool,
+}
+
+/// The hit area of one of a row's own tiles: select on click, a corner handle
+/// to resize when selected, and a context menu.
+fn tile_hit(
+    hit: TileHit<'_>,
+    weak: WeakEntity<SwitcherDesignerView>,
     cx: &mut Context<SwitcherDesignerView>,
 ) -> gpui::AnyElement {
-    let selected = selection == target;
-    let accent: Hsla = theme::accent();
+    let pal = theme::palette(cx);
+    let accent = theme::accent();
+    let scale = hit.scale;
+    let width = logical_px(hit.rect.w) * scale;
+    let height = logical_px(hit.rect.h) * scale;
+    let (row_id, index) = (hit.row_id, hit.index);
+    let base = (hit.tile.w, hit.tile.h);
+    let target = Selection::Tile(row_id, index);
     let mut tile = div()
+        .id(gpui::ElementId::Name(
+            format!("tile-{row_id}-{index}").into(),
+        ))
         .absolute()
-        .left(px(logical_px(rect.x) * scale))
-        .top(px(logical_px(rect.y) * scale))
-        .w(px(logical_px(rect.w) * scale))
-        .h(px(logical_px(rect.h) * scale))
+        .left(px(logical_px(hit.rect.x) * scale))
+        .top(px(logical_px(hit.rect.y) * scale))
+        .w(px(width))
+        .h(px(height))
         .cursor_pointer()
         .border_2()
         .rounded(px(10.0 * scale.max(0.5)))
-        .border_color(if selected {
+        .border_color(if hit.selected {
             accent
         } else {
-            Hsla::transparent_black()
+            gpui::transparent_black()
         })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| this.select(target, cx)),
-        );
-    if !selected {
-        tile = tile.hover(|style| style.border_color(accent.opacity(0.5)));
+        )
+        .context_menu(tile_menu(
+            weak.clone(),
+            row_id,
+            index,
+            hit.tile.content.clone(),
+            hit.max,
+        ));
+    if hit.selected {
+        let start_px = (hit.max.0, hit.max.1);
+        tile = tile
+            .child(
+                div()
+                    .absolute()
+                    .left(px(width - 7.0))
+                    .top(px(height - 7.0))
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .rounded(px(3.0))
+                    .border_2()
+                    .border_color(accent)
+                    .bg(gpui::white())
+                    .cursor_nwse_resize()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.begin_gesture(
+                                Gesture::Tile {
+                                    row: row_id,
+                                    index,
+                                    base,
+                                    preview: base,
+                                    max: start_px,
+                                    start: (
+                                        f32::from(event.position.x),
+                                        f32::from(event.position.y),
+                                    ),
+                                    px_per_cell: hit.px_per_cell,
+                                },
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(height + 6.0))
+                    .px_1()
+                    .rounded(px(4.0))
+                    .bg(accent)
+                    .text_size(px(11.0))
+                    .text_color(pal.text_primary)
+                    .child(format!("{}×{}", base.0, base.1)),
+            );
     }
     tile.into_any_element()
 }
 
-/// Extension used by the row-title hit area to outline a selected row.
-trait SelectedRow {
-    fn when_selected_row(self, selection: Selection, row_id: u16) -> Self;
+/// The tile menu: sizes that fit from the tile's position, never show for apps,
+/// and remove.
+fn tile_menu(
+    weak: WeakEntity<SwitcherDesignerView>,
+    row_id: u16,
+    index: usize,
+    content: TileContent,
+    max: (u8, u8),
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |mut menu, _window, _cx| {
+        for (cols, rows) in TILE_SIZES {
+            if cols > max.0 || rows > max.1 {
+                continue;
+            }
+            let weak = weak.clone();
+            menu = menu.item(PopupMenuItem::new(format!("{cols}×{rows}")).on_click(
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ =
+                            this.edit(cx, |layout| layout.resize_tile(row_id, index, cols, rows));
+                    });
+                },
+            ));
+        }
+        if let TileContent::App(app) = &content {
+            let weak = weak.clone();
+            let app = app.clone();
+            menu = menu.item(
+                PopupMenuItem::new(tr!("switcher_designer.never_show").to_string()).on_click(
+                    move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            let _ = this
+                                .edit(cx, |layout| layout.set_never_show(&app, Membership::Listed));
+                        });
+                    },
+                ),
+            );
+        }
+        let weak = weak.clone();
+        menu.item(
+            PopupMenuItem::new(tr!("switcher_designer.remove").to_string()).on_click(
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ = this.edit(cx, |layout| layout.remove_tile(row_id, index));
+                        this.select(Selection::None, cx);
+                    });
+                },
+            ),
+        )
+    }
 }
 
-impl SelectedRow for gpui::Div {
-    fn when_selected_row(self, selection: Selection, row_id: u16) -> Self {
-        if selection == Selection::Row(row_id) {
-            self.text_color(theme::accent())
-        } else {
-            self
+/// What a row's menu needs: its id, visibility, height and limits.
+#[derive(Clone, Copy)]
+struct RowInfo {
+    id: u16,
+    enabled: bool,
+    height: u8,
+    min: u8,
+    list: bool,
+}
+
+impl RowInfo {
+    fn of(row: &Row) -> Self {
+        Self {
+            id: row.id,
+            enabled: row.enabled,
+            height: row.height,
+            min: row.min_height(),
+            list: row.kind == RowKind::List,
         }
+    }
+}
+
+/// The row menu: show or hide, grow or shrink by a cell, and delete.
+fn row_menu(
+    weak: WeakEntity<SwitcherDesignerView>,
+    row: RowInfo,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _window, _cx| {
+        let id = row.id;
+        let weak_toggle = weak.clone();
+        let next = if row.enabled {
+            Visibility::Hidden
+        } else {
+            Visibility::Shown
+        };
+        let label = if row.enabled {
+            tr!("switcher_designer.hide_row").to_string()
+        } else {
+            tr!("switcher_designer.show_row").to_string()
+        };
+        let mut menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            let _ = weak_toggle.update(cx, |this, cx| {
+                let _ = this.edit(cx, |layout| layout.set_row_enabled(id, next));
+            });
+        }));
+        if row.height < MAX_ROW_HEIGHT {
+            let weak_taller = weak.clone();
+            let taller = row.height + 1;
+            menu = menu.item(
+                PopupMenuItem::new(tr!("switcher_designer.taller").to_string()).on_click(
+                    move |_, _, cx| {
+                        let _ = weak_taller.update(cx, |this, cx| {
+                            let _ = this.edit(cx, |layout| layout.set_row_height(id, taller));
+                        });
+                    },
+                ),
+            );
+        }
+        if row.height > row.min {
+            let weak_shorter = weak.clone();
+            let shorter = row.height - 1;
+            menu = menu.item(
+                PopupMenuItem::new(tr!("switcher_designer.shorter").to_string()).on_click(
+                    move |_, _, cx| {
+                        let _ = weak_shorter.update(cx, |this, cx| {
+                            let _ = this.edit(cx, |layout| layout.set_row_height(id, shorter));
+                        });
+                    },
+                ),
+            );
+        }
+        if row.list {
+            let weak_delete = weak.clone();
+            menu = menu.item(
+                PopupMenuItem::new(tr!("switcher_designer.delete_row").to_string()).on_click(
+                    move |_, _, cx| {
+                        let _ = weak_delete.update(cx, |this, cx| {
+                            let _ = this.edit(cx, |layout| layout.remove_row(id));
+                            this.select(Selection::None, cx);
+                        });
+                    },
+                ),
+            );
+        }
+        menu
     }
 }

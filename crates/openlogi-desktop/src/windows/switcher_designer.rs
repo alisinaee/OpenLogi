@@ -22,7 +22,7 @@ use gpui::{
 use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::ActionRingEntry;
 use openlogi_core::switcher_layout::{
-    LayoutError, RowKind, SwitcherLayout, SwitcherSources, ViewRow,
+    LayoutError, MAX_ROW_HEIGHT, RowKind, SwitcherLayout, SwitcherSources, ViewRow,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -80,6 +80,8 @@ pub struct SwitcherDesignerView {
     /// The installed apps, from the system's app catalogue.
     pub(super) installed: Vec<crate::windows::settings::pinned_apps::Installed>,
     pub(super) tab: SidebarTab,
+    /// The drag in progress on the stage, if any.
+    pub(super) gesture: Option<Gesture>,
     focus: FocusHandle,
     appearance_obs: Option<Subscription>,
     _state_obs: Subscription,
@@ -111,6 +113,7 @@ impl SwitcherDesignerView {
             live: false,
             installed: Vec::new(),
             tab: SidebarTab::Apps,
+            gesture: None,
             focus: cx.focus_handle(),
             appearance_obs: None,
             _state_obs: state_obs,
@@ -187,6 +190,74 @@ impl SwitcherDesignerView {
             .collect()
     }
 
+    /// Start a handle drag. The draft changes only when the drag is released.
+    pub(super) fn begin_gesture(&mut self, gesture: Gesture, cx: &mut Context<Self>) {
+        self.gesture = Some(gesture);
+        cx.notify();
+    }
+
+    /// Follow the pointer during a handle drag.
+    pub(super) fn drag_to(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        if let Some(gesture) = self.gesture {
+            self.gesture = Some(gesture.moved(x, y));
+            cx.notify();
+        }
+    }
+
+    /// Commit the drag as one edit: one undo step and one save.
+    pub(super) fn finish_gesture(&mut self, cx: &mut Context<Self>) {
+        let Some(gesture) = self.gesture.take() else {
+            return;
+        };
+        match gesture {
+            Gesture::Tile {
+                row,
+                index,
+                base,
+                preview,
+                ..
+            } if base != preview => {
+                let _ = self.edit(cx, |layout| {
+                    layout.resize_tile(row, index, preview.0, preview.1)
+                });
+            }
+            Gesture::Height {
+                row, base, preview, ..
+            } if base != preview => {
+                let _ = self.edit(cx, |layout| layout.set_row_height(row, preview));
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Drop the drag in progress, changing nothing.
+    pub(super) fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
+        self.gesture = None;
+        cx.notify();
+    }
+
+    /// The draft with the drag in progress applied, for drawing. A preview the
+    /// rules reject shows the draft as it is.
+    pub(super) fn preview_layout(&self) -> SwitcherLayout {
+        let mut layout = self.draft().clone();
+        match self.gesture {
+            Some(Gesture::Tile {
+                row,
+                index,
+                preview,
+                ..
+            }) => {
+                let _ = layout.resize_tile(row, index, preview.0, preview.1);
+            }
+            Some(Gesture::Height { row, preview, .. }) => {
+                let _ = layout.set_row_height(row, preview);
+            }
+            None => {}
+        }
+        layout
+    }
+
     /// Place an action in the first free cell of list row `row_id`.
     pub(super) fn place_action(
         &mut self,
@@ -239,7 +310,13 @@ impl SwitcherDesignerView {
         match event.keystroke.key.as_str() {
             "z" if command && mods.shift => self.step_history(true, cx),
             "z" if command => self.step_history(false, cx),
-            "escape" => self.select(Selection::None, cx),
+            "escape" => {
+                if self.gesture.is_some() {
+                    self.cancel_gesture(cx);
+                } else {
+                    self.select(Selection::None, cx);
+                }
+            }
             "backspace" | "delete" => {
                 if let Selection::Tile(row, index) = self.model.selection() {
                     let _ = self.edit(cx, |layout| layout.remove_tile(row, index));
@@ -249,6 +326,91 @@ impl SwitcherDesignerView {
             _ => {}
         }
     }
+}
+
+/// A drag on the stage. The draft is not touched until the drag is released.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Gesture {
+    /// Dragging a tile's bottom-right handle to a new size in cells.
+    Tile {
+        row: u16,
+        index: usize,
+        base: (u8, u8),
+        preview: (u8, u8),
+        max: (u8, u8),
+        start: (f32, f32),
+        px_per_cell: f32,
+    },
+    /// Dragging a row's bottom edge to a new height in cells.
+    Height {
+        row: u16,
+        base: u8,
+        preview: u8,
+        min: u8,
+        start_y: f32,
+        px_per_cell: f32,
+    },
+}
+
+impl Gesture {
+    /// The gesture after the pointer moved to `(x, y)`.
+    fn moved(self, x: f32, y: f32) -> Self {
+        match self {
+            Self::Tile {
+                row,
+                index,
+                base,
+                max,
+                start,
+                px_per_cell,
+                ..
+            } => {
+                let dx = (x - start.0) / px_per_cell;
+                let dy = (y - start.1) / px_per_cell;
+                Self::Tile {
+                    row,
+                    index,
+                    base,
+                    max,
+                    start,
+                    px_per_cell,
+                    preview: (
+                        clamp_cells(f32::from(base.0) + dx, 1, max.0),
+                        clamp_cells(f32::from(base.1) + dy, 1, max.1),
+                    ),
+                }
+            }
+            Self::Height {
+                row,
+                base,
+                min,
+                start_y,
+                px_per_cell,
+                ..
+            } => {
+                let dy = (y - start_y) / px_per_cell;
+                Self::Height {
+                    row,
+                    base,
+                    min,
+                    start_y,
+                    px_per_cell,
+                    preview: clamp_cells(f32::from(base) + dy, min, MAX_ROW_HEIGHT),
+                }
+            }
+        }
+    }
+}
+
+/// `value` rounded to a whole number of cells and kept inside `min..=max`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped into the u8 range before the cast"
+)]
+fn clamp_cells(value: f32, min: u8, max: u8) -> u8 {
+    let max = max.max(min);
+    value.round().clamp(f32::from(min), f32::from(max)) as u8
 }
 
 impl AuxWindow for SwitcherDesignerView {

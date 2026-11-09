@@ -217,6 +217,17 @@ const fn default_fill() -> bool {
 }
 
 impl Row {
+    /// The shortest this row may be: the lowest bottom edge of its own tiles, at least one cell.
+    #[must_use]
+    pub fn min_height(&self) -> u8 {
+        self.tiles
+            .iter()
+            .map(|tile| tile.line + tile.h)
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    }
+
     /// A new automatic row of `kind`, one cell high, filling its free cells.
     fn automatic(id: u16, kind: RowKind) -> Self {
         Self {
