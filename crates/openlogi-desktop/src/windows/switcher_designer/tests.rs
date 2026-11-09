@@ -135,3 +135,29 @@ fn a_row_height_drag_keeps_the_lowest_tile_visible() {
     };
     assert_eq!(preview, 6, "never taller than the maximum row height");
 }
+
+#[test]
+fn a_tile_keeps_its_animation_identity_when_another_tile_moves() {
+    use super::tile_key;
+    use openlogi_core::switcher_layout::{RowKind, SwitcherLayout, TileContent};
+    let mut layout = SwitcherLayout::default_layout();
+    let list = layout.add_row(RowKind::List).expect("room for a list");
+    let app = |id: &str| TileContent::App(id.to_owned());
+    layout
+        .place(list, (0, 0), (1, 1), app("com.a"))
+        .expect("fits");
+    layout
+        .place(list, (1, 0), (1, 1), app("com.b"))
+        .expect("fits");
+    let row = layout.rows.iter().find(|row| row.id == list).expect("list");
+    let before = tile_key(row, 1);
+    layout
+        .move_tile(list, 0, list, (5, 0))
+        .expect("com.a moves away");
+    let row = layout.rows.iter().find(|row| row.id == list).expect("list");
+    assert_eq!(
+        tile_key(row, 0),
+        before,
+        "com.b is the same tile at its new index"
+    );
+}

@@ -26,7 +26,7 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::switcher_layout::{
-    LayoutError, MAX_ROW_HEIGHT, Rect, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
+    LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
     TileContent, ViewRow, logical_px,
 };
 
@@ -93,9 +93,9 @@ pub struct SwitcherDesignerView {
     pub(super) stage_origin: Rc<Cell<(f32, f32)>>,
     pub(super) stage_scale: Rc<Cell<f32>>,
     /// Tiles mid-move, keyed by `(row id, index in the row's tiles)`.
-    pub(super) motion: BTreeMap<(u16, usize), Motion>,
+    pub(super) motion: BTreeMap<(u16, String), Motion>,
     /// Where each tile was last drawn, to tell when it has moved.
-    targets: BTreeMap<(u16, usize), Rect>,
+    targets: BTreeMap<(u16, String), Rect>,
     focus: FocusHandle,
     appearance_obs: Option<Subscription>,
     _state_obs: Subscription,
@@ -672,20 +672,18 @@ pub(super) struct Motion {
 }
 
 impl SwitcherDesignerView {
-    /// Where every tile of the shown layout is going.
-    fn tile_targets(&self) -> BTreeMap<(u16, usize), Rect> {
+    /// Where every tile of the shown layout is going, keyed by what each tile holds
+    /// rather than its position, so a tile that moves keeps its own animation.
+    fn tile_targets(&self) -> BTreeMap<(u16, String), Rect> {
         let layout = self.preview_layout();
-        let geometry = layout.geometry(openlogi_core::switcher_layout::RowFilter::All);
-        geometry
-            .rows
-            .iter()
-            .flat_map(|row| {
-                row.tiles
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, rect)| ((row.id, index), *rect))
-            })
-            .collect()
+        let geometry = layout.geometry(RowFilter::All);
+        let mut targets = BTreeMap::new();
+        for (row, rows) in layout.rows.iter().zip(geometry.rows.iter()) {
+            for (index, rect) in rows.tiles.iter().enumerate() {
+                targets.insert((row.id, tile_key(row, index)), *rect);
+            }
+        }
+        targets
     }
 
     /// Start a slide for every tile whose target changed since it was last drawn.
@@ -699,7 +697,7 @@ impl SwitcherDesignerView {
             {
                 let from = self.rect_now(key, now).unwrap_or(previous);
                 self.motion.insert(
-                    *key,
+                    key.clone(),
                     Motion {
                         from,
                         to: *to,
@@ -714,18 +712,18 @@ impl SwitcherDesignerView {
     }
 
     /// Where a tile is drawn right now: partway along its slide, or its target.
-    fn rect_now(&self, key: &(u16, usize), now: Instant) -> Option<Rect> {
+    fn rect_now(&self, key: &(u16, String), now: Instant) -> Option<Rect> {
         match self.motion.get(key) {
             Some(motion) => Some(motion.at(now)),
             None => self.targets.get(key).copied(),
         }
     }
 
-    /// Where each tile is drawn now, for every tile of the shown layout.
-    pub(super) fn drawn_rects(&self, now: Instant) -> BTreeMap<(u16, usize), Rect> {
+    /// Where each tile is drawn now, keyed by the tile's content.
+    pub(super) fn drawn_rects(&self, now: Instant) -> BTreeMap<(u16, String), Rect> {
         self.targets
             .keys()
-            .filter_map(|key| self.rect_now(key, now).map(|rect| (*key, rect)))
+            .filter_map(|key| self.rect_now(key, now).map(|rect| (key.clone(), rect)))
             .collect()
     }
 
@@ -734,6 +732,23 @@ impl SwitcherDesignerView {
         self.motion
             .values()
             .any(|motion| now.duration_since(motion.start) < MOTION)
+    }
+}
+
+/// Identifies a tile across layout changes: its row, its content, and which copy
+/// of that content it is. Positions in the row's list change when tiles move, so
+/// they cannot identify a tile. Automatic-row slots have no content of their own,
+/// so they are keyed by position.
+pub(super) fn tile_key(row: &Row, index: usize) -> String {
+    match row.tiles.get(index) {
+        Some(tile) => {
+            let copy = row.tiles[..index]
+                .iter()
+                .filter(|earlier| earlier.content == tile.content)
+                .count();
+            format!("own:{:?}:{copy}", tile.content)
+        }
+        None => format!("fill:{index}"),
     }
 }
 

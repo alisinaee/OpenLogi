@@ -23,7 +23,7 @@ use openlogi_core::switcher_layout::{
 use openlogi_ui::switcher_card::canvas_card;
 
 use super::model::Selection;
-use super::{Gesture, SwitcherDesignerView, row_title};
+use super::{Gesture, SwitcherDesignerView, row_title, tile_key};
 use crate::ui::theme;
 
 /// Room kept free around the overlay on the stage, in drawn px.
@@ -50,6 +50,26 @@ pub(super) fn overlay_fit(layout: &SwitcherLayout, cx: &gpui::App) -> Fit {
     let geometry = layout.geometry(RowFilter::Enabled);
     let (usable_w, usable_h) = usable(cx);
     fit(geometry.w, geometry.h, usable_w, usable_h)
+}
+
+/// Where each tile of the shown layout is drawn now, keyed by its row and its
+/// position in that row, which is how the stage lays them out.
+fn drawn_by_position(
+    view: &SwitcherDesignerView,
+    layout: &SwitcherLayout,
+    geometry: &Geometry,
+    now: Instant,
+) -> BTreeMap<(u16, usize), Rect> {
+    let keyed = view.drawn_rects(now);
+    let mut rects = BTreeMap::new();
+    for (row, rows) in layout.rows.iter().zip(geometry.rows.iter()) {
+        for index in 0..rows.tiles.len() {
+            if let Some(rect) = keyed.get(&(row.id, tile_key(row, index))) {
+                rects.insert((row.id, index), *rect);
+            }
+        }
+    }
+    rects
 }
 
 /// The ghost of a tile being dragged: where it would land if released now.
@@ -116,7 +136,7 @@ pub(super) fn stage(
     let geometry = layout.geometry(RowFilter::All);
     let mut overlay = layout.view_for_designer(&view.sources);
     let now = Instant::now();
-    let rects = view.drawn_rects(now);
+    let rects = drawn_by_position(view, layout, &geometry, now);
     let mut apps: BTreeMap<(u16, usize), String> = BTreeMap::new();
     for row in &mut overlay.rows {
         for (index, tile) in row.tiles.iter_mut().enumerate() {
