@@ -435,12 +435,11 @@ fn set_member(list: &mut Vec<String>, app: &str, membership: Membership) {
 fn reflow(row: &mut Row, columns: u8, anchor: usize) -> Result<(), LayoutError> {
     let span = |tile: &Tile| (tile.line, tile.col);
     let anchor_tile = row.tiles[anchor].clone();
-    // The anchor is fixed, and so is any earlier tile that does not overlap it.
+    // Only tiles the anchor lands on move. Every other tile keeps its place.
     let mut fixed: Vec<Tile> = Vec::new();
     let mut moving: Vec<(usize, Tile)> = Vec::new();
     for (index, tile) in row.tiles.iter().enumerate() {
-        let earlier = span(tile) < span(&anchor_tile);
-        if index == anchor || (earlier && !tiles_overlap(tile, &anchor_tile)) {
+        if index == anchor || !tiles_overlap(tile, &anchor_tile) {
             fixed.push(tile.clone());
         } else {
             moving.push((index, tile.clone()));
@@ -451,20 +450,24 @@ fn reflow(row: &mut Row, columns: u8, anchor: usize) -> Result<(), LayoutError> 
     let mut placed = fixed;
     let mut positions: Vec<(usize, Tile)> = Vec::new();
     for (index, tile) in moving {
-        let spot = (tile.line..MAX_ROW_HEIGHT)
-            .flat_map(|line| (0..columns).map(move |col| (line, col)))
-            .filter(|&(line, col)| {
-                u32::from(line) + u32::from(tile.h) <= u32::from(MAX_ROW_HEIGHT)
-                    && u32::from(col) + u32::from(tile.w) <= u32::from(columns)
-            })
-            .find(|&(line, col)| {
-                let candidate = Tile {
-                    col,
-                    line,
-                    ..tile.clone()
-                };
-                !placed.iter().any(|other| tiles_overlap(other, &candidate))
-            })
+        // Search from the tile's own spot in reading order, so it slides right
+        // and wraps; a spot before it is only used when nothing after it fits.
+        let fits = |&(line, col): &(u8, u8)| {
+            let candidate = Tile {
+                col,
+                line,
+                ..tile.clone()
+            };
+            u32::from(line) + u32::from(tile.h) <= u32::from(MAX_ROW_HEIGHT)
+                && u32::from(col) + u32::from(tile.w) <= u32::from(columns)
+                && !placed.iter().any(|other| tiles_overlap(other, &candidate))
+        };
+        let all = (0..MAX_ROW_HEIGHT).flat_map(|line| (0..columns).map(move |col| (line, col)));
+        let spot = all
+            .clone()
+            .filter(|&(line, col)| (line, col) >= (tile.line, tile.col))
+            .find(fits)
+            .or_else(|| all.clone().find(fits))
             .ok_or(LayoutError::NoRoom)?;
         let moved = Tile {
             line: spot.0,

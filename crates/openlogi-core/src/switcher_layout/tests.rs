@@ -473,3 +473,32 @@ fn dropping_a_tile_on_a_filled_cell_pushes_it_aside() {
     assert_eq!((at("com.a").col, at("com.a").line), (1, 0));
     assert!(layout.validate().is_ok());
 }
+
+#[test]
+fn a_resize_leaves_tiles_it_does_not_touch_in_place() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.set_columns(10).expect("fits");
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    layout.place(2, (4, 0), (1, 1), app("com.b")).expect("fits");
+    layout.place(2, (9, 0), (1, 1), app("com.c")).expect("fits");
+    layout
+        .resize_tile(2, 0, 2, 1)
+        .expect("the neighbour slides");
+    let row = layout.rows.iter().find(|row| row.id == 2).expect("row");
+    let at = |id: &str| {
+        row.tiles
+            .iter()
+            .find(|tile| tile.content == app(id))
+            .expect("kept")
+    };
+    assert_eq!(
+        (at("com.b").col, at("com.b").line),
+        (4, 0),
+        "a far tile does not move"
+    );
+    assert_eq!(
+        (at("com.c").col, at("com.c").line),
+        (9, 0),
+        "a far tile does not move"
+    );
+}
