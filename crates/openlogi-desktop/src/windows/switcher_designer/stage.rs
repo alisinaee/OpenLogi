@@ -270,7 +270,7 @@ pub(super) fn stage(
         .min_w_0()
         .items_center()
         .justify_center()
-        .bg(pal.page)
+        .bg(pal.muted)
         .child(stage);
     if !view.live {
         root = root.child(
@@ -307,8 +307,21 @@ fn guide_layers(
     let at = |v: u32| logical_px(v) * scale;
     let step = layout.cell.px() + layout.cell.gap();
     let mut out: Vec<gpui::AnyElement> = Vec::new();
+    // Automatic rows draw their own slots; guides are for lists, where cells are free to fill.
+    if row.kind != RowKind::List {
+        return out;
+    }
     for line in 0..row.height {
         for col in 0..layout.columns {
+            let covered = row.tiles.iter().any(|tile| {
+                col >= tile.col
+                    && col < tile.col + tile.w
+                    && line >= tile.line
+                    && line < tile.line + tile.h
+            });
+            if covered {
+                continue;
+            }
             let x = body.x + u32::from(col) * step;
             let y = body.y + u32::from(line) * step;
             out.push(
@@ -320,7 +333,7 @@ fn guide_layers(
                     .h(px(at(layout.cell.px())))
                     .rounded(px(6.0 * scale.max(0.5)))
                     .border_1()
-                    .border_color(gpui::white().opacity(0.14))
+                    .border_color(gpui::white().opacity(0.08))
                     .into_any_element(),
             );
         }
@@ -460,7 +473,7 @@ fn row_layers(
                     .h(px(at(body.h)))
                     .justify_center()
                     .items_center()
-                    .bg(pal.page.opacity(0.6))
+                    .bg(pal.page.opacity(0.78))
                     .rounded(px(10.0 * scale.max(0.5)))
                     .text_size(px(11.0))
                     .text_color(pal.text_muted)
@@ -505,7 +518,14 @@ fn row_layers(
                 ));
             }
         }
-        layers.push(height_handle(body, row, scale, px_per_cell, cx));
+        layers.push(height_handle(
+            body,
+            row,
+            scale,
+            px_per_cell,
+            selection == Selection::Row(row_id),
+            cx,
+        ));
     }
     layers
 }
@@ -585,6 +605,7 @@ fn height_handle(
     row: &Row,
     scale: f32,
     px_per_cell: f32,
+    show_bar: bool,
     cx: &mut Context<SwitcherDesignerView>,
 ) -> gpui::AnyElement {
     let at = |v: u32| logical_px(v) * scale;
@@ -599,16 +620,18 @@ fn height_handle(
         .w(px(at(body.w)))
         .h(px(8.0))
         .cursor_row_resize()
-        .child(
-            div()
-                .absolute()
-                .left(px(at(body.w) / 2.0 - 16.0))
-                .top(px(2.0))
-                .w(px(32.0))
-                .h(px(3.0))
-                .rounded(px(2.0))
-                .bg(theme::accent().opacity(0.5)),
-        )
+        .when(show_bar, |handle| {
+            handle.child(
+                div()
+                    .absolute()
+                    .left(px(at(body.w) / 2.0 - 12.0))
+                    .top(px(2.0))
+                    .w(px(24.0))
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(theme::accent()),
+            )
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {

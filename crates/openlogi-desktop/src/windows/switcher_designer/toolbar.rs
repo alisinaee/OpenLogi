@@ -38,11 +38,6 @@ pub(super) fn toolbar(
         .border_b_1()
         .border_color(pal.border)
         .bg(pal.panel)
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(super::window_title()),
-        )
         .child(left_controls(view, &layout, cx))
         .child(div().flex_1())
         .child(

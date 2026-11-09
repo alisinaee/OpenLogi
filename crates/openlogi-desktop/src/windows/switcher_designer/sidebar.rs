@@ -157,9 +157,8 @@ fn action_row(
 /// A small section heading in the sidebar.
 fn heading(pal: Palette, text: SharedString) -> impl IntoElement {
     div()
-        .pt_2()
         .pb_1()
-        .text_size(px(11.0))
+        .text_size(px(12.0))
         .text_color(pal.text_muted)
         .child(text)
 }
@@ -370,7 +369,11 @@ fn row_inspector(
     let title = if row.kind == RowKind::List {
         row.name.clone()
     } else {
-        tr!("switcher_designer.automatic_row").to_string()
+        match row.kind {
+            RowKind::Windows => tr!("app_switcher.windows").to_string(),
+            RowKind::Recent => tr!("app_switcher.recent").to_string(),
+            RowKind::MostUsed | RowKind::List => tr!("app_switcher.most_used").to_string(),
+        }
     };
     let height = row.height;
     let enabled = row.enabled;
@@ -436,18 +439,21 @@ fn row_inspector(
                 })),
         );
     }
-    column
-        .child(
-            Button::new("row-delete")
-                .small()
-                .danger()
-                .label(tr!("switcher_designer.delete_row").to_string())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = this.edit(cx, |layout| layout.remove_row(row_id));
-                    this.select(Selection::None, cx);
-                })),
-        )
-        .into_any_element()
+    let delete = Button::new("row-delete")
+        .small()
+        .danger()
+        .label(tr!("switcher_designer.delete_row").to_string())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let _ = this.edit(cx, |layout| layout.remove_row(row_id));
+            this.select(Selection::None, cx);
+        }));
+    // Automatic rows are filled by the agent; only a list can be deleted.
+    let column = if row.kind == RowKind::List {
+        column.child(delete)
+    } else {
+        column
+    };
+    column.into_any_element()
 }
 
 fn overlay_inspector(

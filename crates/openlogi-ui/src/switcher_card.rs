@@ -136,8 +136,19 @@ fn describe(entry: &ViewEntry, icons: &BTreeMap<String, String>) -> (String, Opt
 /// its name under it. The selected tile is outlined in the accent colour.
 #[must_use]
 pub fn tile_face(face: &Face<'_>) -> AnyElement {
-    let (name, icon, running) = describe(face.entry, face.icons);
     let side = face.w.min(face.h);
+    if matches!(face.entry, ViewEntry::EmptySlot) {
+        // An empty slot is a quiet outline, not a tile with a missing name.
+        return div()
+            .w(px(face.w))
+            .h(px(face.h))
+            .rounded(px((side / 5.0).min(10.0 * face.scale)))
+            .bg(gpui::white().opacity(0.03))
+            .border_1()
+            .border_color(gpui::white().opacity(0.08))
+            .into_any_element();
+    }
+    let (name, icon, running) = describe(face.entry, face.icons);
     let icon_px = (side * 0.55).clamp(4.0, 64.0 * face.scale);
     let icon_el = if let Some(path) = icon {
         img(std::path::PathBuf::from(path))
