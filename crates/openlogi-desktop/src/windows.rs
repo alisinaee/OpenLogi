@@ -17,6 +17,7 @@ pub mod add_device;
 pub mod flow;
 pub mod main_window;
 pub mod settings;
+pub mod switcher_designer;
 pub mod update_consent;
 
 #[cfg(test)]
@@ -115,6 +116,7 @@ pub struct WindowRegistry {
     pub add_device: Option<WindowHandle<Root>>,
     pub flow: Option<WindowHandle<Root>>,
     pub update_consent: Option<WindowHandle<Root>>,
+    pub switcher_designer: Option<WindowHandle<Root>>,
 }
 
 impl Global for WindowRegistry {}
@@ -186,6 +188,10 @@ pub fn retitle_open(cx: &mut App) {
         (registry.settings, settings::window_title()),
         (registry.add_device, add_device::window_title()),
         (registry.flow, flow::window_title()),
+        (
+            registry.switcher_designer,
+            switcher_designer::window_title(),
+        ),
     ];
     for (handle, title) in retitles {
         if let Some(handle) = handle {

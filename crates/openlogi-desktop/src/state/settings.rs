@@ -481,11 +481,15 @@ impl AppState {
     }
     /// Store the app switcher layout the editor made. A layout that fails
     /// validation, or one equal to the stored one, writes nothing.
-    pub fn commit_switcher_layout(&mut self, layout: openlogi_core::switcher_layout::SwitcherLayout) -> StateEvents {
-        if layout.validate().is_err() || self.config.app_settings.switcher_layout == layout {
+    pub fn commit_switcher_layout(
+        &mut self,
+        layout: openlogi_core::switcher_layout::SwitcherLayout,
+    ) -> StateEvents {
+        if layout.validate().is_err() || self.config.app_settings.app_switcher_layout == layout {
             return StateEvent::SettingsChanged.into();
         }
-        self.config.edit(|config| config.app_settings.switcher_layout = layout);
+        self.config
+            .edit(|config| config.app_settings.app_switcher_layout = layout);
         self.persist_and_reload("app switcher layout setting");
         StateEvent::SettingsChanged.into()
     }

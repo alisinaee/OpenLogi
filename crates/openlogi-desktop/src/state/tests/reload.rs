@@ -194,12 +194,17 @@ fn switcher_layout_is_persisted_and_reloads_only_when_changed() {
     ));
 
     let mut layout = openlogi_core::switcher_layout::SwitcherLayout::default_layout();
-    assert!(layout.set_canvas(1200, 700));
+    layout
+        .set_cell(openlogi_core::switcher_layout::CellSize::L)
+        .expect("a bigger cell fits");
     let events = state.commit_switcher_layout(layout.clone());
     assert_eq!(events, [StateEvent::SettingsChanged]);
-    assert_eq!(state.app_settings().switcher_layout, layout);
+    assert_eq!(state.app_settings().app_switcher_layout, layout);
     assert_eq!(
-        Config::load_from_path(&path).unwrap().app_settings.switcher_layout,
+        Config::load_from_path(&path)
+            .unwrap()
+            .app_settings
+            .app_switcher_layout,
         layout
     );
     assert!(matches!(
@@ -214,10 +219,10 @@ fn switcher_layout_is_persisted_and_reloads_only_when_changed() {
     );
 
     let mut broken = layout.clone();
-    broken.canvas.w = 100;
+    broken.columns = 2;
     let _ = state.commit_switcher_layout(broken);
     assert_eq!(
-        state.app_settings().switcher_layout,
+        state.app_settings().app_switcher_layout,
         layout,
         "an invalid layout is refused"
     );

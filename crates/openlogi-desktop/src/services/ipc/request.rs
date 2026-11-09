@@ -22,6 +22,7 @@ use openlogi_core::hid::{
     EasySwitchHosts, FnLockState, ForceSensingInfo, LightCommand, OnboardState, PointerSpeed,
     ReceiverSelector, ReportRate, ReportRateInfo, SidetoneLevel, SmartShiftStatus, WriteError,
 };
+use openlogi_core::switcher_layout::SwitcherSources;
 use openlogi_ipc::{
     AgentClient, ChosenLight, ConfigReloadError, FlowPairTarget, FlowPairingCommandError,
     PairingCommandError, PairingFailure, SavedConfig, SavedConfigVerdict,
@@ -672,6 +673,29 @@ impl Request for ReadFnLock {
     }
 }
 
+/// Read what the app switcher designer previews: the open windows, the app
+/// rows and the icons of the apps they name. The answer goes back over `reply`;
+/// `None` means the agent is not reachable, and the designer shows a sample.
+pub struct ReadSwitcherSources {
+    /// Apps whose icon the caller wants drawn, besides the rows' own.
+    pub icon_ids: Vec<String>,
+    pub reply: oneshot::Sender<Option<SwitcherSources>>,
+}
+
+impl Request for ReadSwitcherSources {
+    type Answer = SwitcherSources;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client
+            .switcher_sources(context::current(), self.icon_ids.clone())
+            .await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
+        let _ = self.reply.send(outcome.ok());
+    }
+}
+
 pub struct ReadOnboard {
     pub route: DeviceRoute,
     pub reply: oneshot::Sender<Result<OnboardState, WriteError>>,
@@ -1166,6 +1190,7 @@ commands! {
     ReadDisableKeys,
     SetDisableKeys,
     ReadOnboard,
+    ReadSwitcherSources,
     ReloadConfig,
     RequestAccessibilityPrompt,
     RetryConnection,

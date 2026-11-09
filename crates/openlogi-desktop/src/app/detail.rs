@@ -9,7 +9,7 @@ use gpui::{
 use gpui_base::Button as BaseButton;
 use gpui_component::{
     Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
+    button::{Button, ButtonGroup, ButtonVariants as _},
     description_list::{DescriptionItem, DescriptionList},
     h_flex,
     scroll::ScrollableElement as _,
@@ -18,6 +18,8 @@ use gpui_component::{
 };
 use openlogi_core::config::{OnboardMemory, ScrollResolution};
 use openlogi_core::device::DeviceKind;
+use openlogi_core::switcher_layout::{SwitcherLayout, SwitcherSources};
+use openlogi_ui::switcher_card::canvas_card;
 
 use super::widgets::{back_button, connection_summary, kind_label, sidebar_action, status_badge};
 use super::{AppView, DetailTab};
@@ -109,7 +111,6 @@ pub(super) struct DetailPanels<'a> {
     pub camera_controls: &'a gpui::Entity<CameraControlsPanel>,
     pub light_panel: &'a gpui::Entity<LightPanel>,
     pub audio_panel: &'a gpui::Entity<AudioPanel>,
-    pub app_switcher: &'a gpui::Entity<crate::features::switcher_designer::SwitcherDesigner>,
 }
 
 /// The device-detail workspace below the identity bar: stable navigation rail
@@ -137,7 +138,7 @@ pub(super) fn detail_content(
         DetailTab::Keys => {
             keys_tab(panels.keyboard_model, profile_icons, app_catalog, cx).into_any_element()
         }
-        DetailTab::Switcher => switcher_tab(panels.app_switcher, cx).into_any_element(),
+        DetailTab::Switcher => switcher_tab(cx).into_any_element(),
         DetailTab::Pointer => pointer_tab(
             panels.dpi_panel,
             panels.smartshift_panel,
@@ -882,13 +883,10 @@ fn camera_tab(
     )
 }
 
-/// Switcher tab: the app switcher the DPI button opens (pinned apps, each row's
-/// lists) and the desktop switcher the thumb wheel's desktop presets show. These
-/// are app-wide settings, so the tab lists them on every mouse.
-fn switcher_tab(
-    app_switcher: &gpui::Entity<crate::features::switcher_designer::SwitcherDesigner>,
-    cx: &mut Context<AppView>,
-) -> impl IntoElement {
+/// Switcher tab: the app switcher the DPI button opens and the desktop switcher
+/// the thumb wheel's desktop presets show. These are app-wide settings, so the
+/// tab lists them on every mouse.
+fn switcher_tab(cx: &mut Context<AppView>) -> impl IntoElement {
     let pal = theme::palette(cx);
     tab_body(
         DetailTab::Switcher,
@@ -897,24 +895,54 @@ fn switcher_tab(
             .gap_8()
             .w_full()
             .child(crate::features::mouse::desktop_switcher::desktop_switcher_panel(pal, cx))
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_3()
-                    .child(
-                        gpui::div()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(tr!("app_switcher.layout_title")),
-                    )
-                    .child(
-                        gpui::div()
-                            .text_sm()
-                            .child(tr!("app_switcher.designer_hint")),
-                    )
-                    .child(app_switcher.clone()),
-            ),
+            .child(switcher_designer_card(cx)),
     )
+}
+
+/// The app switcher's layout lives in its own window. This card shows a
+/// thumbnail of the layout in use and opens that window.
+fn switcher_designer_card(cx: &mut Context<AppView>) -> impl IntoElement {
+    let layout = AppState::try_read(cx).map_or_else(SwitcherLayout::default, |state| {
+        let settings = state.app_settings();
+        SwitcherLayout::resolve(
+            &settings.app_switcher_layout,
+            &settings.pinned_apps,
+            &settings.app_switcher_rules,
+        )
+    });
+    let thumbnail = layout.view(&SwitcherSources::sample());
+    v_flex()
+        .w_full()
+        .gap_3()
+        .child(
+            gpui::div()
+                .text_lg()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(tr!("app_switcher.layout_title")),
+        )
+        .child(
+            gpui::div()
+                .text_sm()
+                .child(tr!("switcher_designer.card_hint")),
+        )
+        .child(canvas_card(
+            &thumbnail,
+            0.35,
+            &crate::windows::switcher_designer::row_title,
+        ))
+        .child(
+            Button::new("open-switcher-designer")
+                .primary()
+                .label(tr!("switcher_designer.open"))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    crate::windows::switcher_designer::open(cx);
+                })),
+        )
+        .child(
+            gpui::div()
+                .text_sm()
+                .child(tr!("switcher_designer.applies_to_all")),
+        )
 }
 
 /// Standalone-light controls in a separate panel from HID++ keyboard RGB.

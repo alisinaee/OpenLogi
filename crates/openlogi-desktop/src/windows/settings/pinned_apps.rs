@@ -65,5 +65,4 @@ mod tests {
     fn ids(apps: &[&str]) -> Vec<String> {
         apps.iter().map(|app| (*app).to_string()).collect()
     }
-
 }

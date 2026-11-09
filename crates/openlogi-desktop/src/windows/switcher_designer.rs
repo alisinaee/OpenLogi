@@ -1,0 +1,267 @@
+//! The app switcher designer: a window that edits the overlay the DPI button
+//! opens. The centre is the real overlay, drawn by the same code the overlay
+//! process uses; the sidebar holds the apps and the inspector for the selection.
+//!
+//! Every edit goes through [`DesignerModel::apply`], which runs the core's
+//! transactional edit operations, and each successful edit is saved at once
+//! through [`AppState::commit_switcher_layout`], so the real overlay follows.
+
+mod model;
+mod sidebar;
+mod sources;
+mod stage;
+#[cfg(test)]
+mod tests;
+mod toolbar;
+
+use gpui::{
+    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, SharedString, Size, Styled as _, Subscription, Task, Window, div,
+    px,
+};
+use gpui_component::{ActiveTheme as _, v_flex};
+use openlogi_core::switcher_layout::{
+    LayoutError, RowKind, SwitcherLayout, SwitcherSources, ViewRow,
+};
+
+use crate::state::{AppState, StateEvent};
+use crate::ui::theme;
+use crate::windows::{self, AuxWindow};
+use model::{DesignerModel, Selection};
+
+/// Open the designer, or focus it when it is already open.
+pub fn open(cx: &mut App) {
+    windows::open_or_focus(
+        |reg| &mut reg.switcher_designer,
+        window_title(),
+        Size::new(px(1240.), px(780.)),
+        SwitcherDesignerView::new,
+        cx,
+    );
+}
+
+/// The window's native title, shared by open and the live-language retitle.
+pub(crate) fn window_title() -> SharedString {
+    tr!("switcher_designer.title")
+}
+
+/// The name of a row in the overlay's language: the built-in rows are
+/// translated, and a list shows the name the user gave it.
+pub(crate) fn row_title(row: &ViewRow) -> SharedString {
+    let key = match row.kind {
+        RowKind::Windows => "app_switcher.windows",
+        RowKind::Recent => "app_switcher.recent",
+        RowKind::MostUsed => "app_switcher.most_used",
+        RowKind::List => return SharedString::from(row.name.clone()),
+    };
+    SharedString::from(tr!(key).to_string())
+}
+
+/// Which sidebar tab is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SidebarTab {
+    /// The apps that can be dragged onto a list.
+    Apps,
+    /// The selection's settings, or the overlay's bans when nothing is selected.
+    Inspector,
+}
+
+/// The designer window's root view.
+pub struct SwitcherDesignerView {
+    pub(super) model: DesignerModel,
+    /// What the overlay's views are filled from. The sample stands in while the
+    /// agent is not reachable.
+    pub(super) sources: SwitcherSources,
+    /// Whether `sources` came from the agent.
+    pub(super) live: bool,
+    /// The installed apps, from the system's app catalogue.
+    pub(super) installed: Vec<crate::windows::settings::pinned_apps::Installed>,
+    pub(super) tab: SidebarTab,
+    focus: FocusHandle,
+    appearance_obs: Option<Subscription>,
+    _state_obs: Subscription,
+    _poll: Task<()>,
+}
+
+impl SwitcherDesignerView {
+    /// The designer, starting from the layout the switcher uses now.
+    pub(crate) fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let layout = AppState::try_read(cx).map_or_else(SwitcherLayout::default, |state| {
+            let settings = state.app_settings();
+            SwitcherLayout::resolve(
+                &settings.app_switcher_layout,
+                &settings.pinned_apps,
+                &settings.app_switcher_rules,
+            )
+        });
+        let sender = AppState::try_read(cx).map(AppState::ipc_sender);
+        let state_obs = AppState::repaint_on(cx, |event| {
+            matches!(
+                event,
+                StateEvent::SettingsChanged | StateEvent::AgentChanged
+            )
+        });
+        let poll = sources::spawn_poll(cx, sender);
+        Self {
+            model: DesignerModel::new(layout),
+            sources: SwitcherSources::sample(),
+            live: false,
+            installed: Vec::new(),
+            tab: SidebarTab::Apps,
+            focus: cx.focus_handle(),
+            appearance_obs: None,
+            _state_obs: state_obs,
+            _poll: poll,
+        }
+    }
+
+    /// Replace the sources with the agent's answer, or the sample when there is none.
+    pub(super) fn receive_sources(&mut self, fetched: Option<SwitcherSources>) {
+        if let Some(sources) = fetched {
+            self.sources = sources;
+            self.live = true;
+        } else {
+            self.sources = SwitcherSources::sample();
+            self.live = false;
+        }
+    }
+
+    /// The layout the designer edits.
+    pub(super) fn draft(&self) -> &SwitcherLayout {
+        self.model.draft()
+    }
+
+    /// Apply one edit, and save the result when it changed the layout. A
+    /// rejected edit changes nothing and is returned to the caller.
+    pub(super) fn edit<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut SwitcherLayout) -> Result<T, LayoutError>,
+    ) -> Result<T, LayoutError> {
+        let changed_before = self.model.draft().clone();
+        let out = self.model.apply(edit)?;
+        if *self.model.draft() != changed_before {
+            self.save(cx);
+        }
+        cx.notify();
+        Ok(out)
+    }
+
+    /// Step the history back or forward, then save.
+    pub(super) fn step_history(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let moved = if forward {
+            self.model.redo()
+        } else {
+            self.model.undo()
+        };
+        if moved {
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
+    /// Save the draft: the agent reloads, so the real overlay changes at once.
+    fn save(&self, cx: &mut Context<Self>) {
+        let layout = self.model.draft().clone();
+        AppState::apply(cx, |state| state.commit_switcher_layout(layout));
+    }
+
+    /// Select `selection`, and open the inspector when something is selected.
+    pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.model.select(selection);
+        if selection != Selection::None {
+            self.tab = SidebarTab::Inspector;
+        }
+        cx.notify();
+    }
+
+    /// The apps whose icons the sidebar needs, capped to one request's worth.
+    pub(super) fn icon_ids(&self) -> Vec<String> {
+        self.installed
+            .iter()
+            .take(60)
+            .map(|app| app.id.clone())
+            .collect()
+    }
+
+    /// Place an app in the first free cell of list row `row_id`.
+    pub(super) fn place_app(&mut self, row_id: u16, app: String, cx: &mut Context<Self>) {
+        let _ = self.edit(cx, |layout| {
+            layout.place_first_free(
+                row_id,
+                openlogi_core::switcher_layout::TileContent::App(app),
+            )
+        });
+    }
+
+    /// The list a new app goes into: the selected list, else the first enabled one.
+    pub(super) fn target_list(&self) -> Option<u16> {
+        let selected = match self.model.selection() {
+            Selection::Row(id) | Selection::Tile(id, _) => Some(id),
+            Selection::None => None,
+        };
+        let is_list = |id: u16| {
+            self.draft()
+                .rows
+                .iter()
+                .any(|row| row.id == id && row.kind == RowKind::List)
+        };
+        selected.filter(|&id| is_list(id)).or_else(|| {
+            self.draft()
+                .rows
+                .iter()
+                .find(|row| row.kind == RowKind::List)
+                .map(|row| row.id)
+        })
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let mods = event.keystroke.modifiers;
+        let command = mods.platform || mods.control;
+        match event.keystroke.key.as_str() {
+            "z" if command && mods.shift => self.step_history(true, cx),
+            "z" if command => self.step_history(false, cx),
+            "escape" => self.select(Selection::None, cx),
+            "backspace" | "delete" => {
+                if let Selection::Tile(row, index) = self.model.selection() {
+                    let _ = self.edit(cx, |layout| layout.remove_tile(row, index));
+                    self.model.select(Selection::None);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl AuxWindow for SwitcherDesignerView {
+    fn set_appearance_obs(&mut self, sub: Subscription) {
+        self.appearance_obs = Some(sub);
+    }
+}
+
+impl Focusable for SwitcherDesignerView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for SwitcherDesignerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = theme::palette(cx);
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(pal.text_primary)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(toolbar::toolbar(self, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(stage::stage(self, window, cx))
+                    .child(sidebar::sidebar(self, cx)),
+            )
+    }
+}

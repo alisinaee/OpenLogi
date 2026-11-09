@@ -1,0 +1,451 @@
+//! The designer's sidebar: the apps to drag onto a list, and the inspector for
+//! the selection (or the overlay's global bans when nothing is selected).
+
+use std::collections::BTreeSet;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, AppContext as _, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, img, px,
+};
+use gpui_component::{
+    Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    scroll::ScrollableElement as _,
+    v_flex,
+};
+use openlogi_core::switcher_layout::{Fill, Membership, RowKind, TileContent, Visibility};
+
+use super::model::Selection;
+use super::{SidebarTab, SwitcherDesignerView};
+use crate::ui::theme::{self, Palette};
+
+/// A sidebar app being dragged onto the overlay.
+#[derive(Clone)]
+pub(super) struct DraggedApp {
+    /// The app's bundle identifier.
+    pub(super) id: String,
+    /// The name shown under the drag.
+    pub(super) name: String,
+    pub(super) pal: Palette,
+}
+
+impl Render for DraggedApp {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_2()
+            .rounded(self.pal.control_radius)
+            .bg(self.pal.control)
+            .border_1()
+            .border_color(self.pal.border)
+            .opacity(0.85)
+            .text_size(px(12.0))
+            .child(SharedString::from(self.name.clone()))
+    }
+}
+
+/// The sidebar element: its tabs, then the open tab's body.
+pub(super) fn sidebar(
+    view: &SwitcherDesignerView,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> impl IntoElement {
+    let pal = theme::palette(cx);
+    let body = match view.tab {
+        SidebarTab::Apps => apps_body(view, pal, cx),
+        SidebarTab::Inspector => inspector_body(view, pal, cx),
+    };
+    v_flex()
+        .w(px(320.0))
+        .h_full()
+        .flex_none()
+        .border_l_1()
+        .border_color(pal.border)
+        .bg(pal.panel)
+        .child(
+            h_flex()
+                .gap_2()
+                .p_2()
+                .border_b_1()
+                .border_color(pal.border)
+                .child(
+                    Button::new("sidebar-tab-apps")
+                        .small()
+                        .label(tr!("switcher_designer.tab_apps").to_string())
+                        .selected(view.tab == SidebarTab::Apps)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tab = SidebarTab::Apps;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("sidebar-tab-inspector")
+                        .small()
+                        .label(tr!("switcher_designer.tab_inspector").to_string())
+                        .selected(view.tab == SidebarTab::Inspector)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tab = SidebarTab::Inspector;
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .p_2()
+                .child(body),
+        )
+}
+
+/// A small section heading in the sidebar.
+fn heading(pal: Palette, text: SharedString) -> impl IntoElement {
+    div()
+        .pt_2()
+        .pb_1()
+        .text_size(px(11.0))
+        .text_color(pal.text_muted)
+        .child(text)
+}
+
+/// The apps tab: the running apps, then every installed app. Each row is
+/// draggable onto a list, and a click places it in the target list.
+fn apps_body(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let mut running_seen = BTreeSet::new();
+    let running: Vec<(String, String)> = view
+        .sources
+        .windows
+        .iter()
+        .filter(|window| running_seen.insert(window.app.id.clone()))
+        .map(|window| (window.app.id.clone(), window.app.display_name.clone()))
+        .collect();
+    let installed: Vec<(String, String)> = view
+        .installed
+        .iter()
+        .map(|app| (app.id.clone(), app.name.clone()))
+        .collect();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    rows.push(heading(pal, tr!("switcher_designer.running").to_string().into()).into_any_element());
+    for (id, name) in running {
+        rows.push(app_row(view, pal, &id, name, cx));
+    }
+    rows.push(
+        heading(pal, tr!("switcher_designer.installed").to_string().into()).into_any_element(),
+    );
+    for (id, name) in installed {
+        rows.push(app_row(view, pal, &id, name, cx));
+    }
+    v_flex().w_full().children(rows).into_any_element()
+}
+
+/// One app row: its icon or letter, its name, a drag source and a click target.
+fn app_row(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    id: &str,
+    name: String,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let icon = view.sources.icons.get(id).cloned();
+    let face: AnyElement = match icon {
+        Some(path) => img(std::path::PathBuf::from(path))
+            .w(px(20.0))
+            .h(px(20.0))
+            .into_any_element(),
+        None => div()
+            .w(px(20.0))
+            .h(px(20.0))
+            .rounded(px(5.0))
+            .bg(pal.control)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.0))
+            .child(
+                name.chars()
+                    .next()
+                    .map(|c| c.to_uppercase().to_string())
+                    .unwrap_or_default(),
+            )
+            .into_any_element(),
+    };
+    let placed = view.draft().rows.iter().any(|row| {
+        row.kind == RowKind::List
+            && row
+                .tiles
+                .iter()
+                .any(|tile| tile.content == TileContent::App(id.to_owned()))
+    });
+    let dragged = DraggedApp {
+        id: id.to_owned(),
+        name: name.clone(),
+        pal,
+    };
+    let click_id = id.to_owned();
+    h_flex()
+        .id(ElementId::Name(format!("switcher-app-{id}").into()))
+        .h(px(36.0))
+        .px_2()
+        .gap_2()
+        .items_center()
+        .rounded(pal.control_radius)
+        .hover(|style| style.bg(pal.control_hover))
+        .cursor_pointer()
+        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(list) = this.target_list() {
+                this.place_app(list, click_id.clone(), cx);
+            }
+        }))
+        .child(face)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .child(name),
+        )
+        .when(placed, |row| {
+            row.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(pal.text_muted)
+                    .child("✓"),
+            )
+        })
+        .into_any_element()
+}
+
+/// The inspector tab: the selected tile or row, or the overlay's bans.
+fn inspector_body(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    match view.model.selection() {
+        Selection::Tile(row_id, index) => tile_inspector(view, pal, cx, row_id, index),
+        Selection::Row(row_id) => row_inspector(view, pal, cx, row_id),
+        Selection::None => overlay_inspector(view, pal, cx),
+    }
+}
+
+fn tile_inspector(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+    row_id: u16,
+    index: usize,
+) -> AnyElement {
+    let layout = view.draft();
+    let Some(row) = layout.rows.iter().find(|row| row.id == row_id) else {
+        return empty_hint(pal);
+    };
+    let Some(tile) = row.tiles.get(index) else {
+        return empty_hint(pal);
+    };
+    let name = match &tile.content {
+        TileContent::App(id) => id.clone(),
+        TileContent::Action(_) => tr!("switcher_designer.action").to_string(),
+        TileContent::Slot => tr!("switcher_designer.slot").to_string(),
+    };
+    let mut column = v_flex()
+        .gap_3()
+        .child(div().text_size(px(13.0)).child(SharedString::from(name)))
+        .child(heading(
+            pal,
+            tr!("switcher_designer.size").to_string().into(),
+        ));
+    let sizes = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (3, 2), (4, 2)];
+    let mut size_row = h_flex().gap_1().flex_wrap();
+    for (w, h) in sizes {
+        size_row = size_row.child(
+            Button::new(ElementId::Name(format!("tile-size-{w}x{h}").into()))
+                .small()
+                .label(format!("{w}×{h}"))
+                .selected(tile.w == w && tile.h == h)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.edit(cx, |layout| layout.resize_tile(row_id, index, w, h));
+                })),
+        );
+    }
+    column = column.child(size_row);
+    if let TileContent::App(id) = &tile.content {
+        let id = id.clone();
+        column = column.child(
+            Button::new("tile-never-show")
+                .small()
+                .label(tr!("switcher_designer.never_show").to_string())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.edit(cx, |layout| layout.set_never_show(&id, Membership::Listed));
+                })),
+        );
+    }
+    column
+        .child(
+            Button::new("tile-remove")
+                .small()
+                .danger()
+                .label(tr!("switcher_designer.remove").to_string())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.edit(cx, |layout| layout.remove_tile(row_id, index));
+                    this.select(Selection::None, cx);
+                })),
+        )
+        .into_any_element()
+}
+
+fn row_inspector(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+    row_id: u16,
+) -> AnyElement {
+    let layout = view.draft();
+    let Some(row) = layout.rows.iter().find(|row| row.id == row_id) else {
+        return empty_hint(pal);
+    };
+    let title = if row.kind == RowKind::List {
+        row.name.clone()
+    } else {
+        tr!("switcher_designer.automatic_row").to_string()
+    };
+    let height = row.height;
+    let enabled = row.enabled;
+    let filled = row.fill;
+    let mut column = v_flex()
+        .gap_3()
+        .child(div().text_size(px(13.0)).child(SharedString::from(title)))
+        .child(heading(
+            pal,
+            tr!("switcher_designer.height").to_string().into(),
+        ))
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("row-height-down")
+                        .small()
+                        .label("−")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let _ = this.edit(cx, |layout| {
+                                layout.set_row_height(row_id, height.saturating_sub(1).max(1))
+                            });
+                        })),
+                )
+                .child(div().text_size(px(12.0)).child(height.to_string()))
+                .child(
+                    Button::new("row-height-up")
+                        .small()
+                        .label("+")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let _ = this.edit(cx, |layout| {
+                                layout.set_row_height(row_id, height.saturating_add(1))
+                            });
+                        })),
+                ),
+        )
+        .child(
+            Button::new("row-visible")
+                .small()
+                .label(if enabled {
+                    tr!("switcher_designer.hide_row").to_string()
+                } else {
+                    tr!("switcher_designer.show_row").to_string()
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let next = if enabled {
+                        Visibility::Hidden
+                    } else {
+                        Visibility::Shown
+                    };
+                    let _ = this.edit(cx, |layout| layout.set_row_enabled(row_id, next));
+                })),
+        );
+    if row.kind.is_automatic() {
+        column = column.child(
+            Button::new("row-fill")
+                .small()
+                .label(tr!("switcher_designer.fill_rest").to_string())
+                .selected(filled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let next = if filled { Fill::Off } else { Fill::Rest };
+                    let _ = this.edit(cx, |layout| layout.set_row_fill(row_id, next));
+                })),
+        );
+    }
+    column
+        .child(
+            Button::new("row-delete")
+                .small()
+                .danger()
+                .label(tr!("switcher_designer.delete_row").to_string())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.edit(cx, |layout| layout.remove_row(row_id));
+                    this.select(Selection::None, cx);
+                })),
+        )
+        .into_any_element()
+}
+
+fn overlay_inspector(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let layout = view.draft();
+    let bans: Vec<String> = layout.never_show.clone();
+    let mut column = v_flex().gap_3().child(heading(
+        pal,
+        tr!("switcher_designer.never_show_title").to_string().into(),
+    ));
+    if bans.is_empty() {
+        column = column.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(pal.text_muted)
+                .child(tr!("switcher_designer.no_bans").to_string()),
+        );
+    }
+    for id in bans {
+        let remove_id = id.clone();
+        column = column.child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .child(SharedString::from(id.clone())),
+                )
+                .child(
+                    Button::new(ElementId::Name(format!("unban-{id}").into()))
+                        .small()
+                        .ghost()
+                        .label("×")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let _ = this.edit(cx, |layout| {
+                                layout.set_never_show(&remove_id, Membership::Unlisted)
+                            });
+                        })),
+                ),
+        );
+    }
+    column.into_any_element()
+}
+
+/// The inspector's text when the selection no longer exists.
+fn empty_hint(pal: Palette) -> AnyElement {
+    div()
+        .text_size(px(12.0))
+        .text_color(pal.text_muted)
+        .child(tr!("switcher_designer.nothing_selected").to_string())
+        .into_any_element()
+}

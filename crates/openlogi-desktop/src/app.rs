@@ -1,5 +1,4 @@
 use crate::ui::theme::FocusRingStyle as _;
-use crate::features::switcher_designer::SwitcherDesigner;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     MouseButton, NavigationDirection, ParentElement, Render, Styled, Subscription, Window, div,
@@ -240,7 +239,6 @@ pub struct AppView {
     lighting_panel: Entity<LightingPanel>,
     camera_preview: Entity<CameraPreview>,
     camera_controls: Entity<CameraControlsPanel>,
-    app_switcher_panel: Entity<SwitcherDesigner>,
     light_panel: Entity<LightPanel>,
     audio_panel: Entity<AudioPanel>,
     profile_icons: ProfileIconCache,
@@ -326,7 +324,6 @@ impl AppView {
         let lighting_panel = cx.new(LightingPanel::new);
         let camera_preview = cx.new(CameraPreview::new);
         let camera_controls = cx.new(CameraControlsPanel::new);
-        let app_switcher_panel = cx.new(|cx| SwitcherDesigner::new(window, cx));
         let light_panel = cx.new(LightPanel::new);
         let audio_panel = cx.new(AudioPanel::new);
         let profile_icons = ProfileIconCache::default();
@@ -351,7 +348,6 @@ impl AppView {
             lighting_panel,
             camera_preview,
             camera_controls,
-            app_switcher_panel,
             light_panel,
             audio_panel,
             profile_icons,
@@ -757,7 +753,6 @@ impl AppView {
                         camera_controls: &self.camera_controls,
                         light_panel: &self.light_panel,
                         audio_panel: &self.audio_panel,
-                        app_switcher: &self.app_switcher_panel,
                     },
                     &self.profile_icons,
                     &self.app_catalog,
