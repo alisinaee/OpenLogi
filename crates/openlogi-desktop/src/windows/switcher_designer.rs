@@ -20,6 +20,7 @@ use gpui::{
     px,
 };
 use gpui_component::{ActiveTheme as _, v_flex};
+use openlogi_core::binding::ActionRingEntry;
 use openlogi_core::switcher_layout::{
     LayoutError, RowKind, SwitcherLayout, SwitcherSources, ViewRow,
 };
@@ -62,6 +63,8 @@ pub(crate) fn row_title(row: &ViewRow) -> SharedString {
 pub(super) enum SidebarTab {
     /// The apps that can be dragged onto a list.
     Apps,
+    /// Shortcuts and other actions that can be dragged onto a list.
+    Actions,
     /// The selection's settings, or the overlay's bans when nothing is selected.
     Inspector,
 }
@@ -182,6 +185,21 @@ impl SwitcherDesignerView {
             .take(60)
             .map(|app| app.id.clone())
             .collect()
+    }
+
+    /// Place an action in the first free cell of list row `row_id`.
+    pub(super) fn place_action(
+        &mut self,
+        row_id: u16,
+        entry: ActionRingEntry,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.edit(cx, |layout| {
+            layout.place_first_free(
+                row_id,
+                openlogi_core::switcher_layout::TileContent::Action(entry),
+            )
+        });
     }
 
     /// Place an app in the first free cell of list row `row_id`.

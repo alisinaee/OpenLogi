@@ -13,7 +13,7 @@ use openlogi_core::switcher_layout::{
 use openlogi_ui::switcher_card::canvas_card;
 
 use super::model::Selection;
-use super::sidebar::DraggedApp;
+use super::sidebar::{DraggedAction, DraggedApp};
 use super::{SwitcherDesignerView, row_title};
 use crate::ui::theme;
 
@@ -128,6 +128,10 @@ fn row_layers(
                     .drag_over::<DraggedApp>(|style, _, _, _| style.bg(theme::accent_tint()))
                     .on_drop(cx.listener(move |this, dragged: &DraggedApp, _, cx| {
                         this.place_app(row_id, dragged.id.clone(), cx);
+                    }))
+                    .drag_over::<DraggedAction>(|style, _, _, _| style.bg(theme::accent_tint()))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedAction, _, cx| {
+                        this.place_action(row_id, dragged.entry.clone(), cx);
                     }))
                     .into_any_element(),
             );

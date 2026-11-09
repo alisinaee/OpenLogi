@@ -18,6 +18,8 @@ use gpui_component::{
 };
 use openlogi_core::switcher_layout::{Fill, Membership, RowKind, TileContent, Visibility};
 
+use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
+
 use super::model::Selection;
 use super::{SidebarTab, SwitcherDesignerView};
 use crate::ui::theme::{self, Palette};
@@ -55,6 +57,7 @@ pub(super) fn sidebar(
     let pal = theme::palette(cx);
     let body = match view.tab {
         SidebarTab::Apps => apps_body(view, pal, cx),
+        SidebarTab::Actions => actions_body(pal, cx),
         SidebarTab::Inspector => inspector_body(view, pal, cx),
     };
     v_flex()
@@ -81,6 +84,16 @@ pub(super) fn sidebar(
                         })),
                 )
                 .child(
+                    Button::new("sidebar-tab-actions")
+                        .small()
+                        .label(tr!("switcher_designer.tab_actions").to_string())
+                        .selected(view.tab == SidebarTab::Actions)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tab = SidebarTab::Actions;
+                            cx.notify();
+                        })),
+                )
+                .child(
                     Button::new("sidebar-tab-inspector")
                         .small()
                         .label(tr!("switcher_designer.tab_inspector").to_string())
@@ -99,6 +112,100 @@ pub(super) fn sidebar(
                 .p_2()
                 .child(body),
         )
+}
+
+/// A shortcut or other action in the Actions tab: what it does, and the label it shows on the overlay.
+#[derive(Clone)]
+pub(super) struct DraggedAction {
+    /// The entry a tile of this action will hold.
+    pub(super) entry: ActionRingEntry,
+    /// The name shown under the drag and on the tile.
+    pub(super) name: &'static str,
+    pub(super) pal: Palette,
+}
+
+impl Render for DraggedAction {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_2()
+            .rounded(self.pal.control_radius)
+            .bg(self.pal.control)
+            .border_1()
+            .border_color(self.pal.border)
+            .opacity(0.85)
+            .text_size(px(12.0))
+            .child(SharedString::from(self.name))
+    }
+}
+
+/// The presets the Actions tab offers: each action with its short label.
+fn presets() -> Vec<(Action, &'static str)> {
+    vec![
+        (Action::Copy, "Copy"),
+        (Action::Paste, "Paste"),
+        (Action::Cut, "Cut"),
+        (Action::Undo, "Undo"),
+        (Action::Redo, "Redo"),
+        (Action::SelectAll, "Select all"),
+        (Action::Find, "Find"),
+        (Action::Save, "Save"),
+        (Action::NewTab, "New tab"),
+        (Action::CloseTab, "Close tab"),
+        (Action::ReopenTab, "Reopen tab"),
+        (Action::MissionControl, "Mission Control"),
+    ]
+}
+
+/// The actions tab: preset shortcuts, each draggable onto a list and placed by
+/// a click in the target list.
+fn actions_body(pal: Palette, cx: &mut gpui::Context<SwitcherDesignerView>) -> AnyElement {
+    let mut rows: Vec<AnyElement> =
+        vec![heading(pal, tr!("switcher_designer.quick").to_string().into()).into_any_element()];
+    for (action, name) in presets() {
+        let Ok(ring) = RingAction::new(action) else {
+            continue;
+        };
+        let entry = ActionRingEntry::new(ring).with_label(name);
+        rows.push(action_row(pal, entry, name, cx));
+    }
+    v_flex().w_full().children(rows).into_any_element()
+}
+
+/// One preset action row: a drag source and a click target.
+fn action_row(
+    pal: Palette,
+    entry: ActionRingEntry,
+    name: &'static str,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let dragged = DraggedAction {
+        entry: entry.clone(),
+        name,
+        pal,
+    };
+    let click_entry = entry;
+    h_flex()
+        .id(ElementId::Name(format!("switcher-action-{name}").into()))
+        .h(px(36.0))
+        .px_2()
+        .items_center()
+        .rounded(pal.control_radius)
+        .hover(|style| style.bg(pal.control_hover))
+        .cursor_pointer()
+        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(list) = this.target_list() {
+                this.place_action(list, click_entry.clone(), cx);
+            }
+        }))
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(12.0))
+                .child(SharedString::from(name)),
+        )
+        .into_any_element()
 }
 
 /// A small section heading in the sidebar.
