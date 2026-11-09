@@ -14,19 +14,20 @@ mod stage;
 mod tests;
 mod toolbar;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, SharedString, Size, Styled as _, Subscription, Task, Window, div,
-    px,
+    MouseButton, MouseMoveEvent, ParentElement as _, Render, SharedString, Size, Styled as _,
+    Subscription, Task, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, v_flex};
-use openlogi_core::binding::ActionRingEntry;
 use openlogi_core::switcher_layout::{
     LayoutError, MAX_ROW_HEIGHT, Rect, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
-    ViewRow, logical_px,
+    TileContent, ViewRow, logical_px,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -86,6 +87,11 @@ pub struct SwitcherDesignerView {
     pub(super) tab: SidebarTab,
     /// The drag in progress on the stage, if any.
     pub(super) gesture: Option<Gesture>,
+    /// The content of an item being dragged in from the sidebar.
+    pub(super) dragged_item: Option<TileContent>,
+    /// Where the stage's top-left corner is, in window px, and its scale. The stage sets both while drawing.
+    pub(super) stage_origin: Rc<Cell<(f32, f32)>>,
+    pub(super) stage_scale: Rc<Cell<f32>>,
     /// Tiles mid-move, keyed by `(row id, index in the row's tiles)`.
     pub(super) motion: BTreeMap<(u16, usize), Motion>,
     /// Where each tile was last drawn, to tell when it has moved.
@@ -122,6 +128,9 @@ impl SwitcherDesignerView {
             installed: Vec::new(),
             tab: SidebarTab::Apps,
             gesture: None,
+            dragged_item: None,
+            stage_origin: Rc::new(Cell::new((0.0, 0.0))),
+            stage_scale: Rc::new(Cell::new(1.0)),
             motion: BTreeMap::new(),
             targets: BTreeMap::new(),
             focus: cx.focus_handle(),
@@ -269,6 +278,73 @@ impl SwitcherDesignerView {
         }
     }
 
+    /// Press an app or action in the sidebar. It becomes a drag once the pointer travels.
+    pub(super) fn begin_item(
+        &mut self,
+        content: TileContent,
+        start: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        self.dragged_item = Some(content);
+        self.gesture = Some(Gesture::Item {
+            start,
+            dragging: false,
+            target: None,
+        });
+        cx.notify();
+    }
+
+    /// The item gesture after the pointer moved to `(x, y)`. The pointer's cell on
+    /// the stage is found from the stage's screen position and scale.
+    fn moved_item(&self, gesture: Gesture, x: f32, y: f32) -> Gesture {
+        let Gesture::Item {
+            start,
+            dragging,
+            target,
+        } = gesture
+        else {
+            return gesture;
+        };
+        let dragging = dragging || (x - start.0).abs() > 4.0 || (y - start.1).abs() > 4.0;
+        let mut target = target;
+        let scale = self.stage_scale.get();
+        if dragging && scale > 0.0 {
+            let (origin_x, origin_y) = self.stage_origin.get();
+            let (lx, ly) = ((x - origin_x) / scale, (y - origin_y) / scale);
+            let draft = self.draft();
+            let geometry = draft.geometry(RowFilter::All);
+            let cell = logical_px(draft.cell.px());
+            let step = cell + logical_px(draft.cell.gap());
+            let hovered = geometry.rows.iter().find(|row| {
+                let (left, top) = (logical_px(row.body.x), logical_px(row.body.y));
+                let (right, bottom) = (left + logical_px(row.body.w), top + logical_px(row.body.h));
+                lx >= left && lx < right && ly >= top && ly < bottom
+            });
+            target = None;
+            if let (Some(row), Some(content)) = (hovered, self.dragged_item.clone()) {
+                let col = clamp_cells(
+                    (lx - logical_px(row.body.x) - cell / 2.0) / step,
+                    0,
+                    draft.columns.saturating_sub(1),
+                );
+                let line = clamp_cells(
+                    (ly - logical_px(row.body.y) - cell / 2.0) / step,
+                    0,
+                    MAX_ROW_HEIGHT.saturating_sub(1),
+                );
+                let mut probe = draft.clone();
+                if probe.drop_tile(row.id, (col, line), content).is_ok() {
+                    target = Some((row.id, col, line));
+                }
+            }
+        }
+        Gesture::Item {
+            start,
+            dragging,
+            target,
+        }
+    }
+
     /// Start a handle drag. The draft changes only when the drag is released.
     pub(super) fn begin_gesture(&mut self, gesture: Gesture, cx: &mut Context<Self>) {
         self.gesture = Some(gesture);
@@ -280,6 +356,15 @@ impl SwitcherDesignerView {
         let Some(gesture) = self.gesture else {
             return;
         };
+        if let Gesture::Item { .. } = gesture {
+            let next = self.moved_item(gesture, x, y);
+            if next != gesture {
+                self.gesture = Some(next);
+                self.refresh_motion();
+            }
+            cx.notify();
+            return;
+        }
         if let Gesture::Move { .. } = gesture {
             let next = self.moved_tile(gesture, x, y);
             if next != gesture {
@@ -301,7 +386,7 @@ impl SwitcherDesignerView {
                     ..
                 } => probe.resize_tile(row, index, preview.0, preview.1).is_ok(),
                 Gesture::Height { row, preview, .. } => probe.set_row_height(row, preview).is_ok(),
-                Gesture::Move { .. } => false,
+                Gesture::Move { .. } | Gesture::Item { .. } => false,
             };
             if accepted {
                 self.gesture = Some(candidate);
@@ -359,6 +444,34 @@ impl SwitcherDesignerView {
                     self.select(Selection::Tile(from_row, index), cx);
                 }
             }
+            Gesture::Item {
+                target, dragging, ..
+            } => {
+                let content = self.dragged_item.take();
+                match (dragging, target, content) {
+                    (true, Some((row, col, line)), Some(content)) => {
+                        if self
+                            .edit(cx, |layout| layout.drop_tile(row, (col, line), content))
+                            .is_ok()
+                        {
+                            let last = self
+                                .draft()
+                                .rows
+                                .iter()
+                                .find(|candidate| candidate.id == row)
+                                .map_or(0, |candidate| candidate.tiles.len().saturating_sub(1));
+                            self.model.select(Selection::Tile(row, last));
+                        }
+                    }
+                    (false, _, Some(content)) => {
+                        // A click without travel places the item in the target list.
+                        if let Some(list) = self.target_list() {
+                            let _ = self.edit(cx, |layout| layout.place_first_free(list, content));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
         cx.notify();
@@ -367,6 +480,7 @@ impl SwitcherDesignerView {
     /// Drop the drag in progress, changing nothing.
     pub(super) fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
         self.gesture = None;
+        self.dragged_item = None;
         cx.notify();
     }
 
@@ -395,34 +509,18 @@ impl SwitcherDesignerView {
             }) => {
                 let _ = layout.move_tile(from_row, index, row, (col, line));
             }
-            Some(Gesture::Move { .. }) | None => {}
+            Some(Gesture::Item {
+                target: Some((row, col, line)),
+                dragging: true,
+                ..
+            }) => {
+                if let Some(content) = &self.dragged_item {
+                    let _ = layout.drop_tile(row, (col, line), content.clone());
+                }
+            }
+            Some(Gesture::Item { .. } | Gesture::Move { .. }) | None => {}
         }
         layout
-    }
-
-    /// Place an action in the first free cell of list row `row_id`.
-    pub(super) fn place_action(
-        &mut self,
-        row_id: u16,
-        entry: ActionRingEntry,
-        cx: &mut Context<Self>,
-    ) {
-        let _ = self.edit(cx, |layout| {
-            layout.place_first_free(
-                row_id,
-                openlogi_core::switcher_layout::TileContent::Action(entry),
-            )
-        });
-    }
-
-    /// Place an app in the first free cell of list row `row_id`.
-    pub(super) fn place_app(&mut self, row_id: u16, app: String, cx: &mut Context<Self>) {
-        let _ = self.edit(cx, |layout| {
-            layout.place_first_free(
-                row_id,
-                openlogi_core::switcher_layout::TileContent::App(app),
-            )
-        });
     }
 
     /// The list a new app goes into: the selected list, else the first enabled one.
@@ -497,6 +595,14 @@ pub(super) enum Gesture {
         target: Option<(u16, u8, u8)>,
         dragging: bool,
     },
+    /// Dragging an app or action from the sidebar onto the stage.
+    Item {
+        /// The pointer, in window px, where the press began.
+        start: (f32, f32),
+        dragging: bool,
+        /// Where the item would land: row, column, line.
+        target: Option<(u16, u8, u8)>,
+    },
     /// Dragging a row's bottom edge to a new height in cells.
     Height {
         row: u16,
@@ -536,7 +642,7 @@ impl Gesture {
                     ),
                 }
             }
-            Self::Move { .. } => self,
+            Self::Move { .. } | Self::Item { .. } => self,
             Self::Height {
                 row,
                 base,
@@ -696,6 +802,13 @@ impl Render for SwitcherDesignerView {
             .bg(cx.theme().background)
             .text_color(pal.text_primary)
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.drag_to(f32::from(event.position.x), f32::from(event.position.y), cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_gesture(cx)),
+            )
             .on_key_down(cx.listener(Self::on_key))
             .child(toolbar::toolbar(self, window, cx))
             .child(

@@ -454,3 +454,22 @@ fn moving_a_tile_onto_another_pushes_it_aside() {
     );
     assert!(layout.validate().is_ok());
 }
+
+#[test]
+fn dropping_a_tile_on_a_filled_cell_pushes_it_aside() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    layout
+        .drop_tile(2, (0, 0), app("com.b"))
+        .expect("the drop lands");
+    let row = layout.rows.iter().find(|row| row.id == 2).expect("row");
+    let at = |id: &str| {
+        row.tiles
+            .iter()
+            .find(|tile| tile.content == app(id))
+            .expect("kept")
+    };
+    assert_eq!((at("com.b").col, at("com.b").line), (0, 0));
+    assert_eq!((at("com.a").col, at("com.a").line), (1, 0));
+    assert!(layout.validate().is_ok());
+}

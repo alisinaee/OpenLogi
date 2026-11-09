@@ -5,9 +5,8 @@ use std::collections::BTreeSet;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, img, px,
+    AnyElement, ElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, SharedString, Styled as _, div, img, px,
 };
 use gpui_component::{
     Selectable as _, Sizable as _,
@@ -23,31 +22,6 @@ use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
 use super::model::Selection;
 use super::{SidebarTab, SwitcherDesignerView};
 use crate::ui::theme::{self, Palette};
-
-/// A sidebar app being dragged onto the overlay.
-#[derive(Clone)]
-pub(super) struct DraggedApp {
-    /// The app's bundle identifier.
-    pub(super) id: String,
-    /// The name shown under the drag.
-    pub(super) name: String,
-    pub(super) pal: Palette,
-}
-
-impl Render for DraggedApp {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
-            .py_2()
-            .rounded(self.pal.control_radius)
-            .bg(self.pal.control)
-            .border_1()
-            .border_color(self.pal.border)
-            .opacity(0.85)
-            .text_size(px(12.0))
-            .child(SharedString::from(self.name.clone()))
-    }
-}
 
 /// The sidebar element: its tabs, then the open tab's body.
 pub(super) fn sidebar(
@@ -114,31 +88,6 @@ pub(super) fn sidebar(
         )
 }
 
-/// A shortcut or other action in the Actions tab: what it does, and the label it shows on the overlay.
-#[derive(Clone)]
-pub(super) struct DraggedAction {
-    /// The entry a tile of this action will hold.
-    pub(super) entry: ActionRingEntry,
-    /// The name shown under the drag and on the tile.
-    pub(super) name: &'static str,
-    pub(super) pal: Palette,
-}
-
-impl Render for DraggedAction {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
-            .py_2()
-            .rounded(self.pal.control_radius)
-            .bg(self.pal.control)
-            .border_1()
-            .border_color(self.pal.border)
-            .opacity(0.85)
-            .text_size(px(12.0))
-            .child(SharedString::from(self.name))
-    }
-}
-
 /// The presets the Actions tab offers: each action with its short label.
 fn presets() -> Vec<(Action, &'static str)> {
     vec![
@@ -179,12 +128,7 @@ fn action_row(
     name: &'static str,
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
-    let dragged = DraggedAction {
-        entry: entry.clone(),
-        name,
-        pal,
-    };
-    let click_entry = entry;
+    let item = entry;
     h_flex()
         .id(ElementId::Name(format!("switcher-action-{name}").into()))
         .h(px(36.0))
@@ -193,12 +137,13 @@ fn action_row(
         .rounded(pal.control_radius)
         .hover(|style| style.bg(pal.control_hover))
         .cursor_pointer()
-        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(list) = this.target_list() {
-                this.place_action(list, click_entry.clone(), cx);
-            }
-        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                let start = (f32::from(event.position.x), f32::from(event.position.y));
+                this.begin_item(TileContent::Action(item.clone()), start, cx);
+            }),
+        )
         .child(
             div()
                 .flex_1()
@@ -290,12 +235,7 @@ fn app_row(
                 .iter()
                 .any(|tile| tile.content == TileContent::App(id.to_owned()))
     });
-    let dragged = DraggedApp {
-        id: id.to_owned(),
-        name: name.clone(),
-        pal,
-    };
-    let click_id = id.to_owned();
+    let item_id = id.to_owned();
     h_flex()
         .id(ElementId::Name(format!("switcher-app-{id}").into()))
         .h(px(36.0))
@@ -305,12 +245,13 @@ fn app_row(
         .rounded(pal.control_radius)
         .hover(|style| style.bg(pal.control_hover))
         .cursor_pointer()
-        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(list) = this.target_list() {
-                this.place_app(list, click_id.clone(), cx);
-            }
-        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                let start = (f32::from(event.position.x), f32::from(event.position.y));
+                this.begin_item(TileContent::App(item_id.clone()), start, cx);
+            }),
+        )
         .child(face)
         .child(
             div()

@@ -276,6 +276,33 @@ impl SwitcherLayout {
         })
     }
 
+    /// Drop a 1×1 tile at `(col, line)` of row `row_id`. Tiles it lands on slide
+    /// aside, as they do when a tile is resized or moved.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row is unknown, or the content does not fit the row.
+    pub fn drop_tile(
+        &mut self,
+        row_id: u16,
+        (col, line): (u8, u8),
+        content: TileContent,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let columns = layout.columns;
+            let row = row_mut(layout, row_id)?;
+            row.tiles.push(Tile {
+                col,
+                line,
+                w: 1,
+                h: 1,
+                content,
+            });
+            let anchor = row.tiles.len() - 1;
+            reflow(row, columns, anchor)
+        })
+    }
+
     /// Resize the tile at `index` of row `row_id`.
     ///
     /// # Errors

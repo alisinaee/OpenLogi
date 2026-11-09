@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
+    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -23,7 +23,6 @@ use openlogi_core::switcher_layout::{
 use openlogi_ui::switcher_card::canvas_card;
 
 use super::model::Selection;
-use super::sidebar::{DraggedAction, DraggedApp};
 use super::{Gesture, SwitcherDesignerView, row_title};
 use crate::ui::theme;
 
@@ -104,10 +103,24 @@ pub(super) fn stage(
     );
 
     let card = canvas_card(&overlay, scale, &row_title);
+    // The stage reports where it sits on screen, so a drag from the sidebar knows
+    // which cell the pointer is over.
+    view.stage_scale.set(scale);
+    let origin = view.stage_origin.clone();
     let mut stage = div()
         .relative()
         .w(px(at(geometry.w)))
         .h(px(at(geometry.h)))
+        .child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    origin.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y)));
+                },
+                |(), _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
         .child(card);
     for layer in layers {
         stage = stage.child(layer);
@@ -120,13 +133,6 @@ pub(super) fn stage(
         .items_center()
         .justify_center()
         .bg(pal.page)
-        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-            this.drag_to(f32::from(event.position.x), f32::from(event.position.y), cx);
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| this.finish_gesture(cx)),
-        )
         .child(stage);
     if !view.live {
         root = root.child(
@@ -194,28 +200,10 @@ fn list_layers(
 ) -> Vec<gpui::AnyElement> {
     let pal = theme::palette(cx);
     let at = |v: u32| logical_px(v) * scale;
-    let row_id = row.id;
     let mut out: Vec<gpui::AnyElement> = Vec::new();
     if row.kind != RowKind::List {
         return out;
     }
-    out.push(
-        div()
-            .absolute()
-            .left(px(at(body.x)))
-            .top(px(at(body.y)))
-            .w(px(at(body.w)))
-            .h(px(at(body.h)))
-            .drag_over::<DraggedApp>(|style, _, _, _| style.bg(theme::accent_tint()))
-            .on_drop(cx.listener(move |this, dragged: &DraggedApp, _, cx| {
-                this.place_app(row_id, dragged.id.clone(), cx);
-            }))
-            .drag_over::<DraggedAction>(|style, _, _, _| style.bg(theme::accent_tint()))
-            .on_drop(cx.listener(move |this, dragged: &DraggedAction, _, cx| {
-                this.place_action(row_id, dragged.entry.clone(), cx);
-            }))
-            .into_any_element(),
-    );
     if row.tiles.is_empty() {
         out.push(
             h_flex()
@@ -248,8 +236,8 @@ fn title_layers(
     scale: f32,
     cx: &mut Context<SwitcherDesignerView>,
 ) -> Vec<gpui::AnyElement> {
-    let at = |v: u32| logical_px(v) * scale;
     let row_id = row.id;
+    let at = |v: u32| logical_px(v) * scale;
     let mut out: Vec<gpui::AnyElement> = Vec::new();
     let Some(title) = title else {
         return out;
