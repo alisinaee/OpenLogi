@@ -5,13 +5,17 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CellSize, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent, Visibility};
+use super::{
+    CellSize, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent, Visibility, logical_px,
+};
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
 use crate::switcher_rows::{RowApp, SwitcherRows, SwitcherWindow};
 
-/// The share of a tile's pointer movement per count of the scroll wheel, in px.
-pub const POINTER_PX_PER_COUNT: i32 = 4;
+/// Mouse counts that carry the pointer across one tile. The gain is per tile, so
+/// the same hand travel moves the selection the same number of tiles whatever the
+/// cell size, the overlay's fit, or the mouse's resolution.
+pub const COUNTS_PER_TILE: f32 = 24.0;
 
 /// Everything the agent knows that a switcher view is filled from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +134,23 @@ impl CanvasView {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.rows.iter().all(|row| row.tiles.is_empty())
+    }
+
+    /// The tile nearest the point `(x, y)`, as `(row id, index into its tiles)`.
+    /// A point inside a tile is that tile; a point in a gap or the padding is the
+    /// tile closest to it. `None` only when the view holds no tile.
+    #[must_use]
+    pub fn nearest_tile(&self, x: u32, y: u32) -> Option<(u16, u16)> {
+        self.rows
+            .iter()
+            .flat_map(|row| {
+                row.tiles
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, tile)| (row.id, index, tile.rect))
+            })
+            .min_by_key(|(_, _, rect)| distance_sq(*rect, x, y))
+            .and_then(|(id, index, _)| Some((id, u16::try_from(index).ok()?)))
     }
 
     /// The tile under the point `(x, y)`, as `(row id, index into its tiles)`.
@@ -326,10 +347,11 @@ fn app_entry(id: &str, sources: &SwitcherSources) -> RowApp {
 
 /// Pointer selection over a view. Moving the pointer selects the tile under it;
 /// over a gap the last selection stays.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CanvasSelection {
     view: CanvasView,
-    pointer: (u32, u32),
+    /// The pointer in layout px. Fractions are kept, so slow movement still adds up.
+    pointer: (f32, f32),
 }
 
 impl CanvasSelection {
@@ -337,37 +359,36 @@ impl CanvasSelection {
     /// select that tile.
     #[must_use]
     pub fn open(mut view: CanvasView) -> Self {
-        let pointer = view
+        let centre_of_first = view
             .rows
             .iter()
             .flat_map(|row| row.tiles.iter())
             .next()
-            .map_or((view.w / 2, view.h / 2), |tile| {
-                (tile.rect.x + tile.rect.w / 2, tile.rect.y + tile.rect.h / 2)
+            .map(|tile| {
+                (
+                    logical_px(tile.rect.x) + logical_px(tile.rect.w) / 2.0,
+                    logical_px(tile.rect.y) + logical_px(tile.rect.h) / 2.0,
+                )
             });
-        view.cursor = view.tile_at(pointer.0, pointer.1);
+        let pointer =
+            centre_of_first.unwrap_or_else(|| (logical_px(view.w) / 2.0, logical_px(view.h) / 2.0));
+        view.cursor = view.nearest_tile(to_px(pointer.0), to_px(pointer.1));
         Self { view, pointer }
     }
 
-    /// Move the pointer by `dx`, `dy` counts; returns whether the selection changed.
+    /// Move the pointer by `dx`, `dy` mouse counts. The pointer always selects the
+    /// tile it is nearest to, so gaps and edges never leave a stale selection.
+    /// Returns whether the selection changed.
     pub fn motion(&mut self, dx: i16, dy: i16) -> bool {
-        let step = i64::from(POINTER_PX_PER_COUNT);
-        let x = clamp_axis(
-            i64::from(self.pointer.0) + i64::from(dx) * step,
-            self.view.w,
-        );
-        let y = clamp_axis(
-            i64::from(self.pointer.1) + i64::from(dy) * step,
-            self.view.h,
-        );
+        let pitch = logical_px(self.view.cell.px() + self.view.cell.gap());
+        let gain = pitch / COUNTS_PER_TILE;
+        let x = (self.pointer.0 + f32::from(dx) * gain).clamp(0.0, last_px(self.view.w));
+        let y = (self.pointer.1 + f32::from(dy) * gain).clamp(0.0, last_px(self.view.h));
         self.pointer = (x, y);
-        match self.view.tile_at(x, y) {
-            Some(cursor) if Some(cursor) != self.view.cursor => {
-                self.view.cursor = Some(cursor);
-                true
-            }
-            _ => false,
-        }
+        let next = self.view.nearest_tile(to_px(x), to_px(y));
+        let changed = next != self.view.cursor;
+        self.view.cursor = next;
+        changed
     }
 
     /// What the overlay draws now.
@@ -383,12 +404,6 @@ impl CanvasSelection {
             .cursor
             .and_then(|cursor| self.view.entry_at(cursor))
     }
-}
-
-/// `value` kept inside `0..size`.
-fn clamp_axis(value: i64, size: u32) -> u32 {
-    let max = i64::from(size.saturating_sub(1));
-    u32::try_from(value.clamp(0, max)).unwrap_or(0)
 }
 
 /// The overlay's scale on a display whose usable area is `usable_w × usable_h`
@@ -415,4 +430,35 @@ pub struct Fit {
     pub scale: f32,
     /// Whether the cap, not the layout's own size, limited the scale.
     pub capped: bool,
+}
+
+/// `value` as a pixel index, rounded. The value is clamped to the canvas first.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "rounded and clamped into u32 range first"
+)]
+fn to_px(value: f32) -> u32 {
+    value.round().clamp(0.0, 1.0e9) as u32
+}
+
+/// The last pixel index of a canvas of `size` px, as a float.
+fn last_px(size: u32) -> f32 {
+    logical_px(size.saturating_sub(1))
+}
+
+/// The squared distance from the point `(x, y)` to the nearest pixel of `rect`; zero inside it.
+fn distance_sq(rect: Rect, x: u32, y: u32) -> u64 {
+    let axis = |at: u32, start: u32, size: u32| {
+        let end = start + size;
+        if at < start {
+            u64::from(start - at)
+        } else if at >= end {
+            u64::from(at + 1 - end)
+        } else {
+            0
+        }
+    };
+    let (dx, dy) = (axis(x, rect.x, rect.w), axis(y, rect.y, rect.h));
+    dx * dx + dy * dy
 }

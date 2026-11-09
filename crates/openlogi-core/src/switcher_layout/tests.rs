@@ -244,27 +244,42 @@ fn never_show_and_block_remove_apps_from_view() {
 }
 
 #[test]
-fn selection_moves_across_tiles_and_keeps_last_over_gap() {
+fn selection_follows_the_pointer_to_the_nearest_tile() {
     let layout = SwitcherLayout::default_layout();
     let view = layout.view(&sources_with_windows(&["com.a", "com.b"]));
     let mut selection = CanvasSelection::open(view);
-    // Tile one spans x 14..62, tile two 68..116, and the gap is 62..68.
+    // Tile one spans x 14..62 and tile two 68..116. The pointer starts on tile one.
     assert_eq!(
         selection.selection(),
         Some(&ViewEntry::Window(window(1, "com.a")))
     );
-    assert!(
-        !selection.motion(6, 0),
-        "24 px lands in the gap, nothing changes"
-    );
-    assert_eq!(
-        selection.selection(),
-        Some(&ViewEntry::Window(window(1, "com.a")))
-    );
-    assert!(selection.motion(2, 0), "8 px more lands on tile two");
+    // 14 counts is 31.5 px at 2.25 px per count: x lands on tile two.
+    assert!(selection.motion(14, 0));
     assert_eq!(
         selection.selection(),
         Some(&ViewEntry::Window(window(2, "com.b")))
+    );
+    // Back past the gap and onto tile one, with no stale selection on the way.
+    assert!(selection.motion(-20, 0));
+    assert_eq!(
+        selection.selection(),
+        Some(&ViewEntry::Window(window(1, "com.a")))
+    );
+}
+
+#[test]
+fn slow_movement_adds_up_across_reports() {
+    let layout = SwitcherLayout::default_layout();
+    let view = layout.view(&sources_with_windows(&["com.a", "com.b"]));
+    let mut selection = CanvasSelection::open(view);
+    // One count is a fraction of a pixel; a hundred of them must still cross a tile.
+    let mut changed = false;
+    for _ in 0..40 {
+        changed |= selection.motion(1, 0);
+    }
+    assert!(
+        changed,
+        "forty single counts move the selection to tile two"
     );
 }
 

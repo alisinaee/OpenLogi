@@ -19,7 +19,7 @@ mod view;
 mod tests;
 
 pub use view::{
-    CanvasSelection, CanvasView, Fit, POINTER_PX_PER_COUNT, SwitcherSources, ViewEntry, ViewRow,
+    COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, SwitcherSources, ViewEntry, ViewRow,
     ViewScope, ViewTile, fit,
 };
 

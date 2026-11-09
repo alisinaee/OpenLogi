@@ -538,6 +538,16 @@ pub(crate) struct ButtonInputHandle {
     generation: Arc<AtomicU64>,
     accepting: Arc<AtomicBool>,
     next_press: Arc<AtomicU64>,
+    /// Travel that a full queue turned away, owed to the press it belongs to.
+    unsent_motion: Arc<std::sync::Mutex<UnsentMotion>>,
+}
+
+/// The travel of one press that has not reached the worker yet.
+#[derive(Default)]
+struct UnsentMotion {
+    press: Option<PressToken>,
+    dx: i32,
+    dy: i32,
 }
 
 impl ButtonInputHandle {
@@ -671,25 +681,47 @@ impl ButtonInputHandle {
         )
     }
 
-    /// Report `dx` and `dy` counts of travel while `press` is down. Travel is
-    /// a stream a later report supersedes, so a full queue drops it quietly:
-    /// invalidating every press, as a lost release does, would end the very
-    /// hold the travel belongs to.
+    /// Report `dx` and `dy` counts of travel while `press` is down. A full queue
+    /// keeps the travel for the next report, so no movement is lost. Invalidating
+    /// every press, as a lost release does, would end the very hold it belongs to.
     pub(crate) fn try_motion_while_pressed(&self, token: &PressToken, dx: i16, dy: i16) -> bool {
         let generation = self.generation.load(Ordering::Acquire);
         if token.generation != generation || !self.accepting.load(Ordering::Acquire) {
             return false;
         }
-        self.events
+        let mut owed = self
+            .unsent_motion
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Travel owed to an earlier press never moves this one.
+        if owed.press.as_ref() != Some(token) {
+            *owed = UnsentMotion {
+                press: Some(token.clone()),
+                ..UnsentMotion::default()
+            };
+        }
+        let total_dx = owed.dx + i32::from(dx);
+        let total_dy = owed.dy + i32::from(dy);
+        let (send_dx, send_dy) = (clamp_counts(total_dx), clamp_counts(total_dy));
+        let sent = self
+            .events
             .try_send(ButtonCommand::Input {
                 generation,
                 input: ButtonInput::MotionWhilePressed {
                     token: token.clone(),
-                    dx,
-                    dy,
+                    dx: send_dx,
+                    dy: send_dy,
                 },
             })
-            .is_ok()
+            .is_ok();
+        let (kept_dx, kept_dy) = if sent {
+            (total_dx - i32::from(send_dx), total_dy - i32::from(send_dy))
+        } else {
+            (total_dx, total_dy)
+        };
+        owed.dx = kept_dx;
+        owed.dy = kept_dy;
+        sent
     }
 
     pub(crate) fn cancel_stale_press(&self, token: &PressToken) {
@@ -831,6 +863,7 @@ impl ButtonRuntimeOwner {
             generation: Arc::clone(&generation),
             accepting: Arc::new(AtomicBool::new(true)),
             next_press: Arc::new(AtomicU64::new(1)),
+            unsent_motion: Arc::default(),
         };
         let worker = thread::Builder::new()
             .name("openlogi-buttons".into())
@@ -885,3 +918,8 @@ impl Drop for ButtonRuntimeOwner {
 
 #[cfg(test)]
 mod tests;
+
+/// `total` as mouse counts, saturated to the range one report can carry.
+fn clamp_counts(total: i32) -> i16 {
+    i16::try_from(total).unwrap_or(if total < 0 { i16::MIN } else { i16::MAX })
+}
