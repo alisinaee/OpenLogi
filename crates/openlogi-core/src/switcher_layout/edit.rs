@@ -1,0 +1,395 @@
+//! Edit operations on a layout. Each one works on a copy, validates it and only
+//! then replaces the layout, so a rejected edit changes nothing.
+
+use super::{
+    CellSize, Fill, LayoutError, MAX_NAME_CHARS, Membership, Row, RowKind, SwitcherLayout, Tile,
+    TileContent, Visibility,
+};
+
+impl SwitcherLayout {
+    /// Run `edit` on a copy, validate the copy, and keep it only if both succeed.
+    fn transact<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Self) -> Result<T, LayoutError>,
+    ) -> Result<T, LayoutError> {
+        let mut next = self.clone();
+        let out = edit(&mut next)?;
+        next.validate()?;
+        *self = next;
+        Ok(out)
+    }
+
+    /// Set the cell size.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_cell(&mut self, cell: CellSize) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.cell = cell;
+            Ok(())
+        })
+    }
+
+    /// Set the overlay's width in columns.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the count is out of range or a tile would fall outside.
+    pub fn set_columns(&mut self, columns: u8) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.columns = columns;
+            Ok(())
+        })
+    }
+
+    /// Show or hide tile labels.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_labels(&mut self, labels: Visibility) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.labels = labels;
+            Ok(())
+        })
+    }
+
+    /// Show or hide row titles.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_titles(&mut self, titles: Visibility) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.titles = titles;
+            Ok(())
+        })
+    }
+
+    /// Append a row of `kind` and return its new id. A list is named "List N"
+    /// and an automatic row fills its free cells.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the layout is full of rows or lists, or the automatic kind is already present.
+    pub fn add_row(&mut self, kind: RowKind) -> Result<u16, LayoutError> {
+        self.transact(|layout| {
+            let id = layout
+                .rows
+                .iter()
+                .map(|row| row.id)
+                .max()
+                .map_or(1, |max| max.saturating_add(1));
+            let row = if kind == RowKind::List {
+                let number = layout
+                    .rows
+                    .iter()
+                    .filter(|row| row.kind == RowKind::List)
+                    .count()
+                    + 1;
+                Row::list(id, format!("List {number}"))
+            } else {
+                Row::automatic(id, kind)
+            };
+            layout.rows.push(row);
+            Ok(id)
+        })
+    }
+
+    /// Remove a row and everything in it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id`.
+    pub fn remove_row(&mut self, id: u16) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let index = row_index(layout, id)?;
+            layout.rows.remove(index);
+            Ok(())
+        })
+    }
+
+    /// Move a row to position `to_index`, counted after it is taken out.
+    /// Positions past the end put the row last.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id`.
+    pub fn move_row(&mut self, id: u16, to_index: usize) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let index = row_index(layout, id)?;
+            let row = layout.rows.remove(index);
+            let to = to_index.min(layout.rows.len());
+            layout.rows.insert(to, row);
+            Ok(())
+        })
+    }
+
+    /// Show or hide a row.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id`.
+    pub fn set_row_enabled(&mut self, id: u16, visibility: Visibility) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, id)?.enabled = visibility == Visibility::Shown;
+            Ok(())
+        })
+    }
+
+    /// Rename a list row. The name is trimmed and must be 1 to 32 characters.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row is not a list, or the name is empty or too long.
+    pub fn rename_row(&mut self, id: u16, name: &str) -> Result<(), LayoutError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+            return Err(LayoutError::NameLength);
+        }
+        self.transact(|layout| {
+            let row = row_mut(layout, id)?;
+            if row.kind != RowKind::List {
+                return Err(LayoutError::NotList);
+            }
+            name.clone_into(&mut row.name);
+            Ok(())
+        })
+    }
+
+    /// Set a row's height in cells.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the height is out of range or a tile would be cut off.
+    pub fn set_row_height(&mut self, id: u16, height: u8) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, id)?.height = height;
+            Ok(())
+        })
+    }
+
+    /// Choose whether an automatic row fills its free cells.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id` or the row is a list.
+    pub fn set_row_fill(&mut self, id: u16, fill: Fill) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, id)?;
+            if !row.kind.is_automatic() {
+                return Err(LayoutError::NotAutomatic);
+            }
+            row.fill = fill == Fill::Rest;
+            Ok(())
+        })
+    }
+
+    /// Place a new tile of `content` at `(col, line)` with the given size.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row is unknown or the tile does not fit as its content requires.
+    pub fn place(
+        &mut self,
+        row_id: u16,
+        (col, line): (u8, u8),
+        (w, h): (u8, u8),
+        content: TileContent,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, row_id)?.tiles.push(Tile {
+                col,
+                line,
+                w,
+                h,
+                content,
+            });
+            Ok(())
+        })
+    }
+
+    /// Place a 1×1 tile in the first free cell of a row, reading left to right
+    /// and top to bottom, and return that cell.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row is unknown, is full, or the content does not fit it.
+    pub fn place_first_free(
+        &mut self,
+        row_id: u16,
+        content: TileContent,
+    ) -> Result<(u8, u8), LayoutError> {
+        self.transact(|layout| {
+            let columns = layout.columns;
+            let row = row_mut(layout, row_id)?;
+            let cell = (0..row.height)
+                .flat_map(|line| (0..columns).map(move |col| (col, line)))
+                .find(|&(col, line)| {
+                    !row.tiles.iter().any(|tile| {
+                        col >= tile.col
+                            && col < tile.col + tile.w
+                            && line >= tile.line
+                            && line < tile.line + tile.h
+                    })
+                })
+                .ok_or(LayoutError::NoFreeCell)?;
+            row.tiles.push(Tile {
+                col: cell.0,
+                line: cell.1,
+                w: 1,
+                h: 1,
+                content,
+            });
+            Ok(cell)
+        })
+    }
+
+    /// Move the tile at `index` of `from_row` to `(col, line)` of `to_row`.
+    /// The tile keeps its size and content; the target row must accept it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a row or the tile index is unknown, or the target rejects the tile.
+    pub fn move_tile(
+        &mut self,
+        from_row: u16,
+        index: usize,
+        to_row: u16,
+        (col, line): (u8, u8),
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let source = row_index(layout, from_row)?;
+            if index >= layout.rows[source].tiles.len() {
+                return Err(LayoutError::UnknownTile);
+            }
+            let mut tile = layout.rows[source].tiles.remove(index);
+            tile.col = col;
+            tile.line = line;
+            row_mut(layout, to_row)?.tiles.push(tile);
+            Ok(())
+        })
+    }
+
+    /// Resize the tile at `index` of row `row_id`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row or tile is unknown, or the new size does not fit.
+    pub fn resize_tile(
+        &mut self,
+        row_id: u16,
+        index: usize,
+        w: u8,
+        h: u8,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let tile = tile_mut(layout, row_id, index)?;
+            tile.w = w;
+            tile.h = h;
+            Ok(())
+        })
+    }
+
+    /// Remove the tile at `index` of row `row_id`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row or tile is unknown.
+    pub fn remove_tile(&mut self, row_id: u16, index: usize) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, row_id)?;
+            if index >= row.tiles.len() {
+                return Err(LayoutError::UnknownTile);
+            }
+            row.tiles.remove(index);
+            Ok(())
+        })
+    }
+
+    /// Replace what the tile at `index` of row `row_id` holds.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row or tile is unknown, or the row does not accept the content.
+    pub fn set_tile_content(
+        &mut self,
+        row_id: u16,
+        index: usize,
+        content: TileContent,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            tile_mut(layout, row_id, index)?.content = content;
+            Ok(())
+        })
+    }
+
+    /// Add or remove `app` from an automatic row's block list.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id` or the row is a list.
+    pub fn set_blocked(
+        &mut self,
+        row_id: u16,
+        app: &str,
+        membership: Membership,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, row_id)?;
+            if !row.kind.is_automatic() {
+                return Err(LayoutError::NotAutomatic);
+            }
+            set_member(&mut row.block, app, membership);
+            Ok(())
+        })
+    }
+
+    /// Add or remove `app` from the global never-show list.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_never_show(&mut self, app: &str, membership: Membership) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            set_member(&mut layout.never_show, app, membership);
+            Ok(())
+        })
+    }
+}
+
+/// The position of row `id`.
+fn row_index(layout: &SwitcherLayout, id: u16) -> Result<usize, LayoutError> {
+    layout
+        .rows
+        .iter()
+        .position(|row| row.id == id)
+        .ok_or(LayoutError::UnknownRow)
+}
+
+/// Row `id`, for editing.
+fn row_mut(layout: &mut SwitcherLayout, id: u16) -> Result<&mut Row, LayoutError> {
+    let index = row_index(layout, id)?;
+    Ok(&mut layout.rows[index])
+}
+
+/// Tile `index` of row `id`, for editing.
+fn tile_mut(layout: &mut SwitcherLayout, id: u16, index: usize) -> Result<&mut Tile, LayoutError> {
+    row_mut(layout, id)?
+        .tiles
+        .get_mut(index)
+        .ok_or(LayoutError::UnknownTile)
+}
+
+/// Put `app` in or take it out of `list`, without duplicates.
+fn set_member(list: &mut Vec<String>, app: &str, membership: Membership) {
+    match membership {
+        Membership::Listed => {
+            if !list.iter().any(|id| id == app) {
+                list.push(app.to_owned());
+            }
+        }
+        Membership::Unlisted => list.retain(|id| id != app),
+    }
+}

@@ -339,11 +339,11 @@ pub struct AppSettings {
     /// every row with no filter.
     #[serde(default, skip_serializing_if = "SwitcherRowRules::is_default")]
     pub app_switcher_rules: SwitcherRowRules,
-    /// The app switcher's layout: its canvas, sections and grid. Until the
-    /// overlay reads it, `pinned_apps` and `app_switcher_rules` still drive the
-    /// switcher; [`SwitcherLayout::from_legacy`] derives this from them.
+    /// The app switcher's layout: its rows of tiles and cell size. The default
+    /// layout defers to `pinned_apps` and `app_switcher_rules` through
+    /// [`SwitcherLayout::resolve`].
     #[serde(default, skip_serializing_if = "SwitcherLayout::is_default")]
-    pub switcher_layout: SwitcherLayout,
+    pub app_switcher_layout: SwitcherLayout,
     /// Whether macOS may accelerate OpenLogi's smoothed wheel output, so a fast
     /// spin scrolls farther per notch than a slow one. **On by default**
     /// (today's behaviour: a smoothed wheel is posted as wheel ticks, which
@@ -715,7 +715,7 @@ impl Default for AppSettings {
             desktop_switcher_show_apps: true,
             pinned_apps: Vec::new(),
             app_switcher_rules: SwitcherRowRules::default(),
-            switcher_layout: SwitcherLayout::default(),
+            app_switcher_layout: SwitcherLayout::default(),
         }
     }
 }
