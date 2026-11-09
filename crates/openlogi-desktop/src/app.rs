@@ -1,6 +1,5 @@
 use crate::ui::theme::FocusRingStyle as _;
-use crate::windows::settings::app_switcher_rows::AppSwitcherRowsPanel;
-use crate::windows::settings::pinned_apps::PinnedAppsPanel;
+use crate::features::switcher_designer::SwitcherDesigner;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     MouseButton, NavigationDirection, ParentElement, Render, Styled, Subscription, Window, div,
@@ -236,13 +235,12 @@ pub struct AppView {
     keyboard_model: Entity<FunctionRowView>,
     disable_keys_panel: Entity<DisableKeysPanel>,
     dpi_panel: Entity<DpiPanel>,
-    pinned_apps_panel: Entity<PinnedAppsPanel>,
-    app_switcher_rows_panel: Entity<AppSwitcherRowsPanel>,
     smartshift_panel: Entity<SmartShiftPanel>,
     momentum_panel: Entity<MomentumPanel>,
     lighting_panel: Entity<LightingPanel>,
     camera_preview: Entity<CameraPreview>,
     camera_controls: Entity<CameraControlsPanel>,
+    app_switcher_panel: Entity<SwitcherDesigner>,
     light_panel: Entity<LightPanel>,
     audio_panel: Entity<AudioPanel>,
     profile_icons: ProfileIconCache,
@@ -323,13 +321,12 @@ impl AppView {
         let keyboard_model = cx.new(FunctionRowView::new);
         let disable_keys_panel = cx.new(DisableKeysPanel::new);
         let dpi_panel = cx.new(DpiPanel::new);
-        let pinned_apps_panel = cx.new(|cx| PinnedAppsPanel::new(window, cx));
-        let app_switcher_rows_panel = cx.new(|cx| AppSwitcherRowsPanel::new(window, cx));
         let smartshift_panel = cx.new(SmartShiftPanel::new);
         let momentum_panel = cx.new(|cx| MomentumPanel::new(MomentumScope::SelectedDevice, cx));
         let lighting_panel = cx.new(LightingPanel::new);
         let camera_preview = cx.new(CameraPreview::new);
         let camera_controls = cx.new(CameraControlsPanel::new);
+        let app_switcher_panel = cx.new(|cx| SwitcherDesigner::new(window, cx));
         let light_panel = cx.new(LightPanel::new);
         let audio_panel = cx.new(AudioPanel::new);
         let profile_icons = ProfileIconCache::default();
@@ -349,13 +346,12 @@ impl AppView {
             keyboard_model,
             disable_keys_panel,
             dpi_panel,
-            pinned_apps_panel,
-            app_switcher_rows_panel,
             smartshift_panel,
             momentum_panel,
             lighting_panel,
             camera_preview,
             camera_controls,
+            app_switcher_panel,
             light_panel,
             audio_panel,
             profile_icons,
@@ -754,8 +750,6 @@ impl AppView {
                         keyboard_model: &self.keyboard_model,
                         disable_keys_panel: &self.disable_keys_panel,
                         dpi_panel: &self.dpi_panel,
-                        pinned_apps_panel: &self.pinned_apps_panel,
-                        app_switcher_rows: &self.app_switcher_rows_panel,
                         smartshift_panel: &self.smartshift_panel,
                         momentum_panel: &self.momentum_panel,
                         lighting_panel: &self.lighting_panel,
@@ -763,6 +757,7 @@ impl AppView {
                         camera_controls: &self.camera_controls,
                         light_panel: &self.light_panel,
                         audio_panel: &self.audio_panel,
+                        app_switcher: &self.app_switcher_panel,
                     },
                     &self.profile_icons,
                     &self.app_catalog,

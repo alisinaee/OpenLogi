@@ -17,8 +17,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use openlogi_core::binding::{APP_SWITCHER_HOLD_LIMIT, AppSwitcherParams, StepPx};
-use openlogi_core::switcher_rows::SwitcherSelection;
+use openlogi_core::binding::{APP_SWITCHER_HOLD_LIMIT, Action};
+use openlogi_core::switcher_layout::CanvasSelection;
+
+/// Runs the action a switcher cell holds, as a button binding would. The
+/// runtime passes the executor here, so the switcher never reaches it.
+pub(super) type ActionRunner = Arc<dyn Fn(&Action) + Send + Sync>;
 use tracing::{debug, warn};
 
 use super::PressToken;
@@ -29,61 +33,84 @@ use crate::switcher::{SwitcherPort, SwitcherTarget};
 /// travel so a hold that never moves never reads the windows.
 struct Overlay {
     port: Arc<dyn SwitcherPort>,
-    step: StepPx,
-    selection: Option<SwitcherSelection>,
+    run: ActionRunner,
+    selection: Option<CanvasSelection>,
 }
 
 impl Overlay {
-    fn new(port: Arc<dyn SwitcherPort>, step: StepPx) -> Self {
+    fn new(port: Arc<dyn SwitcherPort>, run: ActionRunner) -> Self {
         Self {
             port,
-            step,
+            run,
             selection: None,
         }
     }
 
-    /// Account for one mouse report, and show the rows when they opened or
-    /// the selection moved.
+    /// Account for one mouse report, and show the canvas when it opened or the
+    /// selected cell moved.
     fn motion(&mut self, dx: i16, dy: i16) {
         let Self {
-            port,
-            step,
-            selection,
+            port, selection, ..
         } = self;
         let opened = selection.is_none();
         let selection =
-            selection.get_or_insert_with(|| SwitcherSelection::open(port.snapshot(), 1, *step));
+            selection.get_or_insert_with(|| CanvasSelection::open(port.snapshot()));
         let moved = selection.motion(dx, dy);
         if opened || moved {
             port.show(selection.view());
         }
     }
 
-    /// The entry the cursor is on, if the rows are open and it is on one.
+    /// The entry the pointer is on, if the canvas is open and it is on one.
     fn target(&self) -> Option<SwitcherTarget> {
-        self.selection.as_ref()?.selection().map(SwitcherTarget::of)
+        self.selection
+            .as_ref()?
+            .selection()
+            .map(SwitcherTarget::of)
     }
 
-    /// The press ended: take the rows down, then bring the entry the cursor
-    /// was on to the front.
-    fn end(self) {
+    /// The press was released: take the canvas down, then run the entry the
+    /// pointer was on: bring a window or app to the front, or run an action.
+    fn release(self) {
         let target = self.target();
         if self.selection.is_some() {
             self.port.hide();
         }
-        if let Some(target) = target {
-            self.port.activate(&target);
+        match target {
+            Some(SwitcherTarget::Action(entry)) => (self.run)(entry.action()),
+            Some(target) => self.port.activate(&target),
+            None => {}
+        }
+    }
+
+    /// The press was cancelled or timed out: take the rows down and activate
+    /// nothing, since the user never chose an entry.
+    fn dismiss(self) {
+        if self.selection.is_some() {
+            self.port.hide();
         }
     }
 }
 
+/// How the rows in a slot are taken down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// The user released the press on an entry: activate it.
+    Release,
+    /// The press was cancelled or the watchdog fired: activate nothing.
+    Dismiss,
+}
+
 /// End the rows in `slot` once. Returns whether there were rows to end.
-fn end_rows(slot: &Mutex<Option<Overlay>>) -> bool {
+fn end_rows(slot: &Mutex<Option<Overlay>>, ending: Ending) -> bool {
     let overlay = lock(slot).take();
     let Some(overlay) = overlay else {
         return false;
     };
-    overlay.end();
+    match ending {
+        Ending::Release => overlay.release(),
+        Ending::Dismiss => overlay.dismiss(),
+    }
     true
 }
 
@@ -91,45 +118,73 @@ fn end_rows(slot: &Mutex<Option<Overlay>>) -> bool {
 /// never does. Dropping it ends the rows and retires the watchdog.
 pub(super) struct ActiveHold {
     rows: Arc<Mutex<Option<Overlay>>>,
-    /// The watchdog waits on the other end; dropping this wakes it to exit.
-    _retire_watchdog: mpsc::Sender<()>,
+    /// Each message restarts the watchdog's limit; dropping the sender retires
+    /// the watchdog, which then exits without ending anything.
+    kick: mpsc::Sender<()>,
 }
 
 impl ActiveHold {
     fn start(overlay: Overlay, limit: Duration) -> Self {
         let rows = Arc::new(Mutex::new(Some(overlay)));
-        let (retire, retired) = mpsc::channel::<()>();
+        let (kick, kicked) = mpsc::channel::<()>();
         let watched = Arc::clone(&rows);
         let spawned = thread::Builder::new()
             .name("openlogi-switcher-watchdog".into())
-            .spawn(move || {
-                if retired.recv_timeout(limit) == Err(RecvTimeoutError::Timeout)
-                    && end_rows(&watched)
-                {
-                    warn!(?limit, "app switcher hold never ended — rows taken down");
+            .spawn(move || loop {
+                match kicked.recv_timeout(limit) {
+                    // Travel is still arriving: the press is alive, so wait
+                    // another full limit from this movement.
+                    Ok(()) => {}
+                    Err(RecvTimeoutError::Timeout) => {
+                        if end_rows(&watched, Ending::Dismiss) {
+                            warn!(?limit, "app switcher hold never ended — rows taken down");
+                        }
+                        return;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
             });
         if let Err(error) = spawned {
             // The hold still ends with its press; only the backstop is gone.
             warn!(%error, "could not start the app switcher watchdog");
         }
-        Self {
-            rows,
-            _retire_watchdog: retire,
-        }
+        Self { rows, kick }
     }
 
     fn motion(&self, dx: i16, dy: i16) {
+        // A send fails only once the watchdog has exited, which is harmless.
+        let _ = self.kick.send(());
         if let Some(overlay) = lock(&self.rows).as_mut() {
             overlay.motion(dx, dy);
         }
     }
+
+    /// The press was released: activate the entry under the cursor.
+    fn release(self) {
+        end_rows(&self.rows, Ending::Release);
+    }
+
+    /// The press was cancelled: take the rows down without activating.
+    fn dismiss(self) {
+        end_rows(&self.rows, Ending::Dismiss);
+    }
 }
 
 impl Drop for ActiveHold {
+    /// Whatever ends the hold without a release takes its rows down silently.
+    /// `release` has already emptied the slot, so a released hold drops inertly.
     fn drop(&mut self) {
-        end_rows(&self.rows);
+        end_rows(&self.rows, Ending::Dismiss);
     }
+}
+
+/// Fit a sum of early travel back into one mouse report. Clamped first, so
+/// the conversion cannot fail.
+fn clamp_travel(total: i32) -> i16 {
+    total
+        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+        .try_into()
+        .unwrap_or_default()
 }
 
 fn lock(rows: &Mutex<Option<Overlay>>) -> std::sync::MutexGuard<'_, Option<Overlay>> {
@@ -143,42 +198,69 @@ fn lock(rows: &Mutex<Option<Overlay>>) -> std::sync::MutexGuard<'_, Option<Overl
 /// rows down.
 pub(super) struct HeldAppSwitchers {
     by_press: HashMap<PressToken, ActiveHold>,
-    /// Where the rows of an open switcher are drawn and listed.
+    /// Travel that arrived before a press opened its hold, summed per press.
+    /// It is replayed when the hold opens, so a quick flick is not lost to the
+    /// hold threshold. Cleared when the press ends.
+    early_travel: HashMap<PressToken, (i32, i32)>,
+    /// Where the canvas of an open switcher is drawn and listed.
     port: Arc<dyn SwitcherPort>,
+    /// Runs the action a released cell holds.
+    run: ActionRunner,
 }
 
 impl HeldAppSwitchers {
-    pub(super) fn new(port: Arc<dyn SwitcherPort>) -> Self {
+    pub(super) fn new(port: Arc<dyn SwitcherPort>, run: ActionRunner) -> Self {
         Self {
             by_press: HashMap::new(),
+            early_travel: HashMap::new(),
             port,
+            run,
         }
     }
 
-    /// Open the switcher for `press` and follow its mouse travel from here.
-    pub(super) fn start(&mut self, press: &PressToken, params: AppSwitcherParams) {
-        let overlay = Overlay::new(Arc::clone(&self.port), params.step());
-        // A second start for one press replaces the first, which takes its
-        // rows down as it drops.
+    /// Open the switcher for `press`, then replay the travel it was sent
+    /// before it opened.
+    pub(super) fn start(&mut self, press: &PressToken) {
+        let overlay = Overlay::new(Arc::clone(&self.port), Arc::clone(&self.run));
+        // A second start for one press replaces the first; its rows come down
+        // without activating, since the press it followed was never released.
         self.by_press.insert(
             press.clone(),
             ActiveHold::start(overlay, APP_SWITCHER_HOLD_LIMIT),
         );
-    }
-
-    /// Travel before the hold opened, or after it ended, moves nothing.
-    pub(super) fn motion(&self, press: &PressToken, dx: i16, dy: i16) {
-        if let Some(hold) = self.by_press.get(press) {
-            hold.motion(dx, dy);
-        } else {
-            debug!(dx, dy, "app switcher travel outside a hold — ignored");
+        if let Some((dx, dy)) = self.early_travel.remove(press) {
+            self.motion(press, clamp_travel(dx), clamp_travel(dy));
         }
     }
 
-    /// The press ended: take the rows down and activate the entry the cursor
-    /// was on, if any.
-    pub(super) fn end(&mut self, press: &PressToken) {
-        self.by_press.remove(press);
+    /// Mouse travel for `press`. Before its hold opens, the travel is kept
+    /// for the replay in [`Self::start`].
+    pub(super) fn motion(&mut self, press: &PressToken, dx: i16, dy: i16) {
+        if let Some(hold) = self.by_press.get(press) {
+            hold.motion(dx, dy);
+        } else {
+            let total = self.early_travel.entry(press.clone()).or_default();
+            total.0 = total.0.saturating_add(i32::from(dx));
+            total.1 = total.1.saturating_add(i32::from(dy));
+            debug!(dx, dy, "app switcher travel before its hold — kept");
+        }
+    }
+
+    /// The press was released: take the rows down and activate the entry the
+    /// cursor was on, if any.
+    pub(super) fn release(&mut self, press: &PressToken) {
+        self.early_travel.remove(press);
+        if let Some(hold) = self.by_press.remove(press) {
+            hold.release();
+        }
+    }
+
+    /// The press was cancelled: take the rows down and activate nothing.
+    pub(super) fn dismiss(&mut self, press: &PressToken) {
+        self.early_travel.remove(press);
+        if let Some(hold) = self.by_press.remove(press) {
+            hold.dismiss();
+        }
     }
 }
 

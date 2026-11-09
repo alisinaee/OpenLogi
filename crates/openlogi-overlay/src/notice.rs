@@ -207,7 +207,7 @@ pub(crate) fn notice_text(kind: &NoticeKind) -> NoticeText {
             detail: SharedString::default(),
         },
         // Drawn by `app_switcher`, never as a card.
-        NoticeKind::AppSwitcher { .. } => NoticeText {
+        NoticeKind::AppSwitcher { .. } | NoticeKind::AppCanvas { .. } => NoticeText {
             title: SharedString::default(),
             detail: SharedString::default(),
         },

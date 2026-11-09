@@ -58,7 +58,6 @@ mod appearance;
 mod assets;
 // Event-tap enumeration is a macOS (`CGEventTap`) concept; the Diagnostics page
 // that surfaces it is macOS-only.
-pub(crate) mod app_switcher_rows;
 #[cfg(target_os = "macos")]
 mod diagnostics;
 mod general;

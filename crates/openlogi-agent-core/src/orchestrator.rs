@@ -2073,6 +2073,11 @@ impl Orchestrator {
         self.observable
             .set_switcher_inputs(crate::switcher::SwitcherInputs {
                 pinned: self.config.app_settings.pinned_apps.clone(),
+                layout: openlogi_core::switcher_layout::SwitcherLayout::resolve(
+                    &self.config.app_settings.switcher_layout,
+                    &self.config.app_settings.pinned_apps,
+                    &self.config.app_settings.app_switcher_rules,
+                ),
                 rules: self.config.app_settings.app_switcher_rules.clone(),
                 usage: self.app_usage.usage().clone(),
                 frontmost: self.current_app.clone(),

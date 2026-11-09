@@ -10,7 +10,6 @@ use openlogi_core::config::{
     MomentumScrolling, MouseProfileTarget, ThumbwheelSensitivity, UiScale,
     VerticalScrollSensitivity, WheelEasing, WheelFeel,
 };
-use openlogi_core::switcher_rows::{MAX_PINNED, SwitcherRowRules};
 use openlogi_core::update_feed::UpdateChannel;
 
 impl AppState {
@@ -480,50 +479,14 @@ impl AppState {
         self.persist_and_reload("desktop switcher size setting");
         StateEvent::SettingsChanged.into()
     }
-    /// Replace the app switcher's Pinned row and persist it. Duplicates and
-    /// blank identifiers are dropped and the list is cut to
-    /// [`MAX_PINNED`], so what is stored is what the switcher can show. The
-    /// agent reads the new list on config reload. An unchanged list writes
-    /// nothing and is still reported.
-    pub fn commit_pinned_apps(&mut self, apps: Vec<String>) -> StateEvents {
-        let mut pinned: Vec<String> = Vec::with_capacity(apps.len().min(MAX_PINNED));
-        for app in apps {
-            if !app.trim().is_empty() && !pinned.contains(&app) && pinned.len() < MAX_PINNED {
-                pinned.push(app);
-            }
-        }
-        if self.config.app_settings.pinned_apps == pinned {
+    /// Store the app switcher layout the editor made. A layout that fails
+    /// validation, or one equal to the stored one, writes nothing.
+    pub fn commit_switcher_layout(&mut self, layout: openlogi_core::switcher_layout::SwitcherLayout) -> StateEvents {
+        if layout.validate().is_err() || self.config.app_settings.switcher_layout == layout {
             return StateEvent::SettingsChanged.into();
         }
-        self.config
-            .edit(|config| config.app_settings.pinned_apps = pinned);
-        self.persist_and_reload("pinned apps setting");
-        StateEvent::SettingsChanged.into()
-    }
-    /// Replace the app switcher's per-row rules and persist them. Each list is
-    /// stripped of blank and duplicate identifiers, so the stored rules are
-    /// what the switcher applies. The agent reads them on config reload. Unchanged
-    /// rules write nothing and are still reported.
-    pub fn commit_app_switcher_rules(&mut self, mut rules: SwitcherRowRules) -> StateEvents {
-        for list in [
-            &mut rules.windows.allow,
-            &mut rules.windows.block,
-            &mut rules.pinned.allow,
-            &mut rules.pinned.block,
-            &mut rules.recent.allow,
-            &mut rules.recent.block,
-            &mut rules.most_used.allow,
-            &mut rules.most_used.block,
-            &mut rules.never_show,
-        ] {
-            dedup_ids(list);
-        }
-        if self.config.app_settings.app_switcher_rules == rules {
-            return StateEvent::SettingsChanged.into();
-        }
-        self.config
-            .edit(|config| config.app_settings.app_switcher_rules = rules);
-        self.persist_and_reload("app switcher rules setting");
+        self.config.edit(|config| config.app_settings.switcher_layout = layout);
+        self.persist_and_reload("app switcher layout setting");
         StateEvent::SettingsChanged.into()
     }
     /// Toggle macOS acceleration of the smoothed wheel and persist it. The
@@ -728,34 +691,5 @@ impl AppState {
         self.persist_and_reload("language setting");
         openlogi_core::locale::activate(self.config.app_settings.language.as_deref());
         StateEvents::from(StateEvent::LanguageChanged).and(StateEvent::SettingsChanged)
-    }
-}
-
-/// Drop blank and repeated identifiers from `ids`, keeping the first of each.
-fn dedup_ids(ids: &mut Vec<String>) {
-    let mut seen: Vec<String> = Vec::with_capacity(ids.len());
-    for id in ids.drain(..) {
-        if !id.trim().is_empty() && !seen.contains(&id) {
-            seen.push(id);
-        }
-    }
-    *ids = seen;
-}
-
-#[cfg(test)]
-mod dedup_tests {
-    use super::dedup_ids;
-
-    #[test]
-    fn dedup_keeps_first_and_drops_blank_and_repeats() {
-        let mut ids = vec![
-            "a".to_owned(),
-            "  ".to_owned(),
-            "b".to_owned(),
-            "a".to_owned(),
-            String::new(),
-        ];
-        dedup_ids(&mut ids);
-        assert_eq!(ids, ["a", "b"]);
     }
 }

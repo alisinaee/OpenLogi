@@ -16,7 +16,7 @@ use openlogi_core::binding::APP_SWITCHER_HOLD_LIMIT;
 use openlogi_core::config::{AppSettings, DesktopSwitcherSize};
 use openlogi_core::desktop_schema::DesktopSchema;
 use openlogi_core::device::{BatteryInfo, BatteryLevel, BatteryStatus};
-use openlogi_core::switcher_rows::SwitcherView;
+use openlogi_core::switcher_layout::CanvasView;
 use openlogi_ipc::{
     DESKTOP_SWITCH_FADE, DESKTOP_SWITCH_HOLD, Generation, Notice, NoticeKind, NoticeObservation,
     OBSERVE_HOLD,
@@ -40,7 +40,7 @@ struct Posted {
 fn is_switcher(kind: &NoticeKind) -> bool {
     matches!(
         kind,
-        NoticeKind::DesktopSwitch { .. } | NoticeKind::AppSwitcher { .. }
+        NoticeKind::DesktopSwitch { .. } | NoticeKind::AppSwitcher { .. } | NoticeKind::AppCanvas { .. }
     )
 }
 
@@ -129,12 +129,12 @@ impl NoticeBoard {
         );
     }
 
-    /// Show the app switcher's rows and cursor, replacing the one on show,
-    /// until [`Self::end_app_switcher`] or the hold's limit, whichever is first.
+    /// Show the app switcher canvas, replacing the one on show, until
+    /// [`Self::end_app_switcher`] or the hold's limit, whichever is first.
     /// Callable from any thread: it takes a short lock and never waits.
-    pub fn post_app_switcher(&self, view: SwitcherView, language: Option<String>) {
+    pub fn post_app_canvas(&self, view: CanvasView, language: Option<String>) {
         self.post_for(
-            NoticeKind::AppSwitcher { view },
+            NoticeKind::AppCanvas { view },
             language,
             APP_SWITCHER_HOLD_LIMIT,
         );
@@ -144,7 +144,12 @@ impl NoticeBoard {
     pub fn end_app_switcher(&self) {
         let mut posted = self.posted();
         let before = posted.len();
-        posted.retain(|posted| !matches!(posted.notice.kind, NoticeKind::AppSwitcher { .. }));
+        posted.retain(|posted| {
+            !matches!(
+                posted.notice.kind,
+                NoticeKind::AppSwitcher { .. } | NoticeKind::AppCanvas { .. }
+            )
+        });
         if posted.len() != before {
             self.publish(&posted, Locale::Keep);
         }

@@ -178,7 +178,7 @@ fn desktop_switcher_overlay_persists_and_reloads_only_when_changed() {
 }
 
 #[test]
-fn pinned_apps_are_cleaned_persisted_and_reload_only_when_changed() {
+fn switcher_layout_is_persisted_and_reloads_only_when_changed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(openlogi_core::paths::CONFIG_FILE);
     let (config, file) = ConfigFile::load_from_path(&path).unwrap();
@@ -193,37 +193,33 @@ fn pinned_apps_are_cleaned_persisted_and_reload_only_when_changed() {
         Ok(crate::services::ipc::Command::LoadConfig(_))
     ));
 
-    let events = state.commit_pinned_apps(
-        ["a.b.one", " ", "a.b.two", "a.b.one"]
-            .map(String::from)
-            .to_vec(),
-    );
+    let mut layout = openlogi_core::switcher_layout::SwitcherLayout::default_layout();
+    assert!(layout.set_canvas(1200, 700));
+    let events = state.commit_switcher_layout(layout.clone());
     assert_eq!(events, [StateEvent::SettingsChanged]);
-    let expected = vec!["a.b.one".to_string(), "a.b.two".to_string()];
-    assert_eq!(state.app_settings().pinned_apps, expected);
+    assert_eq!(state.app_settings().switcher_layout, layout);
     assert_eq!(
-        Config::load_from_path(&path)
-            .unwrap()
-            .app_settings
-            .pinned_apps,
-        expected
+        Config::load_from_path(&path).unwrap().app_settings.switcher_layout,
+        layout
     );
     assert!(matches!(
         receiver.try_recv(),
         Ok(crate::services::ipc::Command::ReloadConfig(_))
     ));
 
-    let _ = state.commit_pinned_apps(expected.clone());
+    let _ = state.commit_switcher_layout(layout.clone());
     assert!(
         receiver.try_recv().is_err(),
-        "an unchanged list must not reload"
+        "an unchanged layout must not reload"
     );
 
-    let many: Vec<String> = (0..40).map(|i| format!("app.n{i}")).collect();
-    let _ = state.commit_pinned_apps(many);
+    let mut broken = layout.clone();
+    broken.canvas.w = 100;
+    let _ = state.commit_switcher_layout(broken);
     assert_eq!(
-        state.app_settings().pinned_apps.len(),
-        openlogi_core::switcher_rows::MAX_PINNED
+        state.app_settings().switcher_layout,
+        layout,
+        "an invalid layout is refused"
     );
 }
 

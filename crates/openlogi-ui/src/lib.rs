@@ -13,3 +13,6 @@
 pub mod action_icons;
 #[cfg(feature = "gpui")]
 pub mod color;
+/// The app switcher card, drawn by the overlay and previewed in settings.
+#[cfg(feature = "gpui")]
+pub mod switcher_card;

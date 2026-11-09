@@ -334,18 +334,18 @@ fn optimistic_desktop_reports_reuse_the_last_schema() {
 fn the_app_switcher_replaces_a_desktop_switch_and_ends_with_its_press() {
     let board = NoticeBoard::default();
     board.post_desktop_switch(4, 1, None, DesktopSwitcherSize::Medium, None);
-    board.post_app_switcher(openlogi_core::switcher_rows::SwitcherView::default(), None);
+    board.post_app_canvas(empty_canvas(), None);
     let shown = |board: &NoticeBoard| {
         board
             .published
             .borrow()
             .notices
             .iter()
-            .map(|n| matches!(n.kind, NoticeKind::AppSwitcher { .. }))
+            .map(|n| matches!(n.kind, NoticeKind::AppCanvas { .. }))
             .collect::<Vec<_>>()
     };
     assert_eq!(shown(&board), [true], "the newer switcher takes the place");
-    board.post_app_switcher(openlogi_core::switcher_rows::SwitcherView::default(), None);
+    board.post_app_canvas(empty_canvas(), None);
     assert_eq!(
         shown(&board),
         [true],
@@ -353,4 +353,14 @@ fn the_app_switcher_replaces_a_desktop_switch_and_ends_with_its_press() {
     );
     board.end_app_switcher();
     assert!(board.published.borrow().notices.is_empty());
+}
+
+/// An empty canvas, for notices that only need a canvas to post.
+fn empty_canvas() -> openlogi_core::switcher_layout::CanvasView {
+    openlogi_core::switcher_layout::CanvasView {
+        canvas: openlogi_core::switcher_layout::Canvas { w: 1040, h: 528 },
+        sections: Vec::new(),
+        icons: std::collections::BTreeMap::new(),
+        cursor: None,
+    }
 }

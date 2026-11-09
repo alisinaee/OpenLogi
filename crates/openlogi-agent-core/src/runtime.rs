@@ -622,11 +622,14 @@ struct ButtonEventHandler {
 
 impl ButtonEventHandler {
     fn new(executor: ActionExecutor, switcher: Arc<dyn SwitcherPort>) -> Self {
+        let runner = executor.clone();
+        let runner: app_switcher::ActionRunner =
+            Arc::new(move |action: &Action| runner.dispatch(action, None));
         Self {
             executor,
             held: HeldShortcuts::default(),
             held_dpi: HeldDpiShifts::default(),
-            switchers: HeldAppSwitchers::new(switcher),
+            switchers: HeldAppSwitchers::new(switcher, runner),
         }
     }
 
@@ -652,7 +655,10 @@ impl ButtonEventHandler {
             ButtonRuntimeEvent::Ended { press, reason } => {
                 self.held.end(press.token());
                 self.held_dpi.end(&self.executor, press.token());
-                self.switchers.end(press.token());
+                match reason {
+                    EndReason::Released => self.switchers.release(press.token()),
+                    EndReason::Canceled(_) => self.switchers.dismiss(press.token()),
+                }
                 if let EndReason::Canceled(reason) = reason {
                     match press.control() {
                         PressControl::Button(button) => {
@@ -681,10 +687,8 @@ impl ButtonEventHandler {
         // The switcher's modifier belongs to the press that opened it. A
         // one-shot source never reaches here with a press that carries the
         // binding's tunables, so it keeps the plain balanced chord tap.
-        if *action == Action::AppSwitcher
-            && let Some(params) = press.app_switcher()
-        {
-            self.switchers.start(press.token(), params);
+        if *action == Action::AppSwitcher && press.app_switcher().is_some() {
+            self.switchers.start(press.token());
             return;
         }
         if !self.held.start(press.token(), action) {

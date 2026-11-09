@@ -817,3 +817,5 @@ pub(super) fn device_empty_state(cx: &App) -> Div {
                 .child(tr!("device.quit_logi_options_hid_access")),
         )
 }
+
+

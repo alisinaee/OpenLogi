@@ -553,3 +553,16 @@ mod tests {
         );
     }
 }
+
+/// The size of the usable part of the display under the cursor, where the
+/// platform reports one (the part free of the menu bar and Dock on macOS), or
+/// the whole display. The app switcher caps its canvas at a share of this.
+pub(crate) fn cursor_usable(cx: &gpui::App) -> Option<Size<Pixels>> {
+    let screen = cursor_screen(cx);
+    let display = screen
+        .display_id
+        .and_then(|id| cx.displays().into_iter().find(|display| display.id() == id));
+    display
+        .map(|display| display.visible_bounds().size)
+        .or_else(|| screen.bounds.map(|bounds| bounds.size))
+}

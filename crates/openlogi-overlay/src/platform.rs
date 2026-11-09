@@ -473,3 +473,14 @@ pub(crate) fn set_window_visible(window: &gpui::Window, visible: bool) -> bool {
 pub(crate) fn set_window_visible(_window: &gpui::Window, _visible: bool) -> bool {
     false
 }
+
+/// The usable size of the display under the cursor, for the app switcher's cap.
+#[cfg(not(target_os = "windows"))]
+pub(crate) use placement::cursor_usable;
+
+/// Windows does not yet report a usable area here, so the switcher is not
+/// capped on it.
+#[cfg(target_os = "windows")]
+pub(crate) fn cursor_usable(_cx: &gpui::App) -> Option<gpui::Size<gpui::Pixels>> {
+    None
+}

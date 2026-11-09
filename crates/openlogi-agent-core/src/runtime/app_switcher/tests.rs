@@ -1,40 +1,45 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use openlogi_core::app::ForegroundApp;
-use openlogi_core::binding::{AppSwitcherParams, ButtonId, StepPx};
-use openlogi_core::switcher_rows::{SwitcherRows, SwitcherView, SwitcherWindow};
-use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use openlogi_core::binding::ButtonId;
+use openlogi_core::switcher_layout::{CanvasView, SwitcherLayout};
+use openlogi_core::switcher_rows::{SwitcherRows, SwitcherWindow};
 
 use super::*;
 
+/// The default canvas with `ids` as its windows, in the Windows section.
+fn window_view(ids: &[u32]) -> CanvasView {
+    let windows: Vec<SwitcherWindow> = ids
+        .iter()
+        .map(|&id| SwitcherWindow {
+            id,
+            pid: 1,
+            app: ForegroundApp::unnamed("a".to_owned()),
+            title: String::new(),
+        })
+        .collect();
+    SwitcherLayout::default_layout().view(&windows, &SwitcherRows::default(), BTreeMap::new())
+}
+
 /// A port that records what the hold shows and takes down, and lists two
-/// windows of one app when a switcher opens.
+/// windows when a switcher opens.
 #[derive(Default)]
 struct RecordingPort {
-    shown: Mutex<Vec<SwitcherView>>,
+    shown: Mutex<Vec<CanvasView>>,
     hidden: AtomicUsize,
     activated: Mutex<Vec<SwitcherTarget>>,
 }
 
 impl SwitcherPort for RecordingPort {
-    fn snapshot(&self) -> SwitcherView {
-        let window = |id| SwitcherWindow {
-            id,
-            pid: 1,
-            app: ForegroundApp::unnamed("a".to_owned()),
-            title: String::new(),
-        };
-        SwitcherView::new(
-            vec![window(1), window(2)],
-            SwitcherRows::default(),
-            BTreeMap::new(),
-        )
+    fn snapshot(&self) -> CanvasView {
+        window_view(&[1, 2])
     }
 
-    fn show(&self, view: &SwitcherView) {
+    fn show(&self, view: &CanvasView) {
         self.shown
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -57,19 +62,17 @@ fn recorder() -> Arc<RecordingPort> {
     Arc::new(RecordingPort::default())
 }
 
+/// A runner that does nothing; these tests cover windows and apps.
+fn no_actions() -> ActionRunner {
+    Arc::new(|_: &Action| {})
+}
+
 fn press(id: u64) -> PressToken {
     PressToken::hook_for_test(id, ButtonId::DpiToggle)
 }
 
-fn params(step: u16) -> AppSwitcherParams {
-    AppSwitcherParams::new(Some(StepPx::try_from(step).expect("in range")), None)
-}
-
-fn overlay(port: &Arc<RecordingPort>, step: u16) -> Overlay {
-    Overlay::new(
-        Arc::clone(port) as Arc<dyn SwitcherPort>,
-        StepPx::try_from(step).expect("in range"),
-    )
+fn overlay(port: &Arc<RecordingPort>) -> Overlay {
+    Overlay::new(Arc::clone(port) as Arc<dyn SwitcherPort>, no_actions())
 }
 
 fn shown(port: &RecordingPort) -> usize {
@@ -90,118 +93,124 @@ fn activated(port: &RecordingPort) -> Vec<SwitcherTarget> {
         .clone()
 }
 
-#[test]
-fn travel_draws_the_rows_and_release_takes_them_down() {
-    let port = recorder();
-    let mut switchers = HeldAppSwitchers::new(port.clone());
-    let token = press(1);
-    switchers.start(&token, params(60));
+/// The travel that moves the pointer from the first window cell onto the second.
+const TO_SECOND: i16 = 15;
 
-    switchers.motion(&token, 0, 70);
-    assert_eq!(shown(&port), 1, "the first travel opens and shows the rows");
-    switchers.motion(&token, -70, 0);
-    assert_eq!(shown(&port), 2, "a move of the selection shows it again");
+#[test]
+fn travel_draws_the_canvas_and_release_takes_it_down() {
+    let port = recorder();
+    let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
+    let token = press(1);
+    switchers.start(&token);
+
+    switchers.motion(&token, 1, 0);
+    assert_eq!(shown(&port), 1, "the first travel opens and shows the canvas");
+    switchers.motion(&token, TO_SECOND, 0);
+    assert_eq!(shown(&port), 2, "moving onto another cell shows it again");
     assert_eq!(hidden(&port), 0, "held while pressed");
 
-    switchers.end(&token);
-    assert_eq!(hidden(&port), 1, "release takes the rows down");
+    switchers.release(&token);
+    assert_eq!(hidden(&port), 1, "release takes the canvas down");
+    assert_eq!(
+        activated(&port),
+        [SwitcherTarget::Window { pid: 1, id: 2 }],
+        "the window the pointer was on comes forward, and nothing else"
+    );
     // The press is over: late travel and a second end are inert.
     switchers.motion(&token, -70, 0);
-    switchers.end(&token);
+    switchers.release(&token);
     assert_eq!(shown(&port), 2);
     assert_eq!(hidden(&port), 1);
 }
 
 #[test]
-fn release_on_a_window_activates_it_and_nothing_else() {
+fn a_cancelled_press_activates_nothing() {
     let port = recorder();
-    let mut switchers = HeldAppSwitchers::new(port.clone());
+    let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
     let token = press(1);
-    switchers.start(&token, params(60));
-    // Down through the rows: the first travel opens on the second window,
-    // and moving left selects the first one.
-    switchers.motion(&token, -70, 0);
-    switchers.end(&token);
-    assert_eq!(hidden(&port), 1);
+    switchers.start(&token);
+    switchers.motion(&token, TO_SECOND, 70);
+    switchers.dismiss(&token);
+    assert_eq!(hidden(&port), 1, "a cancel takes the canvas down");
+    assert!(activated(&port).is_empty(), "a cancel is not a choice");
+}
+
+#[test]
+fn travel_before_the_hold_is_replayed_when_it_opens() {
+    let port = recorder();
+    let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
+    let token = press(1);
+    // A quick flick sent before the hold opened still moves the pointer.
+    switchers.motion(&token, TO_SECOND, 0);
+    switchers.start(&token);
+    switchers.release(&token);
     assert_eq!(
         activated(&port),
-        [SwitcherTarget::Window { pid: 1, id: 1 }],
-        "the window the cursor was on comes forward"
+        [SwitcherTarget::Window { pid: 1, id: 2 }],
+        "the early travel moved the pointer onto the second window"
     );
 }
 
 #[test]
-fn a_hold_that_never_moved_reads_no_windows_and_activates_nothing() {
+fn travel_of_one_press_is_not_leaked_into_another() {
     let port = recorder();
-    let mut switchers = HeldAppSwitchers::new(port.clone());
+    let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
+    let first = press(1);
+    switchers.motion(&first, TO_SECOND, 0);
+    let second = press(2);
+    switchers.start(&second);
+    switchers.motion(&second, 1, 0);
+    switchers.release(&second);
+    assert_eq!(
+        activated(&port),
+        [SwitcherTarget::Window { pid: 1, id: 1 }],
+        "the second press starts on the first window; the first press's travel is gone"
+    );
+}
+
+#[test]
+fn restarting_a_press_replaces_the_hold_without_activating_it() {
+    let port = recorder();
+    let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
     let token = press(1);
-    switchers.start(&token, params(60));
-    switchers.end(&token);
-    assert_eq!(shown(&port), 0, "nothing was drawn");
-    assert_eq!(hidden(&port), 0, "nothing was drawn to take down");
+    switchers.start(&token);
+    switchers.motion(&token, 0, 70);
+    switchers.start(&token);
+    assert_eq!(hidden(&port), 1, "the replaced hold takes its canvas down");
     assert!(activated(&port).is_empty());
 }
 
 #[test]
-fn travel_for_another_press_or_after_the_release_moves_nothing() {
+fn travel_restarts_the_watchdog_so_a_moving_user_keeps_the_canvas() {
     let port = recorder();
-    let mut switchers = HeldAppSwitchers::new(port.clone());
-    let held = press(1);
-    switchers.start(&held, params(60));
-    switchers.motion(&press(2), -70, 0);
-    assert_eq!(shown(&port), 0);
-
-    switchers.end(&held);
-    switchers.motion(&held, -70, 0);
-    assert_eq!(shown(&port), 0);
-    assert!(activated(&port).is_empty());
-}
-
-#[test]
-fn restarting_a_press_takes_down_the_rows_it_replaces() {
-    let port = recorder();
-    let mut switchers = HeldAppSwitchers::new(port.clone());
-    let token = press(1);
-    switchers.start(&token, params(60));
-    switchers.motion(&token, -70, 0);
-    assert_eq!(shown(&port), 1);
-
-    switchers.start(&token, params(60));
-    assert_eq!(hidden(&port), 1, "the replaced rows come down");
-    assert_eq!(activated(&port).len(), 1, "as a release of them would");
-    switchers.end(&token);
-    assert_eq!(hidden(&port), 1, "the new hold drew nothing to take down");
-    assert_eq!(activated(&port).len(), 1);
-}
-
-#[test]
-fn a_press_that_never_ends_takes_its_rows_down_at_the_limit() {
-    let port = recorder();
-    let hold = ActiveHold::start(overlay(&port, 60), Duration::from_millis(30));
-    hold.motion(-70, 0);
-    assert_eq!(shown(&port), 1);
-    for _ in 0..200 {
-        if hidden(&port) > 0 {
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
+    let hold = ActiveHold::start(overlay(&port), Duration::from_millis(60));
+    for _ in 0..6 {
+        thread::sleep(Duration::from_millis(25));
+        hold.motion(0, 40);
     }
-    assert_eq!(hidden(&port), 1, "the watchdog took the rows down");
-    assert_eq!(activated(&port).len(), 1, "as a release would have");
-
-    // A lost release arriving afterwards finds no rows, and travel draws
-    // nothing new.
-    hold.motion(-70, 0);
-    assert_eq!(shown(&port), 1);
+    assert_eq!(hidden(&port), 0, "motion keeps the watchdog from firing");
     drop(hold);
-    assert_eq!(hidden(&port), 1);
-    assert_eq!(activated(&port).len(), 1);
+}
+
+#[test]
+fn a_resting_hold_takes_its_canvas_down_at_the_limit() {
+    let port = recorder();
+    let hold = ActiveHold::start(overlay(&port), Duration::from_millis(40));
+    hold.motion(0, 70);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(hidden(&port), 1, "the watchdog took the canvas down");
+    assert!(
+        activated(&port).is_empty(),
+        "a timeout is not a choice, so nothing is activated"
+    );
+    drop(hold);
+    assert_eq!(hidden(&port), 1, "a retired watchdog does not take it down again");
 }
 
 #[test]
 fn ending_before_the_limit_retires_the_watchdog_without_a_second_end() {
     let port = recorder();
-    let hold = ActiveHold::start(overlay(&port, 60), Duration::from_millis(40));
+    let hold = ActiveHold::start(overlay(&port), Duration::from_millis(40));
     hold.motion(-70, 0);
     drop(hold);
     assert_eq!(hidden(&port), 1);
@@ -209,7 +218,7 @@ fn ending_before_the_limit_retires_the_watchdog_without_a_second_end() {
     assert_eq!(
         hidden(&port),
         1,
-        "a retired watchdog must not take the rows down again"
+        "a retired watchdog must not take the canvas down again"
     );
-    assert_eq!(activated(&port).len(), 1);
+    assert!(activated(&port).is_empty(), "a dropped hold activates nothing");
 }

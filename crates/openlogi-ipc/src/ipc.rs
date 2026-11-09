@@ -27,6 +27,7 @@ use openlogi_core::hid::{
     PasskeyMethod, PointerSpeed, ReceiverSelector, ReportRate, ReportRateInfo, ScrollWheelMode,
     SidetoneLevel, SmartShiftStatus, WriteError,
 };
+use openlogi_core::switcher_layout::CanvasView;
 use openlogi_core::switcher_rows::SwitcherView;
 use serde::{Deserialize, Serialize};
 pub use succession::Identity;
@@ -191,6 +192,8 @@ pub use succession::Identity;
 ///      `NoticeKind::DesktopSwitch` after its schema — the switcher's
 ///      [`DesktopSwitcherSize`]. Its `ExtraLarge` and `Maximum` variants are
 ///      appended after the original three.
+///      `NoticeKind::AppCanvas` appended after `AppSwitcher` — the sectioned
+///      canvas view, [`CanvasView`](openlogi_core::switcher_layout::CanvasView).
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -859,7 +862,7 @@ pub struct LockKeyChange {
 }
 
 /// How long the desktop switcher stays fully visible after the latest switch.
-pub const DESKTOP_SWITCH_HOLD: Duration = Duration::from_millis(800);
+pub const DESKTOP_SWITCH_HOLD: Duration = Duration::from_millis(200);
 
 /// How long the desktop switcher then takes to fade out. The agent keeps the
 /// notice for the hold plus this, and the overlay draws the fade inside it.
@@ -904,6 +907,13 @@ pub enum NoticeKind {
     AppSwitcher {
         /// What the rows hold, and where the cursor is.
         view: SwitcherView,
+    },
+    /// The app switcher as a free canvas of sections on a grid, the editor's
+    /// layout made live. Appended after `AppSwitcher`, which stays until the
+    /// overlay draws this one.
+    AppCanvas {
+        /// The canvas, its enabled sections, and each cell's entry.
+        view: CanvasView,
     },
 }
 

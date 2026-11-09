@@ -38,6 +38,7 @@ pub mod paths;
 pub mod scroll;
 #[cfg(feature = "fs")]
 pub mod single_instance;
+pub mod switcher_layout;
 pub mod switcher_rows;
 pub mod uinput;
 pub mod update_feed;

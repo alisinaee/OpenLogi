@@ -525,6 +525,24 @@ fn notices() {
         },
         "05010b0201075403612e6202414200000000000100010000",
     );
+    assert_wire(
+        &NoticeObservation {
+            generation: 6,
+            notices: vec![Notice {
+                id: 12,
+                kind: NoticeKind::AppCanvas {
+                    view: openlogi_core::switcher_layout::CanvasView {
+                        canvas: openlogi_core::switcher_layout::Canvas { w: 1040, h: 528 },
+                        sections: Vec::new(),
+                        icons: BTreeMap::new(),
+                        cursor: None,
+                    },
+                },
+            }],
+            language: None,
+        },
+        "06010c03fb1004fb100200000000",
+    );
 }
 
 /// The overlay long-polls the lock-key indicator by generation; it carries
