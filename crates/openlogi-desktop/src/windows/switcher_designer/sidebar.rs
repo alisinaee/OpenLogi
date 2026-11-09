@@ -129,6 +129,7 @@ fn action_row(
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let item = entry;
+    let label = name.to_owned();
     h_flex()
         .id(ElementId::Name(format!("switcher-action-{name}").into()))
         .h(px(36.0))
@@ -141,7 +142,7 @@ fn action_row(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 let start = (f32::from(event.position.x), f32::from(event.position.y));
-                this.begin_item(TileContent::Action(item.clone()), start, cx);
+                this.begin_item(TileContent::Action(item.clone()), label.clone(), start, cx);
             }),
         )
         .child(
@@ -236,6 +237,7 @@ fn app_row(
                 .any(|tile| tile.content == TileContent::App(id.to_owned()))
     });
     let item_id = id.to_owned();
+    let item_name = name.clone();
     h_flex()
         .id(ElementId::Name(format!("switcher-app-{id}").into()))
         .h(px(36.0))
@@ -249,7 +251,12 @@ fn app_row(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 let start = (f32::from(event.position.x), f32::from(event.position.y));
-                this.begin_item(TileContent::App(item_id.clone()), start, cx);
+                this.begin_item(
+                    TileContent::App(item_id.clone()),
+                    item_name.clone(),
+                    start,
+                    cx,
+                );
             }),
         )
         .child(face)

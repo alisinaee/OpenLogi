@@ -89,6 +89,8 @@ pub struct SwitcherDesignerView {
     pub(super) gesture: Option<Gesture>,
     /// The content of an item being dragged in from the sidebar.
     pub(super) dragged_item: Option<TileContent>,
+    /// The name of the item being dragged, shown while it follows the pointer.
+    pub(super) dragged_name: String,
     /// Where the stage's top-left corner is, in window px, and its scale. The stage sets both while drawing.
     pub(super) stage_origin: Rc<Cell<(f32, f32)>>,
     pub(super) stage_scale: Rc<Cell<f32>>,
@@ -129,6 +131,7 @@ impl SwitcherDesignerView {
             tab: SidebarTab::Apps,
             gesture: None,
             dragged_item: None,
+            dragged_name: String::new(),
             stage_origin: Rc::new(Cell::new((0.0, 0.0))),
             stage_scale: Rc::new(Cell::new(1.0)),
             motion: BTreeMap::new(),
@@ -282,14 +285,17 @@ impl SwitcherDesignerView {
     pub(super) fn begin_item(
         &mut self,
         content: TileContent,
+        name: String,
         start: (f32, f32),
         cx: &mut Context<Self>,
     ) {
         self.dragged_item = Some(content);
+        self.dragged_name = name;
         self.gesture = Some(Gesture::Item {
             start,
             dragging: false,
             target: None,
+            pointer: start,
         });
         cx.notify();
     }
@@ -301,6 +307,7 @@ impl SwitcherDesignerView {
             start,
             dragging,
             target,
+            ..
         } = gesture
         else {
             return gesture;
@@ -342,6 +349,7 @@ impl SwitcherDesignerView {
             start,
             dragging,
             target,
+            pointer: (x, y),
         }
     }
 
@@ -586,6 +594,8 @@ pub(super) enum Gesture {
         dragging: bool,
         /// Where the item would land: row, column, line.
         target: Option<(u16, u8, u8)>,
+        /// The pointer now, in window px; the grabbed item follows it.
+        pointer: (f32, f32),
     },
     /// Dragging a row's bottom edge to a new height in cells.
     Height {

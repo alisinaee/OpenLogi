@@ -16,11 +16,14 @@ use gpui_component::{
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     v_flex,
 };
+use openlogi_core::app::ForegroundApp;
 use openlogi_core::switcher_layout::{
     Fit, Geometry, MAX_ROW_HEIGHT, MAX_TILE_SPAN, Membership, Rect, Row, RowFilter, RowKind,
     SwitcherLayout, Tile, TileContent, ViewEntry, Visibility, fit, logical_px,
 };
+use openlogi_core::switcher_rows::RowApp;
 use openlogi_ui::switcher_card::canvas_card;
+use openlogi_ui::switcher_card::{Face, Selected, tile_face};
 
 use super::model::Selection;
 use super::{Gesture, SwitcherDesignerView, row_title, tile_key};
@@ -72,27 +75,87 @@ fn drawn_by_position(
     rects
 }
 
-/// The ghost of a tile being dragged: where it would land if released now.
+/// What a drag shows on the stage: the grabbed item following the pointer, and an
+/// outline on the cell it would land on if released now.
 fn ghost_layer(
     view: &SwitcherDesignerView,
     layout: &SwitcherLayout,
     geometry: &Geometry,
     scale: f32,
-) -> Option<gpui::AnyElement> {
-    let (row, col, line, size) = match view.gesture? {
-        Gesture::Move {
+) -> Vec<gpui::AnyElement> {
+    let mut out = Vec::new();
+    match view.gesture {
+        Some(Gesture::Item {
+            dragging: true,
+            pointer,
+            target,
+            ..
+        }) => {
+            out.extend(floating_item(view, pointer, scale));
+            if let Some(cell) = target {
+                out.extend(target_outline(layout, geometry, cell, (1, 1), scale));
+            }
+        }
+        Some(Gesture::Move {
             size,
-            target: Some((row, col, line)),
+            target: Some(cell),
             dragging: true,
             ..
-        } => (row, col, line, size),
-        Gesture::Item {
-            target: Some((row, col, line)),
-            dragging: true,
-            ..
-        } => (row, col, line, (1, 1)),
-        _ => return None,
+        }) => out.extend(target_outline(layout, geometry, cell, size, scale)),
+        _ => {}
+    }
+    out
+}
+
+/// The grabbed sidebar item, drawn with the same tile face the canvas uses, centred
+/// on the pointer.
+fn floating_item(
+    view: &SwitcherDesignerView,
+    pointer: (f32, f32),
+    scale: f32,
+) -> Option<gpui::AnyElement> {
+    let entry = match view.dragged_item.clone()? {
+        TileContent::App(id) => ViewEntry::App(RowApp {
+            app: ForegroundApp {
+                id,
+                display_name: view.dragged_name.clone(),
+            },
+            open: false,
+        }),
+        TileContent::Action(action) => ViewEntry::Action(action),
+        TileContent::Slot => return None,
     };
+    let size = logical_px(view.draft().cell.px()) * scale;
+    let (origin_x, origin_y) = view.stage_origin.get();
+    let face = tile_face(&Face {
+        entry: &entry,
+        icons: &view.sources.icons,
+        w: size,
+        h: size,
+        scale,
+        labels: true,
+        wide: false,
+        selected: Selected::Yes,
+    });
+    Some(
+        div()
+            .absolute()
+            .left(px(pointer.0 - origin_x - size / 2.0))
+            .top(px(pointer.1 - origin_y - size / 2.0))
+            .opacity(0.9)
+            .child(face)
+            .into_any_element(),
+    )
+}
+
+/// The outline of the cell a drag would land on, sized like the dragged tile.
+fn target_outline(
+    layout: &SwitcherLayout,
+    geometry: &Geometry,
+    (row, col, line): (u16, u8, u8),
+    size: (u8, u8),
+    scale: f32,
+) -> Option<gpui::AnyElement> {
     let body = geometry
         .rows
         .iter()
@@ -197,7 +260,7 @@ pub(super) fn stage(
     for layer in layers {
         stage = stage.child(layer);
     }
-    if let Some(ghost) = ghost_layer(view, layout, &geometry, scale) {
+    for ghost in ghost_layer(view, layout, &geometry, scale) {
         stage = stage.child(ghost);
     }
 
