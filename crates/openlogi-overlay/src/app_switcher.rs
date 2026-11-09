@@ -1,18 +1,18 @@
-//! The app switcher: the canvas of sections and cells drawn while the
-//! switcher button is held and the mouse has moved.
+//! The app switcher: the rows of tiles drawn while the switcher button is held
+//! and the mouse has moved.
 //!
-//! The agent decides what the canvas holds and which cell the pointer is on;
-//! this module only places the card. The card is drawn by
-//! [`openlogi_ui::switcher_card::canvas_card`], which the editor's preview also
-//! uses, so the two stay identical. The canvas is shown at the layout's size,
+//! The agent decides what the card holds and which tile the pointer is on; this
+//! module only places the card. The card is drawn by
+//! [`openlogi_ui::switcher_card::canvas_card`], which the designer's preview also
+//! uses, so the two stay identical. The card is shown at the layout's size,
 //! capped at 80% of the display's usable area, and centred. It closes when the
 //! agent stops sending the notice, which it does when the press ends.
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, IntoElement, ParentElement, Pixels, Render,
-    Size, Styled, Window, WindowHandle, div, px,
+    SharedString, Size, Styled, Window, WindowHandle, div, px,
 };
-use openlogi_core::switcher_layout::{Canvas, CanvasView, fit};
+use openlogi_core::switcher_layout::{CanvasView, RowKind, ViewRow, fit, logical_px};
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::canvas_card;
 use tracing::warn;
@@ -46,8 +46,20 @@ impl Render for Panel {
             .flex()
             .items_center()
             .justify_center()
-            .child(canvas_card(&self.view, self.scale))
+            .child(canvas_card(&self.view, self.scale, &row_title))
     }
+}
+
+/// The title of a row, in the overlay's language: the built-in rows are
+/// translated, and a list shows the name the user gave it.
+fn row_title(row: &ViewRow) -> SharedString {
+    let key = match row.kind {
+        RowKind::Windows => "app_switcher.windows",
+        RowKind::Recent => "app_switcher.recent",
+        RowKind::MostUsed => "app_switcher.most_used",
+        RowKind::List => return SharedString::from(row.name.clone()),
+    };
+    SharedString::from(rust_i18n::t!(key).into_owned())
 }
 
 fn open_windows(cx: &App) -> Vec<WindowHandle<Panel>> {
@@ -60,8 +72,8 @@ fn open_windows(cx: &App) -> Vec<WindowHandle<Panel>> {
 /// The window size of `view` at `scale`.
 fn window_size(view: &CanvasView, scale: f32) -> Size<Pixels> {
     Size {
-        width: px(view.canvas.w as f32 * scale),
-        height: px(view.canvas.h as f32 * scale),
+        width: px(logical_px(view.w) * scale),
+        height: px(logical_px(view.h) * scale),
     }
 }
 
@@ -71,11 +83,13 @@ fn window_size(view: &CanvasView, scale: f32) -> Size<Pixels> {
 fn scale_for(cx: &App, view: &CanvasView) -> f32 {
     match crate::platform::cursor_usable(cx) {
         Some(usable) => {
-            let usable = Canvas {
-                w: f32::from(usable.width).max(1.0) as u32,
-                h: f32::from(usable.height).max(1.0) as u32,
-            };
-            fit(view.canvas, usable).scale
+            fit(
+                view.w,
+                view.h,
+                f32::from(usable.width).max(1.0),
+                f32::from(usable.height).max(1.0),
+            )
+            .scale
         }
         None => 1.0,
     }
@@ -136,7 +150,12 @@ pub(crate) fn present(cx: &mut App, shown: Option<CanvasView>) {
         .map(|options| vec![options])
         .collect();
     let opened = crate::platform::open_first(alternatives, |options| {
-        cx.open_window(options, |_, cx| cx.new(|_| Panel { view: view.clone(), scale }))
+        cx.open_window(options, |_, cx| {
+            cx.new(|_| Panel {
+                view: view.clone(),
+                scale,
+            })
+        })
     });
     let Some(handle) = opened else {
         return;
