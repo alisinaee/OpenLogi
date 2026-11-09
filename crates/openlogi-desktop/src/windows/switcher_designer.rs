@@ -16,15 +16,18 @@ mod toolbar;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseMoveEvent, ParentElement as _, Render, SharedString, Size, Styled as _,
-    Subscription, Task, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, ParentElement as _, PathPromptOptions,
+    Render, SharedString, Size, Styled as _, Subscription, Task, Window, div, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, v_flex};
+use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
     LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
     TileContent, ViewRow, logical_px,
@@ -91,6 +94,13 @@ pub struct SwitcherDesignerView {
     pub(super) dragged_item: Option<TileContent>,
     /// The name of the item being dragged, shown while it follows the pointer.
     pub(super) dragged_name: String,
+    /// Search for the Apps tab.
+    pub(super) app_search: Entity<InputState>,
+    _app_search_sub: Subscription,
+    /// The custom command box in the Actions tab.
+    pub(super) command_input: Entity<InputState>,
+    /// The native picker in progress, if any.
+    picking: Option<Task<()>>,
     /// Where the stage's top-left corner is, in window px, and its scale. The stage sets both while drawing.
     pub(super) stage_origin: Rc<Cell<(f32, f32)>>,
     pub(super) stage_scale: Rc<Cell<f32>>,
@@ -106,7 +116,18 @@ pub struct SwitcherDesignerView {
 
 impl SwitcherDesignerView {
     /// The designer, starting from the layout the switcher uses now.
-    pub(crate) fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let app_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("switcher_designer.search_apps"))
+        });
+        let app_search_sub = cx.subscribe(&app_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let command_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("switcher_designer.command_placeholder"))
+        });
         let layout = AppState::try_read(cx).map_or_else(SwitcherLayout::default, |state| {
             let settings = state.app_settings();
             SwitcherLayout::resolve(
@@ -132,6 +153,10 @@ impl SwitcherDesignerView {
             gesture: None,
             dragged_item: None,
             dragged_name: String::new(),
+            app_search,
+            _app_search_sub: app_search_sub,
+            command_input,
+            picking: None,
             stage_origin: Rc::new(Cell::new((0.0, 0.0))),
             stage_scale: Rc::new(Cell::new(1.0)),
             motion: BTreeMap::new(),
@@ -278,6 +303,57 @@ impl SwitcherDesignerView {
             scale,
             target,
             dragging,
+        }
+    }
+
+    /// Ask for an app, a folder or a file, and place it in the target list.
+    pub(super) fn choose_path(&mut self, choice: PathChoice, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: choice != PathChoice::Folder,
+            directories: choice == PathChoice::Folder,
+            multiple: false,
+            prompt: Some(tr!("switcher_designer.choose")),
+        });
+        self.picking = Some(cx.spawn(async move |view, cx| {
+            let picked = receiver
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .and_then(|paths| paths.into_iter().next());
+            let Some(path) = picked else {
+                return;
+            };
+            let content = match choice {
+                PathChoice::App => {
+                    let lookup = path.clone();
+                    let id = cx
+                        .background_executor()
+                        .spawn(async move { bundle_id_for(&lookup) })
+                        .await;
+                    picked_app_content(&path, id)
+                }
+                PathChoice::Folder | PathChoice::File => shortcut_content(&path),
+            };
+            let Some(content) = content else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| this.place_picked(content, cx));
+        }));
+    }
+
+    /// Place a tile in the target list, reflowing whatever it lands on.
+    pub(super) fn place_picked(&mut self, content: TileContent, cx: &mut Context<Self>) {
+        if let Some(list) = self.target_list() {
+            let _ = self.edit(cx, |layout| layout.place_first_free(list, content));
+        }
+    }
+
+    /// Add the command typed in the Actions tab as a shell tile.
+    pub(super) fn add_command(&mut self, cx: &mut Context<Self>) {
+        let text = self.command_input.read(cx).value().to_string();
+        if let Some(content) = command_content(&text) {
+            self.place_picked(content, cx);
         }
     }
 
@@ -829,4 +905,75 @@ impl Render for SwitcherDesignerView {
                     .child(sidebar::sidebar(self, cx)),
             )
     }
+}
+
+/// What the native picker is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PathChoice {
+    /// An application bundle.
+    App,
+    /// A folder, opened by a shortcut.
+    Folder,
+    /// A file, opened by a shortcut.
+    File,
+}
+
+/// The bundle identifier of the app at `path`, read from its `Info.plist`.
+#[cfg(target_os = "macos")]
+fn bundle_id_for(path: &Path) -> Option<String> {
+    let output = std::process::Command::new("/usr/bin/defaults")
+        .arg("read")
+        .arg(path.join("Contents/Info"))
+        .arg("CFBundleIdentifier")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let id = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (!id.is_empty()).then_some(id)
+}
+
+/// Other platforms identify apps by their own paths, so no bundle id is read.
+#[cfg(not(target_os = "macos"))]
+fn bundle_id_for(_path: &Path) -> Option<String> {
+    None
+}
+
+/// The tile for a picked application: its bundle id when it has one, otherwise a
+/// shortcut that opens the bundle. Anything that is not an `.app` is refused.
+fn picked_app_content(path: &Path, id: Option<String>) -> Option<TileContent> {
+    if path.extension()?.to_str()? != "app" {
+        return None;
+    }
+    match id {
+        Some(id) => Some(TileContent::App(id)),
+        None => shortcut_content(path),
+    }
+}
+
+/// A shortcut tile that opens a folder, file or application at `path`.
+fn shortcut_content(path: &Path) -> Option<TileContent> {
+    let name = path.file_name()?.to_str()?.to_owned();
+    let target = ApplicationTarget::new(path.to_str()?, name.clone()).ok()?;
+    let ring = RingAction::new(Action::OpenApplication(target)).ok()?;
+    Some(TileContent::Action(
+        ActionRingEntry::new(ring).with_label(name),
+    ))
+}
+
+/// Longest label a command tile shows, in characters.
+const COMMAND_LABEL_CHARS: usize = 24;
+
+/// A shell tile for `text`, or `None` when the text is blank.
+fn command_content(text: &str) -> Option<TileContent> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let label: String = text.chars().take(COMMAND_LABEL_CHARS).collect();
+    let ring = RingAction::new(Action::RunShellCommand(text.to_owned())).ok()?;
+    Some(TileContent::Action(
+        ActionRingEntry::new(ring).with_label(label),
+    ))
 }

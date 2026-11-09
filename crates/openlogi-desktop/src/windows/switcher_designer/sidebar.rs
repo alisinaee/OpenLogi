@@ -20,7 +20,8 @@ use openlogi_core::switcher_layout::{Fill, Membership, RowKind, TileContent, Vis
 use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
 
 use super::model::Selection;
-use super::{SidebarTab, SwitcherDesignerView};
+use super::{PathChoice, SidebarTab, SwitcherDesignerView};
+use crate::ui::components::control_input;
 use crate::ui::theme::{self, Palette};
 
 /// The sidebar element: its tabs, then the open tab's body.
@@ -31,7 +32,7 @@ pub(super) fn sidebar(
     let pal = theme::palette(cx);
     let body = match view.tab {
         SidebarTab::Apps => apps_body(view, pal, cx),
-        SidebarTab::Actions => actions_body(pal, cx),
+        SidebarTab::Actions => actions_body(view, pal, cx),
         SidebarTab::Inspector => inspector_body(view, pal, cx),
     };
     v_flex()
@@ -108,7 +109,11 @@ fn presets() -> Vec<(Action, &'static str)> {
 
 /// The actions tab: preset shortcuts, each draggable onto a list and placed by
 /// a click in the target list.
-fn actions_body(pal: Palette, cx: &mut gpui::Context<SwitcherDesignerView>) -> AnyElement {
+fn actions_body(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
     let mut rows: Vec<AnyElement> =
         vec![heading(pal, tr!("switcher_designer.quick").to_string().into()).into_any_element()];
     for (action, name) in presets() {
@@ -118,7 +123,56 @@ fn actions_body(pal: Palette, cx: &mut gpui::Context<SwitcherDesignerView>) -> A
         let entry = ActionRingEntry::new(ring).with_label(name);
         rows.push(action_row(pal, entry, name, cx));
     }
+    rows.push(custom_actions(view, pal, cx));
     v_flex().w_full().children(rows).into_any_element()
+}
+
+/// Your own shortcuts: a folder or a file from the disk, and a typed command.
+fn custom_actions(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .pt_4()
+        .child(heading(
+            pal,
+            tr!("switcher_designer.custom").to_string().into(),
+        ))
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("pick-folder")
+                        .small()
+                        .label(tr!("switcher_designer.add_folder").to_string())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.choose_path(PathChoice::Folder, cx);
+                        })),
+                )
+                .child(
+                    Button::new("pick-file")
+                        .small()
+                        .label(tr!("switcher_designer.add_file").to_string())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.choose_path(PathChoice::File, cx);
+                        })),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().flex_1().child(control_input(&view.command_input)))
+                .child(
+                    Button::new("add-command")
+                        .small()
+                        .label(tr!("switcher_designer.add").to_string())
+                        .on_click(cx.listener(|this, _, _, cx| this.add_command(cx))),
+                ),
+        )
+        .into_any_element()
 }
 
 /// One preset action row: a drag source and a click target.
@@ -170,6 +224,7 @@ fn apps_body(
     pal: Palette,
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
+    let query = view.app_search.read(cx).value().to_string();
     let mut running_seen = BTreeSet::new();
     let running: Vec<(String, String)> = view
         .sources
@@ -177,24 +232,60 @@ fn apps_body(
         .iter()
         .filter(|window| running_seen.insert(window.app.id.clone()))
         .map(|window| (window.app.id.clone(), window.app.display_name.clone()))
+        .filter(|(id, name)| app_matches(&query, id, name))
         .collect();
     let installed: Vec<(String, String)> = view
         .installed
         .iter()
         .map(|app| (app.id.clone(), app.name.clone()))
+        .filter(|(id, name)| app_matches(&query, id, name))
         .collect();
-    let mut rows: Vec<AnyElement> = Vec::new();
-    rows.push(heading(pal, tr!("switcher_designer.running").to_string().into()).into_any_element());
-    for (id, name) in running {
-        rows.push(app_row(view, pal, &id, name, cx));
+    let mut rows: Vec<AnyElement> =
+        vec![control_input(&view.app_search).w_full().into_any_element()];
+    if running.is_empty() && installed.is_empty() {
+        rows.push(
+            div()
+                .py_4()
+                .text_size(px(12.0))
+                .text_color(pal.text_muted)
+                .child(
+                    tr!("switcher_designer.no_apps_match", query => query.trim().to_owned())
+                        .to_string(),
+                )
+                .into_any_element(),
+        );
+    }
+    if !running.is_empty() {
+        rows.push(
+            heading(pal, tr!("switcher_designer.running").to_string().into()).into_any_element(),
+        );
+        for (id, name) in running {
+            rows.push(app_row(view, pal, &id, name, cx));
+        }
+    }
+    if !installed.is_empty() {
+        rows.push(
+            heading(pal, tr!("switcher_designer.installed").to_string().into()).into_any_element(),
+        );
+        for (id, name) in installed {
+            rows.push(app_row(view, pal, &id, name, cx));
+        }
     }
     rows.push(
-        heading(pal, tr!("switcher_designer.installed").to_string().into()).into_any_element(),
+        Button::new("choose-app")
+            .small()
+            .label(tr!("switcher_designer.choose_app").to_string())
+            .on_click(cx.listener(|this, _, _, cx| this.choose_path(PathChoice::App, cx)))
+            .into_any_element(),
     );
-    for (id, name) in installed {
-        rows.push(app_row(view, pal, &id, name, cx));
-    }
-    v_flex().w_full().children(rows).into_any_element()
+    v_flex().w_full().gap_1().children(rows).into_any_element()
+}
+
+/// Whether an app matches the search: an empty query matches everything, otherwise
+/// the name or the id contains it, ignoring case.
+pub(super) fn app_matches(query: &str, id: &str, name: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty() || name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query)
 }
 
 /// One app row: its icon or letter, its name, a drag source and a click target.

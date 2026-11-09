@@ -161,3 +161,55 @@ fn a_tile_keeps_its_animation_identity_when_another_tile_moves() {
         "com.b is the same tile at its new index"
     );
 }
+
+#[test]
+fn an_empty_search_matches_every_app_and_a_query_matches_name_or_id() {
+    use super::sidebar::app_matches;
+    assert!(app_matches("", "com.apple.Safari", "Safari"));
+    assert!(
+        app_matches("   ", "com.apple.Safari", "Safari"),
+        "spaces count as empty"
+    );
+    assert!(
+        app_matches("SAF", "com.apple.Safari", "Safari"),
+        "ignores case"
+    );
+    assert!(
+        app_matches("apple.safari", "com.apple.Safari", "Safari"),
+        "matches the id"
+    );
+    assert!(!app_matches("chrome", "com.apple.Safari", "Safari"));
+}
+
+#[test]
+fn a_picked_app_with_a_bundle_id_is_an_app_tile_and_one_without_is_a_shortcut() {
+    use super::{TileContent, picked_app_content};
+    use std::path::Path;
+    let with_id = picked_app_content(
+        Path::new("/Applications/Safari.app"),
+        Some("com.apple.Safari".into()),
+    );
+    assert_eq!(with_id, Some(TileContent::App("com.apple.Safari".into())));
+    let without = picked_app_content(Path::new("/Applications/Tool.app"), None);
+    assert!(
+        matches!(without, Some(TileContent::Action(_))),
+        "opens the bundle instead"
+    );
+    assert_eq!(
+        picked_app_content(Path::new("/Users/a/notes.txt"), None),
+        None,
+        "only .app bundles"
+    );
+}
+
+#[test]
+fn a_blank_command_is_refused_and_a_long_one_gets_a_short_label() {
+    use super::{TileContent, command_content};
+    assert_eq!(command_content("   "), None);
+    let Some(TileContent::Action(entry)) =
+        command_content("open ~/Downloads and then some more words")
+    else {
+        unreachable!("a command makes an action tile");
+    };
+    assert_eq!(entry.custom_label().map(str::len), Some(24));
+}
