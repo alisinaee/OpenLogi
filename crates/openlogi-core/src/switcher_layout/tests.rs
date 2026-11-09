@@ -421,3 +421,36 @@ fn reflow_is_stable_on_a_valid_layout() {
     layout.resize_tile(2, 0, 2, 1).expect("same size");
     assert_eq!(layout, before);
 }
+
+#[test]
+fn moving_a_tile_onto_another_pushes_it_aside() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    layout.place(2, (4, 0), (1, 1), app("com.b")).expect("fits");
+    let list = layout.add_row(RowKind::List).expect("room");
+    layout
+        .place(list, (0, 0), (1, 1), app("com.c"))
+        .expect("fits");
+    layout
+        .move_tile(list, 0, 2, (0, 0))
+        .expect("the moved tile lands on a");
+    let row = layout.rows.iter().find(|row| row.id == 2).expect("row");
+    assert_eq!(row.tiles.len(), 3);
+    let at = |id: &str| {
+        row.tiles
+            .iter()
+            .find(|tile| tile.content == app(id))
+            .expect("kept")
+    };
+    assert_eq!(
+        (at("com.c").col, at("com.c").line),
+        (0, 0),
+        "the moved tile takes the spot"
+    );
+    assert_eq!(
+        (at("com.a").col, at("com.a").line),
+        (1, 0),
+        "the displaced tile slides right"
+    );
+    assert!(layout.validate().is_ok());
+}

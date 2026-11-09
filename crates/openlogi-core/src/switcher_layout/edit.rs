@@ -267,8 +267,12 @@ impl SwitcherLayout {
             let mut tile = layout.rows[source].tiles.remove(index);
             tile.col = col;
             tile.line = line;
-            row_mut(layout, to_row)?.tiles.push(tile);
-            Ok(())
+            let columns = layout.columns;
+            let row = row_mut(layout, to_row)?;
+            row.tiles.push(tile);
+            let anchor = row.tiles.len() - 1;
+            // The moved tile takes its place and pushes whatever it lands on.
+            reflow(row, columns, anchor)
         })
     }
 

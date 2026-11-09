@@ -516,6 +516,61 @@ struct TileHit<'a> {
     selected: bool,
 }
 
+/// The bottom-right handle and the size label of a selected tile.
+fn resize_handle_layers(
+    hit: &TileHit<'_>,
+    base: (u8, u8),
+    cx: &mut Context<SwitcherDesignerView>,
+) -> Vec<gpui::AnyElement> {
+    let (row_id, index, scale) = (hit.row_id, hit.index, hit.scale);
+    let width = logical_px(hit.rect.w) * scale;
+    let height = logical_px(hit.rect.h) * scale;
+    let accent = theme::accent();
+    let pal = theme::palette(cx);
+    let start_px = (hit.max.0, hit.max.1);
+    let px_per_cell = hit.px_per_cell;
+    let handle = div()
+        .absolute()
+        .left(px(width - 7.0))
+        .top(px(height - 7.0))
+        .w(px(14.0))
+        .h(px(14.0))
+        .rounded(px(3.0))
+        .border_2()
+        .border_color(accent)
+        .bg(gpui::white())
+        .cursor_nwse_resize()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.begin_gesture(
+                    Gesture::Tile {
+                        row: row_id,
+                        index,
+                        base,
+                        preview: base,
+                        max: start_px,
+                        start: (f32::from(event.position.x), f32::from(event.position.y)),
+                        px_per_cell,
+                    },
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        );
+    let label = div()
+        .absolute()
+        .left(px(0.0))
+        .top(px(height + 6.0))
+        .px_1()
+        .rounded(px(4.0))
+        .bg(accent)
+        .text_size(px(11.0))
+        .text_color(pal.text_primary)
+        .child(format!("{}×{}", base.0, base.1));
+    vec![handle.into_any_element(), label.into_any_element()]
+}
+
 /// The hit area of one of a row's own tiles: select on click, a corner handle
 /// to resize when selected, and a context menu.
 fn tile_hit(
@@ -523,15 +578,13 @@ fn tile_hit(
     weak: &WeakEntity<SwitcherDesignerView>,
     cx: &mut Context<SwitcherDesignerView>,
 ) -> gpui::AnyElement {
-    let pal = theme::palette(cx);
     let accent = theme::accent();
     let scale = hit.scale;
-    let px_per_cell = hit.px_per_cell;
     let width = logical_px(hit.rect.w) * scale;
     let height = logical_px(hit.rect.h) * scale;
     let (row_id, index) = (hit.row_id, hit.index);
     let base = (hit.tile.w, hit.tile.h);
-    let target = Selection::Tile(row_id, index);
+    let origin = (logical_px(hit.rect.x), logical_px(hit.rect.y));
     let mut tile = div()
         .id(gpui::ElementId::Name(
             format!("tile-{row_id}-{index}").into(),
@@ -551,7 +604,23 @@ fn tile_hit(
         })
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _, _, cx| this.select(target, cx)),
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                // A press starts a move: a click without travel just selects.
+                this.begin_gesture(
+                    Gesture::Move {
+                        from_row: row_id,
+                        index,
+                        size: base,
+                        origin,
+                        start: (f32::from(event.position.x), f32::from(event.position.y)),
+                        scale,
+                        target: None,
+                        dragging: false,
+                    },
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
         )
         .context_menu(tile_menu(
             weak.clone(),
@@ -561,55 +630,7 @@ fn tile_hit(
             hit.max,
         ));
     if hit.selected {
-        let start_px = (hit.max.0, hit.max.1);
-        tile = tile.shadow_md();
-        tile = tile
-            .child(
-                div()
-                    .absolute()
-                    .left(px(width - 7.0))
-                    .top(px(height - 7.0))
-                    .w(px(14.0))
-                    .h(px(14.0))
-                    .rounded(px(3.0))
-                    .border_2()
-                    .border_color(accent)
-                    .bg(gpui::white())
-                    .cursor_nwse_resize()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.begin_gesture(
-                                Gesture::Tile {
-                                    row: row_id,
-                                    index,
-                                    base,
-                                    preview: base,
-                                    max: start_px,
-                                    start: (
-                                        f32::from(event.position.x),
-                                        f32::from(event.position.y),
-                                    ),
-                                    px_per_cell,
-                                },
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(0.0))
-                    .top(px(height + 6.0))
-                    .px_1()
-                    .rounded(px(4.0))
-                    .bg(accent)
-                    .text_size(px(11.0))
-                    .text_color(pal.text_primary)
-                    .child(format!("{}×{}", base.0, base.1)),
-            );
+        tile = tile.children(resize_handle_layers(hit, base, cx));
     }
     tile.into_any_element()
 }

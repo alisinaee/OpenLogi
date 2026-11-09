@@ -25,7 +25,8 @@ use gpui::{
 use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::ActionRingEntry;
 use openlogi_core::switcher_layout::{
-    LayoutError, MAX_ROW_HEIGHT, Rect, RowKind, SwitcherLayout, SwitcherSources, ViewRow,
+    LayoutError, MAX_ROW_HEIGHT, Rect, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
+    ViewRow, logical_px,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -201,6 +202,73 @@ impl SwitcherDesignerView {
             .collect()
     }
 
+    /// The move gesture after the pointer moved to `(x, y)`: whether it has become
+    /// a drag yet, and the cell the tile would land on. A target the rules reject
+    /// keeps the previous one.
+    fn moved_tile(&self, gesture: Gesture, x: f32, y: f32) -> Gesture {
+        let Gesture::Move {
+            from_row,
+            index,
+            size,
+            origin,
+            start,
+            scale,
+            target,
+            dragging,
+        } = gesture
+        else {
+            return gesture;
+        };
+        let dragging = dragging || (x - start.0).abs() > 4.0 || (y - start.1).abs() > 4.0;
+        let mut target = target;
+        if dragging {
+            let layout = self.preview_layout();
+            let geometry = layout.geometry(RowFilter::All);
+            let cell = logical_px(layout.cell.px());
+            let gap = logical_px(layout.cell.gap());
+            let step = cell + gap;
+            let left = origin.0 + (x - start.0) / scale;
+            let top = origin.1 + (y - start.1) / scale;
+            // The tile's centre decides which row it is over.
+            let height = f32::from(size.1) * cell + f32::from(size.1.saturating_sub(1)) * gap;
+            let centre_y = top + height / 2.0;
+            let hovered = geometry.rows.iter().find(|row| {
+                let (top, bottom) = (logical_px(row.body.y), logical_px(row.body.y + row.body.h));
+                centre_y >= top && centre_y < bottom
+            });
+            if let Some(row) = hovered {
+                let (body_x, body_y) = (logical_px(row.body.x), logical_px(row.body.y));
+                let col = clamp_cells(
+                    (left - body_x) / step,
+                    0,
+                    layout.columns.saturating_sub(size.0),
+                );
+                let line = clamp_cells(
+                    (top - body_y) / step,
+                    0,
+                    MAX_ROW_HEIGHT.saturating_sub(size.1),
+                );
+                let mut probe = self.draft().clone();
+                if probe
+                    .move_tile(from_row, index, row.id, (col, line))
+                    .is_ok()
+                {
+                    target = Some((row.id, col, line));
+                }
+            }
+        }
+        Gesture::Move {
+            from_row,
+            index,
+            size,
+            origin,
+            start,
+            scale,
+            target,
+            dragging,
+        }
+    }
+
     /// Start a handle drag. The draft changes only when the drag is released.
     pub(super) fn begin_gesture(&mut self, gesture: Gesture, cx: &mut Context<Self>) {
         self.gesture = Some(gesture);
@@ -212,6 +280,15 @@ impl SwitcherDesignerView {
         let Some(gesture) = self.gesture else {
             return;
         };
+        if let Gesture::Move { .. } = gesture {
+            let next = self.moved_tile(gesture, x, y);
+            if next != gesture {
+                self.gesture = Some(next);
+                self.refresh_motion();
+            }
+            cx.notify();
+            return;
+        }
         let candidate = gesture.moved(x, y);
         if candidate != gesture {
             // Keep the last size the rules accept, so the handle sticks at the limit.
@@ -224,6 +301,7 @@ impl SwitcherDesignerView {
                     ..
                 } => probe.resize_tile(row, index, preview.0, preview.1).is_ok(),
                 Gesture::Height { row, preview, .. } => probe.set_row_height(row, preview).is_ok(),
+                Gesture::Move { .. } => false,
             };
             if accepted {
                 self.gesture = Some(candidate);
@@ -255,6 +333,32 @@ impl SwitcherDesignerView {
             } if base != preview => {
                 let _ = self.edit(cx, |layout| layout.set_row_height(row, preview));
             }
+            Gesture::Move {
+                from_row,
+                index,
+                target,
+                dragging,
+                ..
+            } => {
+                if let (true, Some((row, col, line))) = (dragging, target) {
+                    if self
+                        .edit(cx, |layout| {
+                            layout.move_tile(from_row, index, row, (col, line))
+                        })
+                        .is_ok()
+                    {
+                        let last = self
+                            .draft()
+                            .rows
+                            .iter()
+                            .find(|candidate| candidate.id == row)
+                            .map_or(0, |candidate| candidate.tiles.len().saturating_sub(1));
+                        self.model.select(Selection::Tile(row, last));
+                    }
+                } else if !dragging {
+                    self.select(Selection::Tile(from_row, index), cx);
+                }
+            }
             _ => {}
         }
         cx.notify();
@@ -282,7 +386,16 @@ impl SwitcherDesignerView {
             Some(Gesture::Height { row, preview, .. }) => {
                 let _ = layout.set_row_height(row, preview);
             }
-            None => {}
+            Some(Gesture::Move {
+                from_row,
+                index,
+                target: Some((row, col, line)),
+                dragging: true,
+                ..
+            }) => {
+                let _ = layout.move_tile(from_row, index, row, (col, line));
+            }
+            Some(Gesture::Move { .. }) | None => {}
         }
         layout
     }
@@ -370,6 +483,20 @@ pub(super) enum Gesture {
         start: (f32, f32),
         px_per_cell: f32,
     },
+    /// Moving a tile by dragging it. It is a click until the pointer travels.
+    Move {
+        from_row: u16,
+        index: usize,
+        size: (u8, u8),
+        /// The tile's top-left corner, in layout px, before the drag.
+        origin: (f32, f32),
+        /// The pointer, in window px, where the drag began.
+        start: (f32, f32),
+        scale: f32,
+        /// Where the tile would land: row, column, line.
+        target: Option<(u16, u8, u8)>,
+        dragging: bool,
+    },
     /// Dragging a row's bottom edge to a new height in cells.
     Height {
         row: u16,
@@ -409,6 +536,7 @@ impl Gesture {
                     ),
                 }
             }
+            Self::Move { .. } => self,
             Self::Height {
                 row,
                 base,
