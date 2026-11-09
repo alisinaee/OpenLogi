@@ -53,6 +53,10 @@ pub(super) fn overlay_fit(layout: &SwitcherLayout, cx: &gpui::App) -> Fit {
 }
 
 /// The stage element: the overlay, its editing layer, and the state hints.
+#[expect(
+    clippy::ignored_unit_patterns,
+    reason = "the stage canvas only records its bounds; its paint step has no work"
+)]
 pub(super) fn stage(
     view: &SwitcherDesignerView,
     window: &Window,
@@ -116,7 +120,7 @@ pub(super) fn stage(
                 move |bounds, _, _| {
                     origin.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y)));
                 },
-                |(), _, _, _| {},
+                |_, _, _, _| {},
             )
             .absolute()
             .size_full(),
