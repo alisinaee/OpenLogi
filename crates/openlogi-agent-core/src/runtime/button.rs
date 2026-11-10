@@ -209,6 +209,10 @@ impl PressBehavior {
         // An app switcher is a tap/hold button like any other long press: the
         // binding owns the pair of actions and the hold time.
         if let Some(params) = binding.app_switcher() {
+            // A click-mode switcher opens on the tap itself: no hold to wait for.
+            if params.interaction() == openlogi_core::binding::SwitcherInteraction::Click {
+                return Self::Immediate(Action::AppSwitcher);
+            }
             if let Binding::LongPress(binding) = binding {
                 return Self::long_press(binding, pressed_at);
             }

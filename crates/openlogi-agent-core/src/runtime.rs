@@ -687,8 +687,15 @@ impl ButtonEventHandler {
         // The switcher's modifier belongs to the press that opened it. A
         // one-shot source never reaches here with a press that carries the
         // binding's tunables, so it keeps the plain balanced chord tap.
-        if *action == Action::AppSwitcher && press.app_switcher().is_some() {
-            self.switchers.start(press.token());
+        if *action == Action::AppSwitcher
+            && let Some(params) = press.app_switcher()
+        {
+            match params.interaction() {
+                openlogi_core::binding::SwitcherInteraction::Click => self.switchers.pin(),
+                openlogi_core::binding::SwitcherInteraction::Move => {
+                    self.switchers.start(press.token());
+                }
+            }
             return;
         }
         if !self.held.start(press.token(), action) {

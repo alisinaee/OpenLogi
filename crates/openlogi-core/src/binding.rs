@@ -34,7 +34,7 @@ pub use action_ring::{
 };
 pub use app_switcher::{
     APP_SWITCHER_HOLD_LIMIT, AppSwitcherBinding, AppSwitcherParams, StepPx, SwitchDirection,
-    SwitchRun, SwitchStepper, switcher_chord,
+    SwitchRun, SwitchStepper, SwitcherInteraction, switcher_chord,
 };
 pub use application_target::{ApplicationTarget, ApplicationTargetError};
 pub use button::{ButtonId, GridKey, GridSlot, KeypadPage, ParseButtonIdError};

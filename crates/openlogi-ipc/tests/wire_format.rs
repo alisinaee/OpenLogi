@@ -544,12 +544,13 @@ fn switcher_canvas() {
                         rows: Vec::new(),
                         icons: BTreeMap::new(),
                         cursor: None,
+                        interactive: false,
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb1002020000000000",
+        "06010c03fb1004fb100202000000000000",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),

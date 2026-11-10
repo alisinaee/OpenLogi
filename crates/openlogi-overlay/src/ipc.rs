@@ -41,6 +41,13 @@ pub(crate) enum OverlayCommand {
     Cancel {
         session_id: u64,
     },
+    /// A click on a tile of the click-mode switcher canvas.
+    PickSwitcherTile {
+        row: u16,
+        slot: u16,
+    },
+    /// The click-mode switcher's Close button.
+    CloseSwitcher,
 }
 
 impl OverlayCommand {
@@ -364,6 +371,10 @@ async fn send_command(client: &AgentClient, command: OverlayCommand) -> bool {
         OverlayCommand::Cancel { session_id } => {
             client.action_ring_cancel(ctx, session_id).await.is_ok()
         }
+        OverlayCommand::PickSwitcherTile { row, slot } => {
+            client.switcher_pick(ctx, row, slot).await.is_ok()
+        }
+        OverlayCommand::CloseSwitcher => client.switcher_close(ctx).await.is_ok(),
     }
 }
 

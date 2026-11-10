@@ -365,5 +365,6 @@ fn empty_canvas() -> openlogi_core::switcher_layout::CanvasView {
         rows: Vec::new(),
         icons: std::collections::BTreeMap::new(),
         cursor: None,
+        interactive: false,
     }
 }

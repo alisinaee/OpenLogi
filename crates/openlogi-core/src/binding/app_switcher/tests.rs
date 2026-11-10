@@ -168,3 +168,31 @@ fn bad_params_are_rejected() {
 fn other_bindings_are_not_app_switchers() {
     assert_eq!(Binding::Single(Action::Copy).app_switcher(), None);
 }
+
+#[test]
+fn the_switcher_moves_with_the_mouse_unless_it_is_set_to_click() {
+    let params = AppSwitcherParams::default();
+    assert_eq!(params.interaction(), SwitcherInteraction::Move);
+    let clicked = params.with_interaction(SwitcherInteraction::Click);
+    assert_eq!(clicked.interaction(), SwitcherInteraction::Click);
+}
+
+#[test]
+fn editing_the_step_or_hold_keeps_the_interaction_mode() {
+    let clicked = AppSwitcherParams::default().with_interaction(SwitcherInteraction::Click);
+    let stepped = clicked.with_step(StepPx::try_from(200).expect("in range"));
+    assert_eq!(stepped.interaction(), SwitcherInteraction::Click);
+    let held = clicked.with_hold(HoldThreshold::try_from(400).expect("in range"));
+    assert_eq!(held.interaction(), SwitcherInteraction::Click);
+}
+
+#[test]
+fn a_click_mode_binding_round_trips_through_its_config_form() {
+    let binding = AppSwitcherBinding::new(
+        AppSwitcherParams::default().with_interaction(SwitcherInteraction::Click),
+    );
+    let text = toml::to_string(&binding).expect("serializes");
+    let back: AppSwitcherBinding = toml::from_str(&text).expect("parses");
+    assert_eq!(back, binding);
+    assert_eq!(back.params().interaction(), SwitcherInteraction::Click);
+}

@@ -5,7 +5,7 @@
 //! canvas holds right now (the layout, the windows the OS lists, and the usage
 //! history), and how to show or take down the one on screen.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::switcher_layout::{
@@ -50,6 +50,18 @@ pub trait SwitcherPort: Send + Sync {
     /// Bring the window or app the pointer was on to the front, or start it.
     /// Actions are run by the caller, not the port.
     fn activate(&self, target: &SwitcherTarget);
+
+    /// Open a click-mode switcher: show the canvas and keep it open until a
+    /// tile is clicked or it is closed.
+    fn pin(&self);
+
+    /// The tile at `slot` of row `row` was clicked on the pinned canvas. Takes
+    /// the canvas down and returns what the tile does, or `None` when no
+    /// pinned canvas holds that tile.
+    fn pick(&self, row: u16, slot: u16) -> Option<SwitcherTarget>;
+
+    /// Close the pinned canvas without choosing a tile, if one is open.
+    fn close_pinned(&self);
 }
 
 /// What releasing the switcher on a cell does, owned so it outlives the view
@@ -117,6 +129,7 @@ impl SwitcherPort for NoSwitcherOverlay {
             rows: Vec::new(),
             icons: std::collections::BTreeMap::new(),
             cursor: None,
+            interactive: false,
         }
     }
 
@@ -125,6 +138,14 @@ impl SwitcherPort for NoSwitcherOverlay {
     fn hide(&self) {}
 
     fn activate(&self, _target: &SwitcherTarget) {}
+
+    fn pin(&self) {}
+
+    fn pick(&self, _row: u16, _slot: u16) -> Option<SwitcherTarget> {
+        None
+    }
+
+    fn close_pinned(&self) {}
 }
 
 /// The agent's own port: the windows the OS lists, the canvas from
@@ -230,6 +251,47 @@ impl SwitcherPort for ObservableSwitcher {
                 }
             }
             SwitcherTarget::Action(_) => {}
+        }
+    }
+
+    fn pin(&self) {
+        let mut view = self.snapshot();
+        view.interactive = true;
+        *self
+            .observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(view.clone());
+        self.show(&view);
+    }
+
+    fn pick(&self, row: u16, slot: u16) -> Option<SwitcherTarget> {
+        let view = self
+            .observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        self.hide();
+        let tile = view
+            .rows
+            .iter()
+            .find(|candidate| candidate.id == row)?
+            .tiles
+            .get(usize::from(slot))?;
+        SwitcherTarget::of(&tile.entry)
+    }
+
+    fn close_pinned(&self) {
+        let was_open = self
+            .observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_some();
+        if was_open {
+            self.hide();
         }
     }
 }

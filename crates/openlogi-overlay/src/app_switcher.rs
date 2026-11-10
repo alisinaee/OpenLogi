@@ -1,22 +1,27 @@
 //! The app switcher: the rows of tiles drawn while the switcher button is held
-//! and the mouse has moved.
+//! and the mouse has moved, or left open by a tap in click mode.
 //!
 //! The agent decides what the card holds and which tile the pointer is on; this
 //! module only places the card. The card is drawn by
 //! [`openlogi_ui::switcher_card::canvas_card`], which the designer's preview also
 //! uses, so the two stay identical. The card is shown at the layout's size,
-//! capped at 80% of the display's usable area, and centred. It closes when the
-//! agent stops sending the notice, which it does when the press ends.
+//! capped at 80% of the display's usable area, and centred. A hold's card closes
+//! when the agent stops sending the notice, which it does when the press ends. A
+//! click-mode card stays until a tile is clicked or its Close button is pressed;
+//! only then does it take a click target over each tile and a Close button.
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Size, Styled, Window, WindowHandle, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString, Size, Styled, Window,
+    WindowHandle, div, hsla, px, white,
 };
-use openlogi_core::switcher_layout::{CanvasView, RowKind, ViewRow, fit, logical_px};
+use openlogi_core::switcher_layout::{CanvasView, RowKind, ViewEntry, ViewRow, fit, logical_px};
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::canvas_card;
+use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
+use crate::ipc::OverlayCommand;
 use crate::platform::NoticePlacement;
 
 /// Take the switcher out of the agent's notices. Returns the newest canvas on
@@ -33,21 +38,98 @@ pub(crate) fn split(notices: Vec<Notice>) -> (Option<CanvasView>, Vec<Notice>) {
     (shown, rest)
 }
 
-/// The switcher window's view: the canvas and the scale it is drawn at.
+/// The switcher window's view: the canvas, the scale it is drawn at, and the
+/// channel a click on it is sent to the agent through.
 pub(crate) struct Panel {
     view: CanvasView,
     scale: f32,
+    commands: UnboundedSender<OverlayCommand>,
 }
 
 impl Render for Panel {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let size = window_size(&self.view, self.scale);
+        let mut layers: Vec<AnyElement> = Vec::new();
+        if self.view.interactive {
+            layers.extend(pick_targets(&self.view, self.scale, &self.commands));
+            layers.push(close_button(&self.commands));
+        }
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .child(canvas_card(&self.view, self.scale, &row_title))
+            .child(
+                div()
+                    .relative()
+                    .w(size.width)
+                    .h(size.height)
+                    .child(canvas_card(&self.view, self.scale, &row_title))
+                    .children(layers),
+            )
     }
+}
+
+/// One transparent click target over each tile that shows an entry, sending its
+/// row and slot to the agent.
+fn pick_targets(
+    view: &CanvasView,
+    scale: f32,
+    commands: &UnboundedSender<OverlayCommand>,
+) -> Vec<AnyElement> {
+    let at = |v: u32| px(logical_px(v) * scale);
+    let mut targets = Vec::new();
+    for row in &view.rows {
+        for (index, tile) in row.tiles.iter().enumerate() {
+            if matches!(tile.entry, ViewEntry::EmptySlot) {
+                continue;
+            }
+            let Ok(slot) = u16::try_from(index) else {
+                continue;
+            };
+            let row_id = row.id;
+            let commands = commands.clone();
+            targets.push(
+                div()
+                    .absolute()
+                    .left(at(tile.rect.x))
+                    .top(at(tile.rect.y))
+                    .w(at(tile.rect.w))
+                    .h(at(tile.rect.h))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        let _ = commands.send(OverlayCommand::PickSwitcherTile {
+                            row: row_id,
+                            slot,
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+    }
+    targets
+}
+
+/// The Close button of a click-mode card, in its top-right corner.
+fn close_button(commands: &UnboundedSender<OverlayCommand>) -> AnyElement {
+    let commands = commands.clone();
+    div()
+        .absolute()
+        .top(px(10.0))
+        .right(px(10.0))
+        .size(px(26.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(hsla(0.0, 0.0, 0.0, 0.35))
+        .text_color(white())
+        .cursor_pointer()
+        .child("✕")
+        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+            let _ = commands.send(OverlayCommand::CloseSwitcher);
+        })
+        .into_any_element()
 }
 
 /// The title of a row, in the overlay's language: the built-in rows are
@@ -99,7 +181,11 @@ fn scale_for(cx: &App, view: &CanvasView) -> f32 {
 ///
 /// A new view of the same size updates the open window in place, so moving
 /// the pointer does not close and reopen it; a view of another size replaces it.
-pub(crate) fn present(cx: &mut App, shown: Option<CanvasView>) {
+pub(crate) fn present(
+    cx: &mut App,
+    shown: Option<CanvasView>,
+    commands: &UnboundedSender<OverlayCommand>,
+) {
     let open = open_windows(cx);
     let Some(view) = shown.filter(|view| !view.is_empty()) else {
         for handle in open {
@@ -118,6 +204,7 @@ pub(crate) fn present(cx: &mut App, shown: Option<CanvasView>) {
             let next = Panel {
                 view: view.clone(),
                 scale,
+                commands: commands.clone(),
             };
             reused = handle
                 .update(cx, |panel, _, cx| {
@@ -154,6 +241,7 @@ pub(crate) fn present(cx: &mut App, shown: Option<CanvasView>) {
             cx.new(|_| Panel {
                 view: view.clone(),
                 scale,
+                commands: commands.clone(),
             })
         })
     });

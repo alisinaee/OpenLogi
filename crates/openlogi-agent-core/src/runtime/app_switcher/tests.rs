@@ -61,6 +61,14 @@ impl SwitcherPort for RecordingPort {
             .unwrap_or_else(PoisonError::into_inner)
             .push(target.clone());
     }
+
+    fn pin(&self) {}
+
+    fn pick(&self, _row: u16, _slot: u16) -> Option<SwitcherTarget> {
+        None
+    }
+
+    fn close_pinned(&self) {}
 }
 
 fn recorder() -> Arc<RecordingPort> {

@@ -19,11 +19,12 @@
 //! generation. The lock-key indicator has its own cell for the same reason,
 //! [`LockKeyIndicator`].
 
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::brand::is_openlogi_foreground_id;
 use openlogi_core::device::{DeviceInventory, StandaloneDevice};
+use openlogi_core::switcher_layout::CanvasView;
 use openlogi_hook::Hook;
 use openlogi_ipc::{
     AgentSnapshot, AgentStatus, FlowPairingPhase, FlowPeerStatus, FlowStatus, ForegroundApps,
@@ -42,6 +43,9 @@ pub struct ObservableState {
     notices: NoticeBoard,
     lock_keys: LockKeyIndicator,
     switcher: RwLock<SwitcherInputs>,
+    /// The canvas a click-mode switcher left open, awaiting a tile click or
+    /// Close. `None` while no such switcher is open.
+    pinned_canvas: Mutex<Option<CanvasView>>,
 }
 
 impl ObservableState {
@@ -91,7 +95,13 @@ impl ObservableState {
             notices: NoticeBoard::default(),
             lock_keys: LockKeyIndicator::default(),
             switcher: RwLock::default(),
+            pinned_canvas: Mutex::default(),
         }
+    }
+
+    /// The canvas a click-mode switcher left open, if any.
+    pub(crate) fn pinned_canvas(&self) -> &Mutex<Option<CanvasView>> {
+        &self.pinned_canvas
     }
 
     /// The notices the overlay shows.

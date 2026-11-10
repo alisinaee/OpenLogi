@@ -127,6 +127,9 @@ pub struct CanvasView {
     pub icons: BTreeMap<String, String>,
     /// The selected tile, as `(row id, index into that row's tiles)`.
     pub cursor: Option<(u16, u16)>,
+    /// Whether the canvas stays open for clicks: its tiles take a click and it
+    /// shows a Close button. A canvas opened by a hold is not interactive.
+    pub interactive: bool,
 }
 
 impl CanvasView {
@@ -241,6 +244,7 @@ impl SwitcherLayout {
             rows,
             icons: sources.icons.clone(),
             cursor: None,
+            interactive: false,
         }
     }
 

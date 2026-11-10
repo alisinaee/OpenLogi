@@ -197,6 +197,8 @@ pub use succession::Identity;
 ///      The canvas becomes rows of tiles on a pixel-cell grid, and
 ///      `switcher_sources` is appended as the last method for the designer's
 ///      live preview.
+///      `switcher_pick` and `switcher_close` are appended after it, for the
+///      click-mode switcher; `CanvasView` gains `interactive`, appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1273,4 +1275,11 @@ pub trait Agent {
     /// the app rows, and the icon file of each app named in `icon_ids` that is
     /// installed. Appended last so older clients keep their method numbers.
     async fn switcher_sources(icon_ids: Vec<String>) -> SwitcherSources;
+    /// Click the tile at `slot` of row `row` on the click-mode switcher canvas:
+    /// run what the tile does and take the canvas down. A tile that is no longer
+    /// shown is ignored. Appended after `switcher_sources`.
+    async fn switcher_pick(row: u16, slot: u16);
+    /// Close the click-mode switcher canvas without choosing a tile. Appended
+    /// after `switcher_sources`.
+    async fn switcher_close();
 }

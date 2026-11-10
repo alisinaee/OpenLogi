@@ -126,6 +126,21 @@ fn parse_chord(text: &str) -> KeyCombo {
         .unwrap_or_else(|error| unreachable!("hardcoded switcher chord {text:?}: {error}"))
 }
 
+/// How the switcher is driven once it is open.
+///
+/// `Move` is the classic hold: the switcher opens while the button is held,
+/// the mouse selects a tile by moving, and releasing activates it. `Click`
+/// opens the switcher on a tap and leaves it open; a click on a tile (or its
+/// Close button) decides the outcome.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SwitcherInteraction {
+    /// Hold the button and move the mouse to choose.
+    #[default]
+    Move,
+    /// Tap the button, then click a tile to choose.
+    Click,
+}
+
 /// The tunables of an app switcher binding. Each is optional in the config
 /// and falls back to a default owned by this module.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +150,8 @@ pub struct AppSwitcherParams {
     step: Option<StepPx>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hold_ms: Option<HoldThreshold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interaction: Option<SwitcherInteraction>,
 }
 
 impl AppSwitcherParams {
@@ -144,7 +161,41 @@ impl AppSwitcherParams {
         Self {
             step,
             hold_ms: hold,
+            interaction: None,
         }
+    }
+
+    /// The same parameters with the given step.
+    #[must_use]
+    pub const fn with_step(self, step: StepPx) -> Self {
+        Self {
+            step: Some(step),
+            ..self
+        }
+    }
+
+    /// The same parameters with the given hold time.
+    #[must_use]
+    pub const fn with_hold(self, hold: HoldThreshold) -> Self {
+        Self {
+            hold_ms: Some(hold),
+            ..self
+        }
+    }
+
+    /// The same parameters with the given interaction mode.
+    #[must_use]
+    pub const fn with_interaction(self, interaction: SwitcherInteraction) -> Self {
+        Self {
+            interaction: Some(interaction),
+            ..self
+        }
+    }
+
+    /// How the open switcher is driven. Defaults to [`SwitcherInteraction::Move`].
+    #[must_use]
+    pub fn interaction(self) -> SwitcherInteraction {
+        self.interaction.unwrap_or_default()
     }
 
     /// Horizontal travel that moves the switcher by one app.

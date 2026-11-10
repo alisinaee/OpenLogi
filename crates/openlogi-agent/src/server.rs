@@ -42,7 +42,7 @@ use crate::pairing::PairingManager;
 // Brings `Listener::accept` into scope for the concrete listener `transport::bind`
 // returns; `as _` keeps it anonymous (method resolution only).
 use interprocess::local_socket::traits::tokio::Listener as _;
-use openlogi_agent_core::switcher::ObservableSwitcher;
+use openlogi_agent_core::switcher::{ObservableSwitcher, SwitcherPort, SwitcherTarget};
 use openlogi_core::switcher_layout::SwitcherSources;
 use openlogi_hook::Hook;
 use tarpc::context::Context;
@@ -642,6 +642,31 @@ impl Agent for AgentServer {
         tokio::task::spawn_blocking(move || ObservableSwitcher::new(observable).sources(&icon_ids))
             .await
             .unwrap_or_default()
+    }
+
+    async fn switcher_pick(self, _: Context, row: u16, slot: u16) {
+        let observable = self.observable.clone();
+        let target = tokio::task::spawn_blocking(move || {
+            ObservableSwitcher::new(observable).pick(row, slot)
+        })
+        .await
+        .ok()
+        .flatten();
+        match target {
+            Some(SwitcherTarget::Action(entry)) => self.dispatcher.dispatch(entry.action(), None),
+            Some(target) => {
+                let observable = self.observable.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    ObservableSwitcher::new(observable).activate(&target);
+                })
+                .await;
+            }
+            None => {}
+        }
+    }
+
+    async fn switcher_close(self, _: Context) {
+        ObservableSwitcher::new(self.observable.clone()).close_pinned();
     }
 }
 
