@@ -276,6 +276,11 @@ fn frame_for(cx: &App, view: &CanvasView) -> (f32, Size<Pixels>) {
     let Some(usable) = crate::platform::cursor_usable(cx) else {
         return (1.0, window_size(view, 1.0));
     };
+    frame_in(view, usable)
+}
+
+/// [`frame_for`] with the usable area already known.
+fn frame_in(view: &CanvasView, usable: Size<Pixels>) -> (f32, Size<Pixels>) {
     let (usable_w, usable_h) = (
         f32::from(usable.width).max(1.0),
         f32::from(usable.height).max(1.0),
@@ -364,5 +369,49 @@ pub(crate) fn present(
     if let Err(error) = placed {
         warn!(%error, "could not position the app switcher window");
         let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openlogi_core::switcher_layout::{
+        MAX_USABLE_SHARE, Presentation, SwitcherLayout, SwitcherSources,
+    };
+
+    use super::*;
+
+    /// A card with the sample sources and a page tab strip, drawn at scale 1.
+    fn sample_view(presentation: Presentation) -> CanvasView {
+        let mut layout = SwitcherLayout::default_layout();
+        layout.presentation = presentation;
+        let names = vec![String::new(), "Work".to_owned()];
+        let mut view = layout.view_page(&SwitcherSources::sample(), &names, 0);
+        view.interactive = true;
+        view
+    }
+
+    #[test]
+    fn a_card_is_its_layout_size_when_the_screen_has_room() {
+        let view = sample_view(Presentation::Card);
+        let (scale, size) = frame_in(&view, Size::new(px(4000.0), px(3000.0)));
+        assert!((scale - 1.0).abs() < f32::EPSILON, "a small layout is not enlarged");
+        assert_eq!(size, window_size(&view, 1.0));
+    }
+
+    #[test]
+    fn a_card_is_capped_at_eighty_percent_of_the_usable_area() {
+        let view = sample_view(Presentation::Card);
+        let usable = Size::new(px(200.0), px(200.0));
+        let (_, size) = frame_in(&view, usable);
+        assert!(f32::from(size.width) <= 200.0 * MAX_USABLE_SHARE + 0.5);
+        assert!(f32::from(size.height) <= 200.0 * MAX_USABLE_SHARE + 0.5);
+    }
+
+    #[test]
+    fn a_full_screen_card_fills_the_usable_area() {
+        let view = sample_view(Presentation::FullScreen);
+        let usable = Size::new(px(1440.0), px(900.0));
+        let (_, size) = frame_in(&view, usable);
+        assert_eq!(size, usable);
     }
 }
