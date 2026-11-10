@@ -4,7 +4,8 @@ use std::fs;
 use std::future::pending;
 use std::path::PathBuf;
 
-use openlogi_core::config::Config;
+use openlogi_core::binding::ButtonId;
+use openlogi_core::config::{Config, MouseChord};
 use openlogi_ipc::testing::in_memory_agent;
 use openlogi_ipc::{AgentRequest, AgentResponse, ConfigReloadError};
 use tempfile::TempDir;
@@ -485,4 +486,135 @@ async fn no_reload_skips_the_agent() {
     let result = applied(set_cmd("smooth_scroll", "true", None), &path);
     let out = finish(result, &Agent::Skipped).await.unwrap();
     assert_eq!(out["reload"], "skipped");
+}
+
+fn generic_bind(button: &str, value: &str) -> ConfigCommand {
+    ConfigCommand::Bindings(bindings::BindingsCommand::Set {
+        target: bindings::Target::generic(None),
+        button: button.to_owned(),
+        value: value.to_owned(),
+    })
+}
+
+#[test]
+fn the_generic_switch_turns_on_and_off_and_reports_its_state() {
+    let (_dir, path) = fixture("");
+    assert!(!load(&path).generic_mouse.enabled, "off by default");
+    applied(
+        ConfigCommand::Generic(generic::GenericCommand::Enable),
+        &path,
+    );
+    assert!(load(&path).generic_mouse.enabled);
+    let status = data(
+        ConfigCommand::Generic(generic::GenericCommand::Status),
+        &path,
+    );
+    assert_eq!(status["enabled"], json!(true));
+    applied(
+        ConfigCommand::Generic(generic::GenericCommand::Disable),
+        &path,
+    );
+    assert!(!load(&path).generic_mouse.enabled);
+}
+
+#[test]
+fn generic_bindings_set_and_clear_without_a_device() {
+    let (_dir, path) = fixture("");
+    applied(generic_bind("MiddleClick", "PreviousDesktop"), &path);
+    assert!(
+        load(&path)
+            .generic_mouse
+            .bindings
+            .contains_key(&ButtonId::MiddleClick)
+    );
+    applied(
+        ConfigCommand::Bindings(bindings::BindingsCommand::Clear {
+            target: bindings::Target::generic(None),
+            button: "MiddleClick".into(),
+        }),
+        &path,
+    );
+    assert!(load(&path).generic_mouse.bindings.is_empty());
+}
+
+#[test]
+fn a_generic_bare_key_or_a_device_less_bindings_call_is_refused() {
+    let (_dir, path) = fixture("");
+    let before = fs::read_to_string(&path).unwrap();
+    // A left-click binding is never remappable alone.
+    failure(generic_bind("LeftClick", "PreviousDesktop"), &path);
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}
+
+#[test]
+fn the_left_right_chord_sets_and_clears() {
+    let (_dir, path) = fixture("");
+    applied(
+        ConfigCommand::Chord(generic::ChordCommand::Set {
+            chord: "left-right".into(),
+            action: "PreviousDesktop".into(),
+        }),
+        &path,
+    );
+    assert!(
+        load(&path)
+            .generic_mouse
+            .chords
+            .contains_key(&MouseChord::LeftRight)
+    );
+    applied(
+        ConfigCommand::Chord(generic::ChordCommand::Clear {
+            chord: "left-right".into(),
+        }),
+        &path,
+    );
+    assert!(load(&path).generic_mouse.chords.is_empty());
+}
+
+#[test]
+fn an_unknown_chord_is_refused() {
+    let (_dir, path) = fixture("");
+    failure(
+        ConfigCommand::Chord(generic::ChordCommand::Set {
+            chord: "middle-back".into(),
+            action: "PreviousDesktop".into(),
+        }),
+        &path,
+    );
+}
+
+#[test]
+fn a_keyboard_trigger_with_a_modifier_is_stored_and_listed() {
+    let (_dir, path) = fixture("");
+    applied(
+        ConfigCommand::Keyboard(generic::KeyboardCommand::Set {
+            trigger: "cmd+shift+k".into(),
+            action: "PreviousDesktop".into(),
+        }),
+        &path,
+    );
+    let config = load(&path);
+    assert_eq!(config.keyboard.bindings.len(), 1);
+    let listed = data(
+        ConfigCommand::Keyboard(generic::KeyboardCommand::List),
+        &path,
+    );
+    assert!(
+        listed["bindings"].get("shift+command+k").is_some(),
+        "{listed}"
+    );
+}
+
+#[test]
+fn a_bare_letter_keyboard_trigger_is_refused_and_leaves_the_file_alone() {
+    let (_dir, path) = fixture("");
+    let before = fs::read_to_string(&path).unwrap();
+    failure(
+        ConfigCommand::Keyboard(generic::KeyboardCommand::Set {
+            trigger: "k".into(),
+            action: "PreviousDesktop".into(),
+        }),
+        &path,
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
 }

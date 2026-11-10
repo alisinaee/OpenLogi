@@ -15,6 +15,7 @@
 
 pub mod add_device;
 pub mod flow;
+pub mod generic_input;
 pub mod main_window;
 pub mod settings;
 pub mod switcher_designer;
@@ -114,6 +115,7 @@ pub struct WindowRegistry {
     pub main: Option<WindowHandle<Root>>,
     pub settings: Option<WindowHandle<Root>>,
     pub add_device: Option<WindowHandle<Root>>,
+    pub generic_input: Option<WindowHandle<Root>>,
     pub flow: Option<WindowHandle<Root>>,
     pub update_consent: Option<WindowHandle<Root>>,
     pub switcher_designer: Option<WindowHandle<Root>>,
@@ -192,6 +194,7 @@ pub fn retitle_open(cx: &mut App) {
             registry.switcher_designer,
             switcher_designer::window_title(),
         ),
+        (registry.generic_input, generic_input::window_title()),
     ];
     for (handle, title) in retitles {
         if let Some(handle) = handle {
