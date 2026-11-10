@@ -697,3 +697,40 @@ fn switcher_pages_are_persisted_and_invalid_ones_refused() {
     let _ = state.commit_switcher_pages(first, too_many);
     assert_eq!(state.app_settings().app_switcher_pages, pages);
 }
+
+#[test]
+fn switcher_appearance_is_persisted_and_invalid_ones_refused() {
+    use openlogi_core::switcher_layout::{Appearance, MAX_OPACITY, Material};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(openlogi_core::paths::CONFIG_FILE);
+    let (config, file) = ConfigFile::load_from_path(&path).unwrap();
+    let resolver = AssetResolver::new();
+    let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(Sources {
+        persistence: ConfigPersistence::UserFile(file),
+        ..Sources::in_memory(config, &resolver, commands)
+    });
+    while receiver.try_recv().is_ok() {}
+
+    let frosted = Appearance {
+        material: Material::Frosted,
+        opacity: 80,
+        ..Appearance::default()
+    };
+    let _ = state.commit_switcher_appearance(frosted.clone());
+    assert_eq!(state.app_settings().app_switcher_appearance, frosted);
+    assert_eq!(
+        Config::load_from_path(&path)
+            .unwrap()
+            .app_settings
+            .app_switcher_appearance,
+        frosted
+    );
+
+    let too_opaque = Appearance {
+        opacity: MAX_OPACITY + 1,
+        ..frosted.clone()
+    };
+    let _ = state.commit_switcher_appearance(too_opaque);
+    assert_eq!(state.app_settings().app_switcher_appearance, frosted);
+}

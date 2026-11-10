@@ -160,11 +160,7 @@ fn floating_item(
         badge: None,
         title,
         note: SharedString::default(),
-        // The stage's overlay has the layout's default appearance; the designer's
-        // Appearance tab will pass the one being edited.
-        palette: openlogi_ui::switcher_palette::Palette::of(
-            &openlogi_core::switcher_layout::Appearance::default(),
-        ),
+        palette: openlogi_ui::switcher_palette::Palette::of(&view.appearance),
     });
     Some(
         div()
@@ -232,6 +228,7 @@ pub(super) fn stage(
         names,
         u8::try_from(view.model.current_page()).unwrap_or_default(),
     );
+    overlay.appearance = view.appearance.clone();
     let now = Instant::now();
     let rects = drawn_by_position(view, layout, &geometry, now);
     let mut apps: BTreeMap<(u16, usize), String> = BTreeMap::new();

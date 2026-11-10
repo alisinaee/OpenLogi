@@ -441,6 +441,7 @@ mod render {
             SidebarTab::Actions,
             SidebarTab::Widgets,
             SidebarTab::Inspector,
+            SidebarTab::Look,
         ] {
             view.update(cx, |designer, cx| {
                 designer.tab = tab;

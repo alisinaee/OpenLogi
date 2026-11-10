@@ -110,11 +110,15 @@ pub(super) enum SidebarTab {
     Widgets,
     /// The selection's settings, or the overlay's bans when nothing is selected.
     Inspector,
+    /// How the switcher looks: theme, accent, material, corners, tiles and density.
+    Look,
 }
 
 /// The designer window's root view.
 pub struct SwitcherDesignerView {
     pub(super) model: DesignerModel,
+    /// How the switcher looks, as the Look tab edits it.
+    pub(super) appearance: openlogi_core::switcher_layout::Appearance,
     /// What the overlay's views are filled from. The sample stands in while the
     /// agent is not reachable.
     pub(super) sources: SwitcherSources,
@@ -213,6 +217,9 @@ impl SwitcherDesignerView {
             sources: sources::with_sample_readings(SwitcherSources::sample()),
             live: false,
             installed: Vec::new(),
+            appearance: AppState::try_read(cx).map_or_else(Default::default, |state| {
+                state.app_settings().app_switcher_appearance.clone()
+            }),
             tab: SidebarTab::Apps,
             gesture: None,
             dragged_item: None,
@@ -359,6 +366,13 @@ impl SwitcherDesignerView {
             self.save(cx);
             cx.notify();
         }
+    }
+
+    /// Store the appearance the Look tab shows: the agent reloads, so the
+    /// real overlay follows at once.
+    pub(super) fn save_appearance(&self, cx: &mut Context<Self>) {
+        let appearance = self.appearance.clone();
+        AppState::apply(cx, |state| state.commit_switcher_appearance(appearance));
     }
 
     /// Save the draft: the agent reloads, so the real overlay changes at once.
@@ -744,6 +758,7 @@ impl SwitcherDesignerView {
     /// rules reject shows the draft as it is.
     pub(super) fn preview_layout(&self) -> SwitcherLayout {
         let mut layout = self.draft().clone();
+        layout.density = self.appearance.density;
         match self.gesture {
             Some(Gesture::Tile {
                 row,

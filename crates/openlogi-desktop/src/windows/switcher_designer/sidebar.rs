@@ -40,6 +40,7 @@ pub(super) fn sidebar(
         SidebarTab::Actions => actions_body(view, pal, cx),
         SidebarTab::Widgets => widgets_body(view, pal, cx),
         SidebarTab::Inspector => inspector_body(view, pal, cx),
+        SidebarTab::Look => look_body(view, pal, cx),
     };
     let weak = cx.entity().downgrade();
     let selected_tab = match view.tab {
@@ -47,6 +48,7 @@ pub(super) fn sidebar(
         SidebarTab::Actions => 1,
         SidebarTab::Widgets => 2,
         SidebarTab::Inspector => 3,
+        SidebarTab::Look => 4,
     };
     // Each tab shares the bar equally and cuts a long translation short.
     let tab = |label: String| Tab::new().label(label).flex_1().min_w_0().overflow_hidden();
@@ -59,13 +61,15 @@ pub(super) fn sidebar(
         .child(tab(tr!("switcher_designer.tab_actions").to_string()))
         .child(tab(tr!("switcher_designer.tab_widgets").to_string()))
         .child(tab(tr!("switcher_designer.tab_inspector").to_string()))
+        .child(tab("Look".to_owned()))
         .on_click(move |index: &usize, _, cx| {
             let _ = weak.update(cx, |this, cx| {
                 this.tab = match index {
                     0 => SidebarTab::Apps,
                     1 => SidebarTab::Actions,
                     2 => SidebarTab::Widgets,
-                    _ => SidebarTab::Inspector,
+                    3 => SidebarTab::Inspector,
+                    _ => SidebarTab::Look,
                 };
                 if this.tab == SidebarTab::Actions {
                     this.ensure_shortcuts(cx);
@@ -505,6 +509,211 @@ fn app_row(
 }
 
 /// The inspector tab: the selected tile or row, or the overlay's bans.
+/// The Look tab: how the switcher looks. Every control stores at once, so the
+/// stage and the real overlay follow the change.
+fn look_body(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    use openlogi_core::switcher_layout::{
+        Accent, Appearance, Corners, Density, MAX_OPACITY, MIN_OPACITY, Material, Theme, TileStyle,
+    };
+    let current = view.appearance.clone();
+    let choose = |id: &'static str, label: &'static str, selected: bool| {
+        Button::new(id).small().label(label).selected(selected)
+    };
+    let mut column = v_flex().gap_4().child(title_line("look-title", "Look"));
+
+    let themes = [
+        (Theme::Graphite, "Graphite"),
+        (Theme::Midnight, "Midnight"),
+        (Theme::Slate, "Slate"),
+        (Theme::Paper, "Paper"),
+        (Theme::Mono, "Mono"),
+    ];
+    let mut theme_row = h_flex().gap_2().flex_wrap();
+    for (theme, name) in themes {
+        let next = current.clone();
+        theme_row = theme_row.child(
+            choose(name, name, current.theme == theme).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.appearance = Appearance { theme, ..next.clone() };
+                    this.save_appearance(cx);
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    column = column.child(field(pal, "Theme".to_owned(), theme_row));
+
+    let accents = [
+        Accent::Blue,
+        Accent::Purple,
+        Accent::Pink,
+        Accent::Red,
+        Accent::Orange,
+        Accent::Yellow,
+        Accent::Green,
+        Accent::Teal,
+        Accent::Graphite,
+    ];
+    let mut accent_row = h_flex().gap_2().flex_wrap();
+    for accent in accents {
+        let next = current.clone();
+        let colour = openlogi_ui::switcher_palette::Palette::of(&Appearance {
+            accent,
+            ..Appearance::default()
+        })
+        .accent;
+        accent_row = accent_row.child(
+            div()
+                .id(ElementId::Name(format!("accent-{accent:?}").into()))
+                .size(px(22.0))
+                .rounded_full()
+                .bg(colour)
+                .border_2()
+                .border_color(if current.accent == accent {
+                    pal.text_primary
+                } else {
+                    gpui::transparent_black()
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.appearance = Appearance { accent, ..next.clone() };
+                    this.save_appearance(cx);
+                    cx.notify();
+                })),
+        );
+    }
+    column = column.child(field(pal, "Accent".to_owned(), accent_row));
+
+    let materials = [
+        (Material::Solid, "Solid"),
+        (Material::Translucent, "Translucent"),
+        (Material::Frosted, "Frosted"),
+    ];
+    let mut material_row = h_flex().gap_2().flex_wrap();
+    for (material, name) in materials {
+        let next = current.clone();
+        material_row = material_row.child(
+            choose(name, name, current.material == material).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.appearance = Appearance { material, ..next.clone() };
+                    this.save_appearance(cx);
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    column = column.child(field(pal, "Material".to_owned(), material_row));
+
+    if current.material != Material::Solid {
+        let lower = current.clone();
+        let higher = current.clone();
+        column = column.child(field(
+            pal,
+            format!("Opacity {}%", current.opacity),
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("look-opacity-down")
+                        .small()
+                        .label("−10")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let opacity = lower.opacity.saturating_sub(10).max(MIN_OPACITY);
+                            this.appearance = Appearance { opacity, ..lower.clone() };
+                            this.save_appearance(cx);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("look-opacity-up")
+                        .small()
+                        .label("+10")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let opacity = higher.opacity.saturating_add(10).min(MAX_OPACITY);
+                            this.appearance = Appearance { opacity, ..higher.clone() };
+                            this.save_appearance(cx);
+                            cx.notify();
+                        })),
+                ),
+        ));
+    }
+
+    let corners = [
+        (Corners::Sharp, "Sharp"),
+        (Corners::Soft, "Soft"),
+        (Corners::Round, "Round"),
+    ];
+    let mut corner_row = h_flex().gap_2().flex_wrap();
+    for (value, name) in corners {
+        let next = current.clone();
+        corner_row = corner_row.child(
+            choose(name, name, current.corners == value).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.appearance = Appearance { corners: value, ..next.clone() };
+                    this.save_appearance(cx);
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    column = column.child(field(pal, "Corners".to_owned(), corner_row));
+
+    let styles = [
+        (TileStyle::Filled, "Filled"),
+        (TileStyle::Outlined, "Outlined"),
+        (TileStyle::Bare, "Bare"),
+    ];
+    let mut style_row = h_flex().gap_2().flex_wrap();
+    for (value, name) in styles {
+        let next = current.clone();
+        style_row = style_row.child(
+            choose(name, name, current.tiles == value).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.appearance = Appearance { tiles: value, ..next.clone() };
+                    this.save_appearance(cx);
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    column = column.child(field(pal, "Tiles".to_owned(), style_row));
+
+    let densities = [
+        (Density::Compact, "Compact"),
+        (Density::Regular, "Regular"),
+        (Density::Roomy, "Roomy"),
+    ];
+    let mut density_row = h_flex().gap_2().flex_wrap();
+    for (value, name) in densities {
+        let next = current.clone();
+        density_row = density_row.child(
+            choose(name, name, current.density == value).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.appearance = Appearance { density: value, ..next.clone() };
+                    this.save_appearance(cx);
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    column = column.child(field(pal, "Density".to_owned(), density_row));
+
+    column = column.child(
+        Button::new("look-reset")
+            .small()
+            .label("Reset to default")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.appearance = Appearance::default();
+                this.save_appearance(cx);
+                cx.notify();
+            })),
+    );
+    column.into_any_element()
+}
+
 fn inspector_body(
     view: &SwitcherDesignerView,
     pal: Palette,

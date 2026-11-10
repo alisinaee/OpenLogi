@@ -26,3 +26,22 @@ impl AppState {
         StateEvent::SettingsChanged.into()
     }
 }
+
+impl AppState {
+    /// Store how the switcher looks. An appearance that fails validation, or
+    /// equals what is stored, writes nothing.
+    pub fn commit_switcher_appearance(
+        &mut self,
+        appearance: openlogi_core::switcher_layout::Appearance,
+    ) -> StateEvents {
+        let stored = &self.config.app_settings.app_switcher_appearance;
+        if *stored == appearance || appearance.validate().is_err() {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config.edit(|config| {
+            config.app_settings.app_switcher_appearance = appearance;
+        });
+        self.persist_and_reload("app switcher appearance setting");
+        StateEvent::SettingsChanged.into()
+    }
+}
