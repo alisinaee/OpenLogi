@@ -1352,3 +1352,43 @@ fn a_modified_trigger_does_not_fire_on_the_bare_key() {
     );
     assert_eq!(queued.try_iter().count(), 0);
 }
+
+/// An app switcher bound to a generic Middle button reaches the switcher path:
+/// its press carries the switcher's tunables, not a plain action.
+#[test]
+fn generic_app_switcher_binding_reaches_the_switcher_path() {
+    use super::super::button::ButtonRuntimeEvent;
+    use openlogi_core::binding::{AppSwitcherBinding, AppSwitcherParams};
+
+    let (dispatcher, _owner, events) = test_dispatcher();
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        generic_enabled: true,
+        generic_bindings: BTreeMap::from([(
+            ButtonId::MiddleClick,
+            Binding::AppSwitcher(AppSwitcherBinding::new(AppSwitcherParams::default())),
+        )]),
+        ..HookMaps::default()
+    }));
+    let other = generic_mouse_source();
+    assert_eq!(
+        handle_button(
+            ButtonId::MiddleClick,
+            true,
+            Some(&other),
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        EventDisposition::Suppress
+    );
+    let ButtonRuntimeEvent::Started(press) = events
+        .recv_timeout(Duration::from_secs(1))
+        .expect("the press starts")
+    else {
+        panic!("a started press");
+    };
+    assert!(
+        press.app_switcher().is_some(),
+        "the press runs the switcher, with its tunables"
+    );
+}
