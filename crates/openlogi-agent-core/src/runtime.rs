@@ -698,6 +698,12 @@ impl ButtonEventHandler {
             }
             return;
         }
+        // A gesture slot bound to the switcher fires once its press is done
+        // choosing, so it cannot follow the mouse: it opens for clicks.
+        if *action == Action::AppSwitcher && press.is_gesture_hold() {
+            self.switchers.pin();
+            return;
+        }
         if !self.held.start(press.token(), action) {
             self.executor
                 .dispatch_to(action, press.device_key(), target);

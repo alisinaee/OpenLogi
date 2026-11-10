@@ -214,7 +214,7 @@ impl InputDispatcher {
                     .gesture_bindings
                     .get(&button)
                     .or_else(|| plan.side_gesture_bindings.get(&button))
-                    .and_then(|map| map.get(&direction))
+                    .and_then(|map| direction.bound_in(map))
                 {
                     debug!(key, %button, ?direction, action = %action.label(), "gesture → action");
                     if !self

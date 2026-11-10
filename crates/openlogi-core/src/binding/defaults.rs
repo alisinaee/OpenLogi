@@ -114,7 +114,7 @@ pub fn default_gesture_binding(direction: GestureDirection) -> Action {
         GestureDirection::Down => Action::ShowDesktop,
         GestureDirection::Left => Action::PrevTab,
         GestureDirection::Right => Action::NextTab,
-        GestureDirection::Click => Action::AppExpose,
+        GestureDirection::Click | GestureDirection::Hold => Action::AppExpose,
     }
 }
 

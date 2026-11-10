@@ -866,12 +866,21 @@ fn gesture_directions(
         .gap_1()
         .child(editor_section(tr!("actions.direction"), pal))
         .children(
-            GestureDirection::ALL
+            GestureDirection::LISTED
                 .into_iter()
                 .enumerate()
                 .map(|(index, direction)| {
                     let selected = direction == active;
                     let action = gesture_action(gesture_map, button, direction);
+                    // An unset hold clicks; say so instead of repeating the
+                    // click's action as if it were bound twice.
+                    let caption = if direction == GestureDirection::Hold
+                        && !gesture_map.contains_key(&GestureDirection::Hold)
+                    {
+                        tr!("actions.hold_same_as_click")
+                    } else {
+                        localized_action_label(&action)
+                    };
                     let view = view.clone();
                     let aria_label = format!(
                         "{}: {}",
@@ -904,7 +913,7 @@ fn gesture_directions(
                                                 .truncate()
                                                 .text_caption()
                                                 .text_color(pal.text_muted)
-                                                .child(localized_action_label(&action)),
+                                                .child(caption),
                                         ),
                                 ),
                         )
@@ -1363,13 +1372,13 @@ fn gesture_action(
     button: ButtonId,
     direction: GestureDirection,
 ) -> Action {
-    gesture_map.get(&direction).cloned().unwrap_or_else(|| {
-        if direction == GestureDirection::Click {
-            default_binding(button)
-        } else {
-            Action::None
-        }
-    })
+    if let Some(action) = direction.bound_in(gesture_map) {
+        return action.clone();
+    }
+    match direction {
+        GestureDirection::Click | GestureDirection::Hold => default_binding(button),
+        _ => Action::None,
+    }
 }
 
 #[cfg(test)]

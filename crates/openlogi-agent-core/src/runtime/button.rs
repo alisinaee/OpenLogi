@@ -322,6 +322,12 @@ impl ActivePress {
         self.app_switcher
     }
 
+    /// Whether this press only tracks a physical hold whose actions come from
+    /// its gesture map, as a gesture button's press does.
+    pub(crate) fn is_gesture_hold(&self) -> bool {
+        self.behavior == PressBehavior::LifecycleOnly
+    }
+
     fn release_action(&self) -> Option<&Action> {
         self.behavior.release_action()
     }
