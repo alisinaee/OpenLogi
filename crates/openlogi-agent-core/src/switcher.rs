@@ -10,8 +10,8 @@ use std::sync::{Arc, PoisonError};
 
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::switcher_layout::{
-    CanvasView, CellSize, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent, ViewEntry,
-    Visibility, Widget,
+    CanvasView, CellSize, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent,
+    ViewEntry, Visibility, Widget,
 };
 use openlogi_core::brand::is_openlogi_foreground_id;
 use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow};
@@ -76,6 +76,12 @@ pub trait SwitcherPort: Send + Sync {
 
     /// Close the pinned canvas without choosing a tile, if one is open.
     fn close_pinned(&self);
+
+    /// Where the pointer starts when a switcher opens. The first tile unless
+    /// the layout says otherwise.
+    fn start_on(&self) -> StartOn {
+        StartOn::First
+    }
 }
 
 /// What releasing the switcher on a cell does, owned so it outlives the view
@@ -397,6 +403,10 @@ impl SwitcherPort for ObservableSwitcher {
             .tiles
             .get(usize::from(slot))?;
         SwitcherTarget::of(&tile.entry)
+    }
+
+    fn start_on(&self) -> StartOn {
+        self.observable.read_switcher(|inputs| inputs.layout.start)
     }
 
     fn close_pinned(&self) {

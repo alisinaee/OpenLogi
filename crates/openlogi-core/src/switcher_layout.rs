@@ -400,6 +400,29 @@ pub struct SwitcherLayout {
     pub rows: Vec<Row>,
     /// How the overlay sits on the screen.
     pub presentation: Presentation,
+    /// Where the pointer starts when the switcher opens.
+    #[serde(default, skip_serializing_if = "StartOn::is_default")]
+    pub start: StartOn,
+}
+
+/// Where the pointer starts when a switcher opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartOn {
+    /// On the first tile of the first row.
+    First,
+    /// On the second tile of the `Windows` row, so a quick hold and release
+    /// switches to the previous app as Cmd-Tab does.
+    #[default]
+    Previous,
+}
+
+impl StartOn {
+    /// Whether this is the default, so the setting is left out of the file.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::Previous)
+    }
 }
 
 impl Default for SwitcherLayout {
@@ -877,6 +900,7 @@ impl SwitcherLayout {
                 Row::automatic(4, RowKind::MostUsed),
             ],
             presentation: Presentation::Card,
+            start: StartOn::Previous,
         }
     }
 

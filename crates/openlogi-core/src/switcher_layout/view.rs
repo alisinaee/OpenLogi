@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CellSize, Presentation, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent,
-    Visibility, Widget, WidgetView, WindowsMode, logical_px,
+    CellSize, Presentation, Reading, Rect, Row, RowFilter, RowKind, StartOn, SwitcherLayout,
+    TileContent, Visibility, Widget, WidgetView, WindowsMode, logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -550,20 +550,39 @@ impl CanvasSelection {
     /// Start a selection with the pointer on the centre of the first tile, and
     /// select that tile.
     #[must_use]
-    pub fn open(mut view: CanvasView) -> Self {
-        let centre_of_first = view
+    pub fn open(view: CanvasView) -> Self {
+        Self::open_from(view, StartOn::First)
+    }
+
+    /// Start a selection with the pointer where `start` says: on the first tile,
+    /// or on the second tile of the `Windows` row. Falls back to the first tile
+    /// when the row has no second tile.
+    #[must_use]
+    pub fn open_from(mut view: CanvasView, start: StartOn) -> Self {
+        let centre = |tile: &ViewTile| {
+            (
+                logical_px(tile.rect.x) + logical_px(tile.rect.w) / 2.0,
+                logical_px(tile.rect.y) + logical_px(tile.rect.h) / 2.0,
+            )
+        };
+        let previous = view
+            .rows
+            .iter()
+            .find(|row| row.kind == RowKind::Windows)
+            .and_then(|row| row.tiles.get(1))
+            .map(centre);
+        let first = view
             .rows
             .iter()
             .flat_map(|row| row.tiles.iter())
             .next()
-            .map(|tile| {
-                (
-                    logical_px(tile.rect.x) + logical_px(tile.rect.w) / 2.0,
-                    logical_px(tile.rect.y) + logical_px(tile.rect.h) / 2.0,
-                )
-            });
+            .map(centre);
+        let start_at = match start {
+            StartOn::Previous => previous.or(first),
+            StartOn::First => first,
+        };
         let pointer =
-            centre_of_first.unwrap_or_else(|| (logical_px(view.w) / 2.0, logical_px(view.h) / 2.0));
+            start_at.unwrap_or_else(|| (logical_px(view.w) / 2.0, logical_px(view.h) / 2.0));
         let pick = view.nearest_pick(to_px(pointer.0), to_px(pointer.1));
         view.set_pick(pick);
         Self { view, pointer }
@@ -841,5 +860,33 @@ mod tests {
         }
         let src = sources(&[(7, "a.app"), (3, "b.app"), (9, "a.app")]);
         assert_eq!(window_ids(&layout.view(&src)), vec![7, 3, 9]);
+    }
+
+    #[test]
+    fn previous_start_points_at_the_second_window_tile() {
+        let layout = SwitcherLayout::default_layout();
+        let view = layout.view(&sources(&[(7, "a.app"), (3, "b.app"), (9, "c.app")]));
+        let selection = CanvasSelection::open_from(view, StartOn::Previous);
+        assert!(matches!(
+            selection.selection(),
+            Some(ViewEntry::Window(window)) if window.id == 3
+        ));
+    }
+
+    #[test]
+    fn first_start_and_a_single_window_use_the_first_tile() {
+        let layout = SwitcherLayout::default_layout();
+        let two = layout.view(&sources(&[(7, "a.app"), (3, "b.app")]));
+        let first = CanvasSelection::open_from(two.clone(), StartOn::First);
+        assert!(matches!(
+            first.selection(),
+            Some(ViewEntry::Window(window)) if window.id == 7
+        ));
+        let one = layout.view(&sources(&[(7, "a.app")]));
+        let previous = CanvasSelection::open_from(one, StartOn::Previous);
+        assert!(matches!(
+            previous.selection(),
+            Some(ViewEntry::Window(window)) if window.id == 7
+        ));
     }
 }

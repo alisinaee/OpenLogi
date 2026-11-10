@@ -98,6 +98,7 @@ fn layout(
     rows: Vec<Row>,
 ) -> SwitcherLayout {
     SwitcherLayout {
+        start: super::StartOn::default(),
         cell,
         columns,
         labels,
