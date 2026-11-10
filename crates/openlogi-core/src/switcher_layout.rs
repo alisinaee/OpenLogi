@@ -13,14 +13,16 @@ use crate::binding::ActionRingEntry;
 use crate::switcher_rows::{SwitcherRow, SwitcherRowRules};
 
 mod edit;
+mod templates;
 mod view;
 
 #[cfg(test)]
 mod tests;
 
+pub use templates::Template;
 pub use view::{
     COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, SwitcherSources, ViewEntry, ViewRow,
-    ViewScope, ViewTile, fit,
+    ViewScope, ViewTile, fit, fit_fill,
 };
 
 /// Fewest columns an overlay may have.
@@ -127,6 +129,17 @@ pub enum Fill {
     Rest,
     /// Only the slots the user placed.
     Off,
+}
+
+/// How the overlay sits on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presentation {
+    /// A card at the layout's own size in the middle of the screen.
+    #[default]
+    Card,
+    /// The card scaled up to the usable-screen cap, over a dimmed screen.
+    FullScreen,
 }
 
 /// Whether an app is in a ban list.
@@ -274,6 +287,8 @@ pub struct SwitcherLayout {
     pub never_show: Vec<String>,
     /// The rows, top to bottom.
     pub rows: Vec<Row>,
+    /// How the overlay sits on the screen.
+    pub presentation: Presentation,
 }
 
 impl Default for SwitcherLayout {
@@ -614,6 +629,7 @@ impl SwitcherLayout {
                 Row::automatic(3, RowKind::Recent),
                 Row::automatic(4, RowKind::MostUsed),
             ],
+            presentation: Presentation::Card,
         }
     }
 

@@ -2,8 +2,8 @@
 //! then replaces the layout, so a rejected edit changes nothing.
 
 use super::{
-    CellSize, Fill, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership, Row, RowKind,
-    SwitcherLayout, Tile, TileContent, Visibility, tiles_overlap,
+    CellSize, Fill, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership, Presentation, Row,
+    RowKind, SwitcherLayout, Tile, TileContent, Visibility, tiles_overlap,
 };
 
 impl SwitcherLayout {
@@ -63,6 +63,18 @@ impl SwitcherLayout {
     pub fn set_titles(&mut self, titles: Visibility) -> Result<(), LayoutError> {
         self.transact(|layout| {
             layout.titles = titles;
+            Ok(())
+        })
+    }
+
+    /// Set how the overlay sits on the screen.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_presentation(&mut self, presentation: Presentation) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.presentation = presentation;
             Ok(())
         })
     }

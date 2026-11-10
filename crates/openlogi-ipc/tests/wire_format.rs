@@ -545,12 +545,13 @@ fn switcher_canvas() {
                         icons: BTreeMap::new(),
                         cursor: None,
                         interactive: false,
+                        presentation: openlogi_core::switcher_layout::Presentation::FullScreen,
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb100202000000000000",
+        "06010c03fb1004fb10020200000000000100",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),

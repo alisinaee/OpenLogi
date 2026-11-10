@@ -5,7 +5,9 @@
 //! module only places the card. The card is drawn by
 //! [`openlogi_ui::switcher_card::canvas_card`], which the designer's preview also
 //! uses, so the two stay identical. The card is shown at the layout's size,
-//! capped at 80% of the display's usable area, and centred. A hold's card closes
+//! capped at 80% of the display's usable area, and centred. A full-screen
+//! layout scales up to fill that 80% instead, in a window over the whole usable
+//! area with a dimmed backdrop; a click on the backdrop closes a click-mode card. A hold's card closes
 //! when the agent stops sending the notice, which it does when the press ends. A
 //! click-mode card stays until a tile is clicked or its Close button is pressed;
 //! only then does it take a click target over each tile and a Close button.
@@ -16,7 +18,9 @@ use gpui::{
     Size, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, hsla,
     prelude::FluentBuilder as _, px, white,
 };
-use openlogi_core::switcher_layout::{CanvasView, RowKind, ViewEntry, ViewRow, fit, logical_px};
+use openlogi_core::switcher_layout::{
+    CanvasView, Presentation, RowKind, ViewEntry, ViewRow, fit, fit_fill, logical_px,
+};
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius};
 use std::time::Duration;
@@ -43,11 +47,16 @@ pub(crate) fn split(notices: Vec<Notice>) -> (Option<CanvasView>, Vec<Notice>) {
     (shown, rest)
 }
 
-/// The switcher window's view: the canvas, the scale it is drawn at, and the
-/// channel a click on it is sent to the agent through.
+/// The backdrop of a full-screen card.
+const BACKDROP: f32 = 0.45;
+
+/// The switcher window's view: the canvas, the scale it is drawn at, the
+/// window it sits in, and the channel a click on it is sent to the agent through.
 pub(crate) struct Panel {
     view: CanvasView,
     scale: f32,
+    /// The window's size: the card's, or the usable area for a full-screen card.
+    frame: Size<Pixels>,
     commands: UnboundedSender<OverlayCommand>,
     /// The tile under the pointer, by row id and slot, on a click-mode card.
     hovered: Option<(u16, u16)>,
@@ -61,16 +70,33 @@ impl Render for Panel {
             layers.extend(self.pick_targets(cx));
             layers.push(close_button(&self.commands));
         }
+        let full = self.frame != size;
+        let commands = self.commands.clone();
+        let interactive = self.view.interactive;
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
+            .when(full, |backdrop| {
+                backdrop.bg(hsla(0.0, 0.0, 0.0, BACKDROP)).when(
+                    interactive,
+                    |backdrop| {
+                        backdrop.on_mouse_down(MouseButton::Left, move |_, _, _| {
+                            let _ = commands.send(OverlayCommand::CloseSwitcher);
+                        })
+                    },
+                )
+            })
             .child(
                 div()
                     .relative()
                     .w(size.width)
                     .h(size.height)
+                    // A click on the card is not a click on the backdrop behind it.
+                    .when(full && interactive, |card| {
+                        card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    })
                     .child(canvas_card(&self.view, self.scale, &row_title))
                     .children(layers),
             )
@@ -194,21 +220,24 @@ fn window_size(view: &CanvasView, scale: f32) -> Size<Pixels> {
     }
 }
 
-/// The scale `view` is drawn at on this display: the layout's own size, capped
-/// at 80% of the usable area. Falls back to the layout's size when the display
-/// is not known.
-fn scale_for(cx: &App, view: &CanvasView) -> f32 {
-    match crate::platform::cursor_usable(cx) {
-        Some(usable) => {
-            fit(
-                view.w,
-                view.h,
-                f32::from(usable.width).max(1.0),
-                f32::from(usable.height).max(1.0),
-            )
-            .scale
+/// The scale `view` is drawn at on this display and the window it sits in. A
+/// card is the layout's own size, capped at 80% of the usable area; a full-screen
+/// card is scaled to fill that 80% and sits in a window over the whole usable
+/// area. Without a known display both fall back to the layout's own size.
+fn frame_for(cx: &App, view: &CanvasView) -> (f32, Size<Pixels>) {
+    let Some(usable) = crate::platform::cursor_usable(cx) else {
+        return (1.0, window_size(view, 1.0));
+    };
+    let (usable_w, usable_h) = (
+        f32::from(usable.width).max(1.0),
+        f32::from(usable.height).max(1.0),
+    );
+    match view.presentation {
+        Presentation::Card => {
+            let scale = fit(view.w, view.h, usable_w, usable_h).scale;
+            (scale, window_size(view, scale))
         }
-        None => 1.0,
+        Presentation::FullScreen => (fit_fill(view.w, view.h, usable_w, usable_h).scale, usable),
     }
 }
 
@@ -228,19 +257,17 @@ pub(crate) fn present(
         }
         return;
     };
-    let scale = scale_for(cx, &view);
-    let wanted = window_size(&view, scale);
+    let (scale, wanted) = frame_for(cx, &view);
     let mut reused = false;
     for handle in open {
-        let same_size = handle
-            .read(cx)
-            .is_ok_and(|panel| window_size(&panel.view, panel.scale) == wanted);
+        let same_size = handle.read(cx).is_ok_and(|panel| panel.frame == wanted);
         if same_size && !reused {
             let next = view.clone();
             reused = handle
                 .update(cx, |panel, _, cx| {
                     panel.view = next;
                     panel.scale = scale;
+                    panel.frame = wanted;
                     cx.notify();
                 })
                 .is_ok();
@@ -272,6 +299,7 @@ pub(crate) fn present(
             cx.new(|_| Panel {
                 view: view.clone(),
                 scale,
+                frame: wanted,
                 commands: commands.clone(),
                 hovered: None,
             })

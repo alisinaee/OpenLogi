@@ -130,6 +130,7 @@ impl SwitcherPort for NoSwitcherOverlay {
             icons: std::collections::BTreeMap::new(),
             cursor: None,
             interactive: false,
+            presentation: openlogi_core::switcher_layout::Presentation::Card,
         }
     }
 

@@ -15,7 +15,9 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
-use openlogi_core::switcher_layout::{Fill, Membership, RowKind, TileContent, Visibility};
+use openlogi_core::switcher_layout::{
+    Fill, Membership, Presentation, RowKind, TileContent, Visibility,
+};
 
 use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
 
@@ -554,10 +556,41 @@ fn overlay_inspector(
 ) -> AnyElement {
     let layout = view.draft();
     let bans: Vec<String> = layout.never_show.clone();
-    let mut column = v_flex().gap_3().child(heading(
-        pal,
-        tr!("switcher_designer.never_show_title").to_string().into(),
-    ));
+    let presentation = layout.presentation;
+    let mut modes = h_flex().gap_1();
+    for (mode, id, label) in [
+        (
+            Presentation::Card,
+            "presentation-card",
+            tr!("switcher_designer.presentation_card").to_string(),
+        ),
+        (
+            Presentation::FullScreen,
+            "presentation-full-screen",
+            tr!("switcher_designer.presentation_full_screen").to_string(),
+        ),
+    ] {
+        modes = modes.child(
+            Button::new(id)
+                .small()
+                .label(label)
+                .selected(presentation == mode)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.edit(cx, |layout| layout.set_presentation(mode));
+                })),
+        );
+    }
+    let mut column = v_flex()
+        .gap_3()
+        .child(heading(
+            pal,
+            tr!("switcher_designer.presentation").to_string().into(),
+        ))
+        .child(modes)
+        .child(heading(
+            pal,
+            tr!("switcher_designer.never_show_title").to_string().into(),
+        ));
     if bans.is_empty() {
         column = column.child(
             div()

@@ -3,15 +3,17 @@
 //! the right.
 
 use gpui::{
-    Context, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    Anchor, Context, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, px,
 };
 use gpui_component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
 };
 use openlogi_core::switcher_layout::{
-    CellSize, MAX_COLUMNS, MIN_COLUMNS, RowFilter, SwitcherLayout, Visibility, logical_px,
+    CellSize, MAX_COLUMNS, MIN_COLUMNS, RowFilter, SwitcherLayout, Template, Visibility, logical_px,
 };
 
 use super::SwitcherDesignerView;
@@ -38,6 +40,7 @@ pub(super) fn toolbar(
         .border_b_1()
         .border_color(pal.border)
         .bg(pal.panel)
+        .child(templates_menu(cx))
         .child(left_controls(view, &layout, cx))
         .child(div().flex_1())
         .child(
@@ -149,6 +152,39 @@ fn left_controls(
                     let _ = this.edit(cx, |layout| layout.set_titles(next));
                 })),
         )
+}
+
+/// The Templates button: a menu of the ready-made layouts. Choosing one
+/// replaces the draft through the edit path, so undo restores the old layout.
+fn templates_menu(cx: &mut Context<SwitcherDesignerView>) -> impl IntoElement {
+    let weak = cx.entity().downgrade();
+    Button::new("templates")
+        .small()
+        .label(tr!("switcher_designer.templates").to_string())
+        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+            Template::ALL.into_iter().fold(menu, |menu, template| {
+                let weak = weak.clone();
+                menu.item(
+                    PopupMenuItem::new(template_name(template)).on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            let _ = this.edit(cx, |layout| {
+                                *layout = template.layout();
+                                Ok(())
+                            });
+                        });
+                    }),
+                )
+            })
+        })
+}
+
+/// The localized name of a template.
+fn template_name(template: Template) -> String {
+    match template {
+        Template::Strip => tr!("switcher_designer.template_strip").to_string(),
+        Template::Launcher => tr!("switcher_designer.template_launcher").to_string(),
+        Template::Dashboard => tr!("switcher_designer.template_dashboard").to_string(),
+    }
 }
 
 /// Undo, redo and reset.

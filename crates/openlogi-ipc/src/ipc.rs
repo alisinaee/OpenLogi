@@ -199,6 +199,8 @@ pub use succession::Identity;
 ///      live preview.
 ///      `switcher_pick` and `switcher_close` are appended after it, for the
 ///      click-mode switcher; `CanvasView` gains `interactive`, appended last.
+///      `CanvasView` gains `presentation` after it: how the overlay sits on
+///      the screen, a card or the whole usable area.
 ///      `GestureDirection::Hold` appended after `Click`: a gesture press
 ///      held past the long-press threshold without a swipe.
 pub const PROTOCOL_VERSION: u32 = 45;

@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CellSize, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent, Visibility, logical_px,
+    CellSize, Presentation, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent, Visibility,
+    logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -130,6 +131,8 @@ pub struct CanvasView {
     /// Whether the canvas stays open for clicks: its tiles take a click and it
     /// shows a Close button. A canvas opened by a hold is not interactive.
     pub interactive: bool,
+    /// How the overlay sits on the screen.
+    pub presentation: Presentation,
 }
 
 impl CanvasView {
@@ -245,6 +248,7 @@ impl SwitcherLayout {
             icons: sources.icons.clone(),
             cursor: None,
             interactive: false,
+            presentation: self.presentation,
         }
     }
 
@@ -427,10 +431,24 @@ pub fn fit(w: u32, h: u32, usable_w: f32, usable_h: f32) -> Fit {
     }
 }
 
+/// Like [`fit`], but the scale may rise above 1.0: the card grows until it fills
+/// [`MAX_USABLE_SHARE`](super::MAX_USABLE_SHARE) of the usable area on its
+/// tighter axis. This is the full-screen presentation's scale.
+#[must_use]
+pub fn fit_fill(w: u32, h: u32, usable_w: f32, usable_h: f32) -> Fit {
+    let share = super::MAX_USABLE_SHARE;
+    let by_w = share * usable_w / super::logical_px(w.max(1));
+    let by_h = share * usable_h / super::logical_px(h.max(1));
+    Fit {
+        scale: by_w.min(by_h),
+        capped: true,
+    }
+}
+
 /// The size the overlay opens at, and how much it was scaled to fit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {
-    /// Scale applied to the canvas, `0 < scale <= 1`.
+    /// Scale applied to the canvas, `0 < scale`; at most 1 unless made by [`fit_fill`].
     pub scale: f32,
     /// Whether the cap, not the layout's own size, limited the scale.
     pub capped: bool,
