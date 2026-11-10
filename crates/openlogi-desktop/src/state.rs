@@ -92,6 +92,7 @@ mod events;
 mod flow;
 mod fn_lock;
 mod force_sensing;
+mod generic_input;
 mod inventory;
 mod light;
 mod lighting;
