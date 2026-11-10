@@ -10,7 +10,7 @@ use gpui::{
     img, px,
 };
 use gpui_component::{
-    Icon, Selectable as _, Sizable as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
@@ -61,7 +61,7 @@ pub(super) fn sidebar(
         .child(tab(tr!("switcher_designer.tab_actions").to_string()))
         .child(tab(tr!("switcher_designer.tab_widgets").to_string()))
         .child(tab(tr!("switcher_designer.tab_inspector").to_string()))
-        .child(tab("Look".to_owned()))
+        .child(tab(tr!("switcher_designer.tab_look").to_string()))
         .on_click(move |index: &usize, _, cx| {
             let _ = weak.update(cx, |this, cx| {
                 this.tab = match index {
@@ -510,7 +510,7 @@ fn app_row(
 
 /// The inspector tab: the selected tile or row, or the overlay's bans.
 /// The Look tab: how the switcher looks. Every control stores at once, so the
-/// stage and the real overlay follow the change.
+/// stage and the real overlay follow the change; Undo steps back through them.
 fn look_body(
     view: &SwitcherDesignerView,
     pal: Palette,
@@ -520,55 +520,62 @@ fn look_body(
         Accent, Appearance, Corners, Density, MAX_OPACITY, MIN_OPACITY, Material, Theme, TileStyle,
     };
     let current = view.appearance.clone();
-    let choose = |id: &'static str, label: &'static str, selected: bool| {
-        Button::new(id).small().label(label).selected(selected)
-    };
-    let mut column = v_flex().gap_4().child(title_line("look-title", "Look"));
 
     let themes = [
-        (Theme::Graphite, "Graphite"),
-        (Theme::Midnight, "Midnight"),
-        (Theme::Slate, "Slate"),
-        (Theme::Paper, "Paper"),
-        (Theme::Mono, "Mono"),
+        (Theme::Graphite, "switcher_designer.theme_graphite"),
+        (Theme::Midnight, "switcher_designer.theme_midnight"),
+        (Theme::Slate, "switcher_designer.theme_slate"),
+        (Theme::Paper, "switcher_designer.theme_paper"),
+        (Theme::Mono, "switcher_designer.theme_mono"),
     ];
-    let mut theme_row = h_flex().gap_2().flex_wrap();
-    for (theme, name) in themes {
-        let next = current.clone();
-        theme_row = theme_row.child(
-            choose(name, name, current.theme == theme).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.appearance = Appearance { theme, ..next.clone() };
-                    this.save_appearance(cx);
-                    cx.notify();
-                },
-            )),
-        );
-    }
-    column = column.child(field(pal, "Theme".to_owned(), theme_row));
-
     let accents = [
-        Accent::Blue,
-        Accent::Purple,
-        Accent::Pink,
-        Accent::Red,
-        Accent::Orange,
-        Accent::Yellow,
-        Accent::Green,
-        Accent::Teal,
-        Accent::Graphite,
+        (Accent::Blue, "switcher_designer.accent_blue"),
+        (Accent::Purple, "switcher_designer.accent_purple"),
+        (Accent::Pink, "switcher_designer.accent_pink"),
+        (Accent::Red, "switcher_designer.accent_red"),
+        (Accent::Orange, "switcher_designer.accent_orange"),
+        (Accent::Yellow, "switcher_designer.accent_yellow"),
+        (Accent::Green, "switcher_designer.accent_green"),
+        (Accent::Teal, "switcher_designer.accent_teal"),
+        (Accent::Graphite, "switcher_designer.accent_graphite"),
     ];
+    let materials = [
+        (Material::Solid, "switcher_designer.material_solid"),
+        (Material::Translucent, "switcher_designer.material_translucent"),
+        (Material::Frosted, "switcher_designer.material_frosted"),
+    ];
+    let corners = [
+        (Corners::Sharp, "switcher_designer.corners_sharp"),
+        (Corners::Soft, "switcher_designer.corners_soft"),
+        (Corners::Round, "switcher_designer.corners_round"),
+    ];
+    let styles = [
+        (TileStyle::Filled, "switcher_designer.tiles_filled"),
+        (TileStyle::Outlined, "switcher_designer.tiles_outlined"),
+        (TileStyle::Bare, "switcher_designer.tiles_bare"),
+    ];
+    let densities = [
+        (Density::Compact, "switcher_designer.density_compact"),
+        (Density::Regular, "switcher_designer.density_regular"),
+        (Density::Roomy, "switcher_designer.density_roomy"),
+    ];
+
+    let mut column = v_flex()
+        .gap_4()
+        .child(title_line("look-title", tr!("switcher_designer.look_title")));
+
+    let theme_row = choice_buttons(cx, "look-theme", &current, &themes, |a| a.theme, |a, v| a.theme = v);
+    column = column.child(field(pal, tr!("switcher_designer.look_theme").to_string(), theme_row));
+
     let mut accent_row = h_flex().gap_2().flex_wrap();
-    for accent in accents {
-        let next = current.clone();
-        let colour = openlogi_ui::switcher_palette::Palette::of(&Appearance {
-            accent,
-            ..Appearance::default()
-        })
-        .accent;
+    for (index, (accent, _)) in accents.iter().enumerate() {
+        let accent = *accent;
+        let mut next = current.clone();
+        next.accent = accent;
+        let colour = openlogi_ui::switcher_palette::Palette::of(&next).accent;
         accent_row = accent_row.child(
             div()
-                .id(ElementId::Name(format!("accent-{accent:?}").into()))
+                .id(ElementId::Name(format!("look-accent-{index}").into()))
                 .size(px(22.0))
                 .rounded_full()
                 .bg(colour)
@@ -580,40 +587,22 @@ fn look_body(
                 })
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.appearance = Appearance { accent, ..next.clone() };
-                    this.save_appearance(cx);
-                    cx.notify();
+                    this.change_appearance(next.clone(), cx);
                 })),
         );
     }
-    column = column.child(field(pal, "Accent".to_owned(), accent_row));
+    column = column.child(field(pal, tr!("switcher_designer.look_accent").to_string(), accent_row));
 
-    let materials = [
-        (Material::Solid, "Solid"),
-        (Material::Translucent, "Translucent"),
-        (Material::Frosted, "Frosted"),
-    ];
-    let mut material_row = h_flex().gap_2().flex_wrap();
-    for (material, name) in materials {
-        let next = current.clone();
-        material_row = material_row.child(
-            choose(name, name, current.material == material).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.appearance = Appearance { material, ..next.clone() };
-                    this.save_appearance(cx);
-                    cx.notify();
-                },
-            )),
-        );
-    }
-    column = column.child(field(pal, "Material".to_owned(), material_row));
+    let material_row = choice_buttons(cx, "look-material", &current, &materials, |a| a.material, |a, v| a.material = v);
+    column = column.child(field(pal, tr!("switcher_designer.look_material").to_string(), material_row));
 
     if current.material != Material::Solid {
         let lower = current.clone();
         let higher = current.clone();
+        let opacity_title = tr!("switcher_designer.look_opacity", value => current.opacity.to_string());
         column = column.child(field(
             pal,
-            format!("Opacity {}%", current.opacity),
+            opacity_title.to_string(),
             h_flex()
                 .gap_2()
                 .child(
@@ -622,9 +611,7 @@ fn look_body(
                         .label("−10")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let opacity = lower.opacity.saturating_sub(10).max(MIN_OPACITY);
-                            this.appearance = Appearance { opacity, ..lower.clone() };
-                            this.save_appearance(cx);
-                            cx.notify();
+                            this.change_appearance(Appearance { opacity, ..lower.clone() }, cx);
                         })),
                 )
                 .child(
@@ -633,85 +620,69 @@ fn look_body(
                         .label("+10")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let opacity = higher.opacity.saturating_add(10).min(MAX_OPACITY);
-                            this.appearance = Appearance { opacity, ..higher.clone() };
-                            this.save_appearance(cx);
-                            cx.notify();
+                            this.change_appearance(Appearance { opacity, ..higher.clone() }, cx);
                         })),
                 ),
         ));
     }
 
-    let corners = [
-        (Corners::Sharp, "Sharp"),
-        (Corners::Soft, "Soft"),
-        (Corners::Round, "Round"),
-    ];
-    let mut corner_row = h_flex().gap_2().flex_wrap();
-    for (value, name) in corners {
-        let next = current.clone();
-        corner_row = corner_row.child(
-            choose(name, name, current.corners == value).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.appearance = Appearance { corners: value, ..next.clone() };
-                    this.save_appearance(cx);
-                    cx.notify();
-                },
-            )),
-        );
-    }
-    column = column.child(field(pal, "Corners".to_owned(), corner_row));
+    let corner_row = choice_buttons(cx, "look-corners", &current, &corners, |a| a.corners, |a, v| a.corners = v);
+    column = column.child(field(pal, tr!("switcher_designer.look_corners").to_string(), corner_row));
 
-    let styles = [
-        (TileStyle::Filled, "Filled"),
-        (TileStyle::Outlined, "Outlined"),
-        (TileStyle::Bare, "Bare"),
-    ];
-    let mut style_row = h_flex().gap_2().flex_wrap();
-    for (value, name) in styles {
-        let next = current.clone();
-        style_row = style_row.child(
-            choose(name, name, current.tiles == value).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.appearance = Appearance { tiles: value, ..next.clone() };
-                    this.save_appearance(cx);
-                    cx.notify();
-                },
-            )),
-        );
-    }
-    column = column.child(field(pal, "Tiles".to_owned(), style_row));
+    let style_row = choice_buttons(cx, "look-tiles", &current, &styles, |a| a.tiles, |a, v| a.tiles = v);
+    column = column.child(field(pal, tr!("switcher_designer.look_tiles").to_string(), style_row));
 
-    let densities = [
-        (Density::Compact, "Compact"),
-        (Density::Regular, "Regular"),
-        (Density::Roomy, "Roomy"),
-    ];
-    let mut density_row = h_flex().gap_2().flex_wrap();
-    for (value, name) in densities {
-        let next = current.clone();
-        density_row = density_row.child(
-            choose(name, name, current.density == value).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.appearance = Appearance { density: value, ..next.clone() };
-                    this.save_appearance(cx);
-                    cx.notify();
-                },
-            )),
-        );
-    }
-    column = column.child(field(pal, "Density".to_owned(), density_row));
+    let density_row = choice_buttons(cx, "look-density", &current, &densities, |a| a.density, |a, v| a.density = v);
+    column = column.child(field(pal, tr!("switcher_designer.look_density").to_string(), density_row));
 
-    column = column.child(
-        Button::new("look-reset")
+    let mut actions = h_flex().gap_2();
+    actions = actions.child(
+        Button::new("look-undo")
             .small()
-            .label("Reset to default")
+            .label(tr!("switcher_designer.look_undo"))
+            .disabled(view.appearance_history.is_empty())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.appearance = Appearance::default();
-                this.save_appearance(cx);
-                cx.notify();
+                this.undo_appearance(cx);
             })),
     );
+    actions = actions.child(
+        Button::new("look-reset")
+            .small()
+            .label(tr!("switcher_designer.look_reset"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.change_appearance(Appearance::default(), cx);
+            })),
+    );
+    column = column.child(actions);
     column.into_any_element()
+}
+
+/// One button per option, the chosen one selected. Picking an option stores the
+/// appearance with that option set and everything else as it is now.
+fn choice_buttons<T: Copy + PartialEq + 'static>(
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+    prefix: &'static str,
+    current: &openlogi_core::switcher_layout::Appearance,
+    options: &[(T, &'static str)],
+    value_of: fn(&openlogi_core::switcher_layout::Appearance) -> T,
+    set: fn(&mut openlogi_core::switcher_layout::Appearance, T),
+) -> gpui::Div {
+    let mut row = h_flex().gap_2().flex_wrap();
+    for (index, (value, key)) in options.iter().enumerate() {
+        let value = *value;
+        let mut next = current.clone();
+        set(&mut next, value);
+        row = row.child(
+            Button::new(ElementId::Name(format!("{prefix}-{index}").into()))
+                .small()
+                .label(tr!(*key))
+                .selected(value_of(current) == value)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_appearance(next.clone(), cx);
+                })),
+        );
+    }
+    row
 }
 
 fn inspector_body(

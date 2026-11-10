@@ -453,4 +453,38 @@ mod render {
             });
         }
     }
+
+    #[gpui::test]
+    fn look_changes_are_undone_one_step_at_a_time(cx: &mut TestAppContext) {
+        use openlogi_core::switcher_layout::{Appearance, Theme};
+        cx.update(gpui_component::init);
+        cx.update(theme::register_builtin_themes);
+        cx.update(|cx| {
+            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let resolver = AssetResolver::new();
+            let state = cx.new(|_| {
+                AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands))
+            });
+            AppState::set_global(state, cx);
+        });
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let first = Appearance {
+            theme: Theme::Paper,
+            ..Appearance::default()
+        };
+        view.update(cx, |designer, cx| designer.change_appearance(first.clone(), cx));
+        assert_eq!(view.read_with(cx, |designer, _| designer.appearance.clone()), first);
+        view.update(cx, |designer, cx| designer.undo_appearance(cx));
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.appearance.clone()),
+            Appearance::default()
+        );
+        assert!(view.read_with(cx, |designer, _| designer.appearance_history.is_empty()));
+        // Undo with nothing to undo leaves the appearance alone.
+        view.update(cx, |designer, cx| designer.undo_appearance(cx));
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.appearance.clone()),
+            Appearance::default()
+        );
+    }
 }
