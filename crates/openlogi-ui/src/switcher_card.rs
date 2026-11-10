@@ -12,74 +12,12 @@ use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
     hsla, img, prelude::FluentBuilder as _, px, svg,
 };
+use crate::switcher_palette::Palette;
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
     CanvasView, Freshness, Reading, ViewEntry, ViewRow, Visibility, Widget, WidgetView, logical_px,
 };
 
-/// The card's fill, shared so the designer draws the same surface.
-pub const CARD: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.11,
-    a: 0.96,
-};
-/// The card's outline.
-const BORDER: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 1.0,
-    a: 0.08,
-};
-/// A tile's fill.
-const TILE: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.20,
-    a: 1.0,
-};
-/// A selected tile's fill.
-const TILE_SELECTED: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.27,
-    a: 1.0,
-};
-/// A shortcut or other action tile's fill.
-const ACTION: Hsla = Hsla {
-    h: 150.0 / 360.0,
-    s: 0.10,
-    l: 0.19,
-    a: 1.0,
-};
-/// The selection outline, also the hover outline of a clickable tile.
-pub const SELECTED: Hsla = Hsla {
-    h: 0.58,
-    s: 0.75,
-    l: 0.56,
-    a: 1.0,
-};
-/// Row titles, and the fallback letter's tint.
-const LABEL: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.62,
-    a: 1.0,
-};
-/// Tile names.
-const TEXT: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.92,
-    a: 1.0,
-};
-/// The white glyph an action tile draws.
-const GLYPH: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.92,
-    a: 1.0,
-};
 /// Muted hues for the letter a tile falls back to when it has no icon.
 const LETTER_HUES: [f32; 8] = [0.02, 0.09, 0.33, 0.47, 0.58, 0.67, 0.78, 0.92];
 
@@ -114,6 +52,8 @@ pub struct Face<'a> {
     pub badge: Option<&'a str>,
     /// The title of a widget tile, in the caller's locale. Unused by other tiles.
     pub title: SharedString,
+    /// The colours the tile is drawn with.
+    pub palette: Palette,
     /// The one muted line an unavailable widget tile shows instead of a value,
     /// in the caller's locale. Empty for every other tile.
     pub note: SharedString,
@@ -188,6 +128,7 @@ fn describe(entry: &ViewEntry, icons: &BTreeMap<String, String>) -> Described {
 /// The icon of a tile `icon_px` wide: an action's glyph, an app's icon file, or
 /// the first letter of `name` on a tinted square without either.
 fn icon_element(
+    p: Palette,
     glyph: Option<&'static str>,
     icon: Option<String>,
     name: &str,
@@ -197,7 +138,7 @@ fn icon_element(
         svg()
             .path(path)
             .size(px(icon_px))
-            .text_color(GLYPH)
+            .text_color(p.glyph)
             .into_any_element()
     } else if let Some(path) = icon {
         img(std::path::PathBuf::from(path))
@@ -225,7 +166,7 @@ fn icon_element(
             .items_center()
             .justify_center()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(TEXT)
+            .text_color(p.text)
             .text_size(px(icon_px * 0.5))
             .child(letter)
             .into_any_element()
@@ -278,6 +219,7 @@ fn badge_pill(label: &str, scale: f32) -> AnyElement {
 /// its name under it. The selected tile is outlined in the accent colour.
 #[must_use]
 pub fn tile_face(face: &Face<'_>) -> AnyElement {
+    let p = face.palette;
     let side = face.w.min(face.h);
     if matches!(face.entry, ViewEntry::EmptySlot) {
         // An empty slot is a quiet outline, not a tile with a missing name.
@@ -301,7 +243,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         glyph,
     } = describe(face.entry, face.icons);
     let icon_px = (side * 0.55).clamp(4.0, 64.0 * face.scale);
-    let icon_el = icon_element(glyph, icon, &name, icon_px);
+    let icon_el = icon_element(p, glyph, icon, &name, icon_px);
     let icon_el = match face.badge {
         Some(label) => div()
             .relative()
@@ -311,13 +253,13 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         None => icon_el,
     };
     let fill = match face.entry {
-        ViewEntry::Action(_) => ACTION,
+        ViewEntry::Action(_) => p.action,
         ViewEntry::Window(_) | ViewEntry::App(_) | ViewEntry::EmptySlot | ViewEntry::Widget(_) => {
-            TILE
+            p.tile
         }
     };
     let fill = if face.selected == Selected::Yes {
-        TILE_SELECTED
+        p.tile_selected
     } else {
         fill
     };
@@ -334,7 +276,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         .rounded(tile_radius(face.w, face.h, face.scale))
         .border_2()
         .border_color(if face.selected == Selected::Yes {
-            SELECTED
+            p.accent
         } else {
             fill
         })
@@ -355,7 +297,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
                     div()
                         .size(px((4.0 * face.scale).max(1.0)))
                         .rounded_full()
-                        .bg(SELECTED),
+                        .bg(p.accent),
                 ),
         );
     }
@@ -365,7 +307,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
                 .max_w(px((face.w - 8.0 * face.scale).max(0.0)))
                 .truncate()
                 .text_size(px(label_px))
-                .text_color(TEXT)
+                .text_color(p.text)
                 .when(face.selected == Selected::Yes, |label| {
                     label.font_weight(FontWeight::SEMIBOLD)
                 })
@@ -392,13 +334,6 @@ pub const fn widget_title_key(widget: &Widget) -> Option<&'static str> {
     }
 }
 
-/// Red of a bar at its limit, and of a badge.
-const ALERT: Hsla = Hsla {
-    h: 0.0,
-    s: 0.78,
-    l: 0.52,
-    a: 1.0,
-};
 
 /// Whether a bar at `percent` is past its warning level for `widget`: 90 or
 /// above for a load, 15 or below for a battery.
@@ -445,11 +380,12 @@ pub(crate) fn widget_parts(w: f32, h: f32, scale: f32) -> WidgetParts {
 }
 
 fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
+    let p = face.palette;
     let scale = face.scale;
     let fill = if face.selected == Selected::Yes {
-        TILE_SELECTED
+        p.tile_selected
     } else {
-        TILE
+        p.tile
     };
     let parts = widget_parts(face.w, face.h, scale);
     let pad = 8.0 * scale;
@@ -463,7 +399,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         .rounded(tile_radius(face.w, face.h, scale))
         .border_2()
         .border_color(if face.selected == Selected::Yes {
-            SELECTED
+            p.accent
         } else {
             fill
         })
@@ -477,7 +413,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
                 .line_height(px(TITLE_LINE * scale))
                 .truncate()
                 .text_size(px((10.0 * scale).max(4.0)))
-                .text_color(LABEL)
+                .text_color(p.label)
                 .child(SharedString::from(face.title.to_uppercase()))
         }));
     let mut body = div().flex().flex_col().child(
@@ -485,7 +421,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(parts.primary_px))
-            .text_color(TEXT)
+            .text_color(p.text)
             .child(SharedString::from(primary_text(&view.reading))),
     );
     if view.reading.freshness == Freshness::Unavailable {
@@ -494,7 +430,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
                 div()
                     .truncate()
                     .text_size(px((10.0 * scale).max(4.0)))
-                    .text_color(LABEL)
+                    .text_color(p.label)
                     .child(face.note.clone()),
             );
         }
@@ -506,7 +442,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
             div()
                 .truncate()
                 .text_size(px((10.0 * scale).max(4.0)))
-                .text_color(LABEL)
+                .text_color(p.label)
                 .child(SharedString::from(view.reading.secondary.clone())),
         );
     }
@@ -515,9 +451,9 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         (Some(percent), Freshness::Fresh) => {
             let percent = percent.min(100);
             let color = if bar_is_alert(&view.widget, percent) {
-                ALERT
+                p.alert
             } else {
-                SELECTED
+                p.accent
             };
             let bar_w = (face.w - 2.0 * pad).max(0.0);
             root = root.child(
@@ -543,6 +479,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
 /// One small tile per page, at its tab rectangle: the shown page lit, the one
 /// under the pointer outlined.
 fn page_tabs(
+    p: Palette,
     view: &CanvasView,
     scale: f32,
     page_title: &dyn Fn(usize, &str) -> SharedString,
@@ -567,7 +504,7 @@ fn page_tabs(
                 .rounded(px(6.0 * scale))
                 .border_2()
                 .border_color(if pointed {
-                    SELECTED
+                    p.accent
                 } else {
                     gpui::transparent_black()
                 })
@@ -575,7 +512,7 @@ fn page_tabs(
                 .overflow_hidden()
                 .text_size(px((11.0 * scale).max(4.0)))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if current { TEXT } else { LABEL })
+                .text_color(if current { p.text } else { p.label })
                 .child(div().truncate().child(page_title(index, name)))
                 .into_any_element(),
         );
@@ -598,7 +535,8 @@ pub fn canvas_card(
     let at = |v: u32| px(logical_px(v) * scale);
     let labels = view.labels == Visibility::Shown;
     let mut children: Vec<AnyElement> = Vec::new();
-    children.extend(page_tabs(view, scale, page_title));
+    let p = Palette::of(&view.appearance);
+    children.extend(page_tabs(p, view, scale, page_title));
     for row in &view.rows {
         if let Some(title) = row.title {
             children.push(
@@ -610,7 +548,7 @@ pub fn canvas_card(
                     .h(at(title.h))
                     .text_size(px((11.0 * scale).max(4.0)))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(LABEL)
+                    .text_color(p.label)
                     .child(SharedString::from(row_title(row).to_uppercase()))
                     .into_any_element(),
             );
@@ -638,6 +576,7 @@ pub fn canvas_card(
                     ViewEntry::Widget(widget) => widget_title(&widget.widget),
                     _ => SharedString::default(),
                 },
+                palette: p,
                 note: match &tile.entry {
                     ViewEntry::Widget(widget) if widget.reading.freshness == Freshness::Unavailable => {
                         widget_note(&widget.widget)
@@ -660,9 +599,9 @@ pub fn canvas_card(
         .w(at(view.w))
         .h(at(view.h))
         .rounded(px(18.0 * scale))
-        .bg(CARD)
+        .bg(p.card)
         .border_1()
-        .border_color(BORDER)
+        .border_color(p.border)
         .shadow_lg()
         .child(
             // A 1 px highlight along the top edge, inset past the corner curves.

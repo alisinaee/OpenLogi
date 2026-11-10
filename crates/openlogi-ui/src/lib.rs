@@ -16,3 +16,6 @@ pub mod color;
 /// The app switcher card, drawn by the overlay and previewed in settings.
 #[cfg(feature = "gpui")]
 pub mod switcher_card;
+/// Every colour the switcher card draws, derived from its appearance.
+#[cfg(feature = "gpui")]
+pub mod switcher_palette;

@@ -24,7 +24,8 @@ use openlogi_core::switcher_layout::{
     Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius, widget_title_key};
+use openlogi_ui::switcher_card::{canvas_card, tile_radius, widget_title_key};
+use openlogi_ui::switcher_palette::Palette;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
@@ -164,6 +165,7 @@ impl Panel {
     /// One click target over each tile that shows an entry, sending its row and
     /// slot to the agent. The tile under the pointer is lit and outlined.
     fn pick_targets(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let accent = Palette::of(&self.view.appearance).accent;
         let scale = self.scale;
         let at = |v: u32| px(logical_px(v) * scale);
         let mut targets = Vec::new();
@@ -213,7 +215,7 @@ impl Panel {
                         ))
                         .border_2()
                         .border_color(if lit {
-                            SELECTED
+                            accent
                         } else {
                             gpui::transparent_black()
                         })

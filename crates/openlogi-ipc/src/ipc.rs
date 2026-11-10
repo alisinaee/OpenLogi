@@ -219,7 +219,8 @@ pub use succession::Identity;
 ///      page tab of the click-mode canvas. `AppSettings` gains
 ///      `app_switcher_pages` (config file only, not the wire).
 ///      `CanvasView` gains `full_scale`, appended last: how a full-screen card
-///      is scaled, `Fill` or `Natural`.
+///      is scaled, `Fill` or `Natural`. `CanvasView` gains `appearance`, appended
+///      last: the card's theme, accent, material, corners, tiles and density.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the

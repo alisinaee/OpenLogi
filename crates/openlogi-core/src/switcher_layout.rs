@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::binding::ActionRingEntry;
 use crate::switcher_rows::{SwitcherRow, SwitcherRowRules};
 
+mod appearance;
 mod edit;
 mod templates;
 mod view;
@@ -22,6 +23,10 @@ mod properties;
 #[cfg(test)]
 mod tests;
 
+pub use appearance::{
+    Accent, Appearance, AppearanceError, Corners, Density, MAX_OPACITY, MIN_OPACITY, Material, Rgb,
+    Theme, TileStyle,
+};
 pub use templates::Template;
 pub use view::{
     COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, Pick, SwitcherSources, ViewEntry, ViewRow,

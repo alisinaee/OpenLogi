@@ -160,6 +160,11 @@ fn floating_item(
         badge: None,
         title,
         note: SharedString::default(),
+        // The stage's overlay has the layout's default appearance; the designer's
+        // Appearance tab will pass the one being edited.
+        palette: openlogi_ui::switcher_palette::Palette::of(
+            &openlogi_core::switcher_layout::Appearance::default(),
+        ),
     });
     Some(
         div()
