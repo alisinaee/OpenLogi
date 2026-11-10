@@ -457,6 +457,15 @@ impl Agent for TestAgent {
     ) -> openlogi_core::switcher_layout::SwitcherSources {
         openlogi_core::switcher_layout::SwitcherSources::default()
     }
+    async fn switcher_pick(self, _: TarpcContext, _row: u16, _slot: u16) {
+        unreachable!("profile capture must never pick a switcher tile")
+    }
+    async fn switcher_close(self, _: TarpcContext) {
+        unreachable!("profile capture must never close the switcher")
+    }
+    async fn switcher_page(self, _: TarpcContext, _page: u8) {
+        unreachable!("profile capture must never change the switcher page")
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,
