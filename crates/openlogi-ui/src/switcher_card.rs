@@ -680,3 +680,45 @@ mod tests {
         assert!(LETTER_HUES.contains(&letter_hue("Mail")));
     }
 }
+
+#[cfg(test)]
+mod render_tests {
+    use gpui::{Context, IntoElement, Render, TestAppContext, Window, div};
+    use openlogi_core::switcher_layout::{SwitcherSources, Template};
+
+    use super::*;
+
+    /// A window that draws one card of a fixed view.
+    struct CardHost {
+        view: CanvasView,
+        scale: f32,
+    }
+
+    impl Render for CardHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().child(canvas_card(
+                &self.view,
+                self.scale,
+                &|row: &ViewRow| SharedString::from(row.name.clone()),
+                &|widget: &Widget| SharedString::from(format!("{widget:?}")),
+                &|index: usize, name: &str| SharedString::from(format!("{index} {name}")),
+            ))
+        }
+    }
+
+    #[gpui::test]
+    fn every_template_draws_a_card_at_three_scales(cx: &mut TestAppContext) {
+        for template in Template::ALL {
+            let view = template.layout().view(&SwitcherSources::sample());
+            for scale in [0.5_f32, 1.0, 2.0] {
+                let view = view.clone();
+                let window = cx.add_window(move |_, _| CardHost { view, scale });
+                cx.run_until_parked();
+                window
+                    .update(cx, |_, _, cx| cx.notify())
+                    .expect("the card window is open");
+                cx.run_until_parked();
+            }
+        }
+    }
+}
