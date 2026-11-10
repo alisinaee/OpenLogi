@@ -317,7 +317,7 @@ impl SwitcherPort for ObservableSwitcher {
                 }
             }
             SwitcherTarget::Action(_) => {}
-            SwitcherTarget::Widget(widget) => activate_widget(widget),
+            SwitcherTarget::Widget(widget) => activate_widget(&self.observable, widget),
         }
     }
 
@@ -372,14 +372,18 @@ impl SwitcherPort for ObservableSwitcher {
 }
 
 /// What choosing a widget tile does.
-fn activate_widget(widget: &Widget) {
+fn activate_widget(observable: &ObservableState, widget: &Widget) {
     match widget {
         Widget::NowPlaying => openlogi_inject::execute(&Action::PlayPause),
         Widget::Script(script) if !script.on_choose.is_empty() => {
             openlogi_inject::execute(&Action::RunShellCommand(script.on_choose.clone()));
         }
-        Widget::KeyboardLayout
-        | Widget::Script(_)
+        Widget::KeyboardLayout => {
+            openlogi_inject::select_next_input_source();
+            // Measure the new name on the next sampler pass.
+            observable.live().forget(widget);
+        }
+        Widget::Script(_)
         | Widget::Clock(_)
         | Widget::Cpu
         | Widget::Memory

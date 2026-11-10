@@ -35,7 +35,7 @@ pub(super) fn sidebar(
     let body = match view.tab {
         SidebarTab::Apps => apps_body(view, pal, cx),
         SidebarTab::Actions => actions_body(view, pal, cx),
-        SidebarTab::Widgets => widgets_body(pal, cx),
+        SidebarTab::Widgets => widgets_body(view, pal, cx),
         SidebarTab::Inspector => inspector_body(view, pal, cx),
     };
     v_flex()
@@ -224,23 +224,33 @@ fn action_row(
 }
 
 /// The widgets of this phase, in the order the Widgets tab lists them.
-const PLACEABLE_WIDGETS: [Widget; 6] = [
+const PLACEABLE_WIDGETS: [Widget; 8] = [
     Widget::Clock(ClockStyle::H24),
     Widget::Cpu,
     Widget::Memory,
     Widget::Storage,
     Widget::Network,
     Widget::DeviceBattery,
+    Widget::NowPlaying,
+    Widget::KeyboardLayout,
 ];
 
 /// The widgets tab: one row per live tile, draggable onto a list and placed by
 /// a click in the target list, like an action.
-fn widgets_body(pal: Palette, cx: &mut gpui::Context<SwitcherDesignerView>) -> AnyElement {
+fn widgets_body(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::new();
     for (position, widget) in PLACEABLE_WIDGETS.into_iter().enumerate() {
         rows.push(widget_row(pal, position, widget, cx));
     }
-    v_flex().w_full().children(rows).into_any_element()
+    v_flex()
+        .w_full()
+        .children(rows)
+        .child(super::script_form::section(view, pal, cx))
+        .into_any_element()
 }
 
 /// One widget row: a drag source and a click target.

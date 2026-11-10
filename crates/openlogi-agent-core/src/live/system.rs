@@ -49,7 +49,9 @@ pub(super) fn sample(widget: &Widget, state: &mut SamplerState) -> Reading {
         Widget::Storage => storage(state),
         Widget::Network => network(state),
         Widget::DeviceBattery => battery(state),
-        Widget::NowPlaying | Widget::KeyboardLayout | Widget::Script(_) => Reading::unavailable(),
+        Widget::NowPlaying => super::media::sample(),
+        Widget::KeyboardLayout => keyboard_layout(),
+        Widget::Script(script) => super::script::sample(script),
     }
 }
 
@@ -185,6 +187,13 @@ fn battery(state: &SamplerState) -> Reading {
     }
 }
 
+/// The current keyboard input source, by name.
+fn keyboard_layout() -> Reading {
+    openlogi_inject::input_source_name().map_or_else(Reading::unavailable, |name| {
+        fresh(name.chars().take(12).collect(), String::new(), None)
+    })
+}
+
 /// A byte count scaled to its unit.
 struct Scaled {
     /// The number, one decimal under 10 and none above.
@@ -257,6 +266,16 @@ mod tests {
         for (bytes, expected) in table {
             assert_eq!(format_bytes(bytes), expected, "{bytes} bytes");
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn off_macos_player_and_layout_are_unavailable() {
+        assert_eq!(keyboard_layout().freshness, Freshness::Unavailable);
+        assert_eq!(
+            super::super::media::sample().freshness,
+            Freshness::Unavailable
+        );
     }
 
     #[test]

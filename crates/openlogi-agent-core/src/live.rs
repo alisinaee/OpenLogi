@@ -10,6 +10,8 @@ use openlogi_core::switcher_layout::{CanvasView, Reading, Widget};
 
 use crate::observable::ObservableState;
 
+mod media;
+mod script;
 mod system;
 
 /// How often the sampler looks at the clock and the canvas.
@@ -58,6 +60,12 @@ impl LiveBoard {
             })
             .cloned()
             .collect()
+    }
+
+    /// Drop the reading of `widget`, so the next sampler pass measures it
+    /// again.
+    pub fn forget(&self, widget: &Widget) {
+        self.samples().remove(widget);
     }
 
     /// Store a new reading taken at `now`.
@@ -170,6 +178,16 @@ mod tests {
         );
         // A widget nobody asked for is never reported.
         assert!(board.due(&[], later).is_empty());
+    }
+
+    #[test]
+    fn forget_makes_a_widget_due_again() {
+        let board = LiveBoard::default();
+        let t0 = Instant::now();
+        board.store(Widget::KeyboardLayout, fresh(), t0);
+        assert!(board.due(&[Widget::KeyboardLayout], t0).is_empty());
+        board.forget(&Widget::KeyboardLayout);
+        assert_eq!(board.due(&[Widget::KeyboardLayout], t0).len(), 1);
     }
 
     #[test]

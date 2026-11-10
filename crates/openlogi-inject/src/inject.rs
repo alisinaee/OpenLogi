@@ -447,6 +447,46 @@ pub fn activate_app(bundle_id: &str) -> bool {
     }
 }
 
+/// Whether an app with `bundle_id` runs now. Asking never starts it. `false`
+/// off macOS.
+#[must_use]
+pub fn app_is_running(bundle_id: &str) -> bool {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::app_is_running(bundle_id)
+        }
+        _ => {
+            let _ = bundle_id;
+            false
+        }
+    }
+}
+
+/// The localized name of the current keyboard input source, or `None` when it
+/// cannot be read or off macOS.
+#[must_use]
+pub fn input_source_name() -> Option<String> {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::input_source_name()
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+/// Select the next enabled keyboard input source, wrapping. Does nothing off
+/// macOS.
+pub fn select_next_input_source() {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::select_next_input_source();
+        }
+        _ => {}
+    }
+}
+
 /// Start the app named by `id`: its bundle identifier on macOS, or a path or
 /// URL to open. Used when the app is not running.
 pub fn launch_app(id: &str) {

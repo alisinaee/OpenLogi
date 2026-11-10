@@ -40,6 +40,14 @@ pub(crate) fn activate_app(bundle_id: &str) -> bool {
     app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps)
 }
 
+/// Whether an app with `bundle_id` is running now. Asking never starts it.
+pub(crate) fn app_is_running(bundle_id: &str) -> bool {
+    let id = NSString::from_str(bundle_id);
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&id)
+        .firstObject()
+        .is_some()
+}
+
 /// Bring window `window_id` of the process `pid` to the front, and its app with it.
 #[expect(
     deprecated,

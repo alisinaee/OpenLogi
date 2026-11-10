@@ -34,6 +34,7 @@ tracing = { workspace = true }
 gethostname = "1.1.0"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk", "network"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+wait-timeout = "0.2.1"
 
 [lints]
 workspace = true

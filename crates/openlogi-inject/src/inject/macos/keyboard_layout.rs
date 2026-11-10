@@ -20,7 +20,7 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use objc2_core_foundation::{CFData, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFData, CFRetained, CFString, CFType};
 
 use super::main_thread::on_main;
 
@@ -29,9 +29,20 @@ use super::main_thread::on_main;
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     fn TISCopyCurrentKeyboardLayoutInputSource() -> Option<NonNull<CFType>>;
+    fn TISCopyCurrentKeyboardInputSource() -> Option<NonNull<CFType>>;
+    fn TISCreateInputSourceList(
+        properties: *const c_void,
+        include_all_installed: bool,
+    ) -> Option<NonNull<CFArray<CFType>>>;
+    fn TISSelectInputSource(source: &CFType) -> i32;
     fn TISGetInputSourceProperty(source: &CFType, key: &CFString) -> Option<NonNull<CFType>>;
     fn LMGetKbdType() -> u8;
     static kTISPropertyUnicodeKeyLayoutData: &'static CFString;
+    static kTISPropertyInputSourceID: &'static CFString;
+    static kTISPropertyLocalizedName: &'static CFString;
+    static kTISPropertyInputSourceCategory: &'static CFString;
+    static kTISPropertyInputSourceIsSelectCapable: &'static CFString;
+    static kTISCategoryKeyboardInputSource: &'static CFString;
 }
 
 #[link(name = "CoreServices", kind = "framework")]
@@ -147,22 +158,114 @@ fn layout_data(source: &CFType) -> Option<Vec<u8>> {
     Some(data.downcast_ref::<CFData>()?.to_vec())
 }
 
+/// The localized name of the current keyboard input source ("U.S.",
+/// "Persian"), or `None` when it cannot be read or the main thread did not
+/// answer in time.
+pub(in crate::inject) fn input_source_name() -> Option<String> {
+    on_main("input source name", |_| read_input_source_name()).flatten()
+}
+
+/// Select the keyboard input source after the current one among the enabled,
+/// selectable ones, wrapping at the end. Does nothing with fewer than two.
+pub(in crate::inject) fn select_next_input_source() {
+    on_main("select next input source", |_| select_next());
+}
+
+/// Must run on the main thread.
+fn read_input_source_name() -> Option<String> {
+    let source = current_source()?;
+    // SAFETY: a Carbon-exported constant.
+    string_property(&source, unsafe { kTISPropertyLocalizedName })
+}
+
+/// Must run on the main thread.
+fn current_source() -> Option<CFRetained<CFType>> {
+    // SAFETY: a Copy-rule function; ownership of the +1 reference passes to
+    // the `CFRetained`.
+    Some(unsafe { CFRetained::from_raw(TISCopyCurrentKeyboardInputSource()?) })
+}
+
+/// Must run on the main thread.
+fn select_next() {
+    let Some(current) = current_source() else {
+        return;
+    };
+    // SAFETY: a Carbon-exported constant.
+    let current_id = string_property(&current, unsafe { kTISPropertyInputSourceID });
+    // SAFETY: a Create-rule function; null properties list every source and
+    // `false` keeps to the enabled ones. Ownership of the +1 array passes to
+    // the `CFRetained`.
+    let Some(list) = (unsafe { TISCreateInputSourceList(std::ptr::null(), false) }) else {
+        return;
+    };
+    // SAFETY: see above.
+    let list = unsafe { CFRetained::from_raw(list) };
+    let sources: Vec<CFRetained<CFType>> = list.iter().filter(|s| selectable_keyboard(s)).collect();
+    let ids: Vec<Option<String>> = sources
+        .iter()
+        .map(|source| {
+            // SAFETY: a Carbon-exported constant.
+            string_property(source, unsafe { kTISPropertyInputSourceID })
+        })
+        .collect();
+    let Some(next) = next_index(&ids, current_id.as_deref()) else {
+        return;
+    };
+    // SAFETY: `sources[next]` is a live input source taken from the list.
+    let status = unsafe { TISSelectInputSource(&sources[next]) };
+    if status != 0 {
+        tracing::warn!(status, "could not select the next input source");
+    }
+}
+
+/// The index after `current` in `ids`, wrapping; the first when `current` is
+/// not listed. `None` when switching would change nothing.
+fn next_index(ids: &[Option<String>], current: Option<&str>) -> Option<usize> {
+    if ids.len() < 2 {
+        return None;
+    }
+    let at = current.and_then(|current| ids.iter().position(|id| id.as_deref() == Some(current)));
+    Some(at.map_or(0, |at| (at + 1) % ids.len()))
+}
+
+/// Whether `source` is a keyboard input source that can be selected.
+fn selectable_keyboard(source: &CFType) -> bool {
+    // SAFETY: a Carbon-exported constant.
+    let category = string_property(source, unsafe { kTISPropertyInputSourceCategory });
+    // SAFETY: a Carbon-exported constant.
+    let keyboard = unsafe { kTISCategoryKeyboardInputSource }.to_string();
+    if category.as_deref() != Some(keyboard.as_str()) {
+        return false;
+    }
+    // SAFETY: `source` is a live input source and the key a Carbon-exported
+    // constant; the result follows the Get rule, borrowed from `source`.
+    let value =
+        unsafe { TISGetInputSourceProperty(source, kTISPropertyInputSourceIsSelectCapable) };
+    value.is_some_and(|value| {
+        // SAFETY: the borrowed property lives as long as `source`.
+        let value = unsafe { value.as_ref() };
+        value
+            .downcast_ref::<CFBoolean>()
+            .is_some_and(CFBoolean::as_bool)
+    })
+}
+
+/// A string property of `source`.
+fn string_property(source: &CFType, key: &CFString) -> Option<String> {
+    // SAFETY: `source` is a live input source and `key` a Carbon-exported
+    // constant; the result follows the Get rule, borrowed from `source`.
+    let value = unsafe { TISGetInputSourceProperty(source, key) }?;
+    // SAFETY: the borrowed property lives as long as `source`, which outlives
+    // this reference.
+    let value = unsafe { value.as_ref() };
+    Some(value.downcast_ref::<CFString>()?.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Mutex, PoisonError};
 
-    use objc2_core_foundation::CFArray;
-
     use super::*;
-
-    #[link(name = "Carbon", kind = "framework")]
-    unsafe extern "C" {
-        fn TISCreateInputSourceList(
-            properties: *const c_void,
-            include_all_installed: bool,
-        ) -> Option<NonNull<CFArray<CFType>>>;
-        static kTISPropertyInputSourceID: &'static CFString;
-    }
 
     /// The harness runs tests off the main thread. The main-thread rule
     /// guards an app whose main thread runs AppKit's event loop alongside the
@@ -192,13 +295,27 @@ mod tests {
     }
 
     fn source_id(source: &CFType) -> Option<String> {
-        // SAFETY: `source` is a live input source and the key a
-        // Carbon-exported constant; the result follows the Get rule.
-        let name = unsafe { TISGetInputSourceProperty(source, kTISPropertyInputSourceID) }?;
-        // SAFETY: the borrowed property lives as long as `source`, which
-        // outlives this reference.
-        let name = unsafe { name.as_ref() };
-        Some(name.downcast_ref::<CFString>()?.to_string())
+        // SAFETY: a Carbon-exported constant.
+        string_property(source, unsafe { kTISPropertyInputSourceID })
+    }
+
+    #[test]
+    fn next_index_wraps_and_needs_two() {
+        let ids = |names: &[&str]| -> Vec<Option<String>> {
+            names.iter().map(|name| Some((*name).to_owned())).collect()
+        };
+        assert_eq!(next_index(&ids(&["a"]), Some("a")), None);
+        assert_eq!(next_index(&[], None), None);
+        assert_eq!(next_index(&ids(&["a", "b", "c"]), Some("a")), Some(1));
+        assert_eq!(next_index(&ids(&["a", "b", "c"]), Some("c")), Some(0));
+        assert_eq!(next_index(&ids(&["a", "b", "c"]), Some("zz")), Some(0));
+        assert_eq!(next_index(&ids(&["a", "b"]), None), Some(0));
+    }
+
+    #[test]
+    fn the_current_source_has_a_name() {
+        let _tis = TIS.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(read_input_source_name().is_some_and(|name| !name.is_empty()));
     }
 
     #[test]

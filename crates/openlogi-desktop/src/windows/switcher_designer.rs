@@ -8,6 +8,7 @@
 
 mod model;
 mod recipes;
+mod script_form;
 mod sidebar;
 mod sources;
 mod stage;
@@ -115,6 +116,7 @@ pub struct SwitcherDesignerView {
     pub(super) command_input: Entity<InputState>,
     /// The Recipes inputs and the Apple Shortcut list.
     recipes: recipes::Recipes,
+    script: script_form::ScriptForm,
     /// The inspector's label box for an action tile.
     pub(super) label_input: Entity<InputState>,
     /// The tile and label the label box was last filled from.
@@ -150,6 +152,7 @@ impl SwitcherDesignerView {
             InputState::new(window, cx).placeholder(tr!("switcher_designer.command_placeholder"))
         });
         let recipes = recipes::Recipes::new(window, cx);
+        let script = script_form::ScriptForm::new(window, cx);
         let label_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("switcher_designer.label_placeholder"))
         });
@@ -187,6 +190,7 @@ impl SwitcherDesignerView {
             _app_search_sub: app_search_sub,
             command_input,
             recipes,
+            script,
             label_input,
             label_sync: None,
             _label_sub: label_sub,

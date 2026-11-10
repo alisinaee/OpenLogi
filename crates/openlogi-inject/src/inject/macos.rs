@@ -91,12 +91,13 @@ mod symbolic_hotkey;
 mod tests;
 mod virtual_keyboard;
 
-pub(super) use app_focus::{activate_app, focus_window};
+pub(super) use app_focus::{activate_app, app_is_running, focus_window};
 use app_services::symbol as app_services_symbol;
 pub(super) use browser::ax_browser_navigate;
 use dock::{app_expose, launchpad, mission_control, show_desktop};
 pub(super) use dock_badges::dock_badges;
 use keyboard_layout::layout_key;
+pub(super) use keyboard_layout::{input_source_name, select_next_input_source};
 use keycode::hid_usage_to_macos;
 pub(super) use keycode::pressed_usage;
 use menu_shortcut::{MenuPress, MenuShortcut};
