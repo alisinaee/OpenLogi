@@ -808,6 +808,11 @@ pub(super) fn device_empty_state(cx: &App) -> Div {
                 .on_click(|_, _, cx| crate::windows::add_device::open(cx)),
         )
         .child(
+            Button::new("empty-any-mouse")
+                .label(tr!("generic_input.empty_button"))
+                .on_click(|_, _, cx| crate::windows::generic_input::open(cx)),
+        )
+        .child(
             div()
                 .mt_1()
                 .max_w(ContentWidth::Narrow.rems())

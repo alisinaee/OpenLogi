@@ -110,11 +110,17 @@ pub(in crate::app) fn device_gallery(window: &Window, cx: &mut Context<AppView>)
     let mode = AppState::try_read(cx).map_or(DeviceViewMode::Grid, |state| {
         state.app_settings().device_view_mode
     });
-    match mode {
+    let gallery = match mode {
         DeviceViewMode::Grid => device_grid(window, cx).into_any_element(),
         DeviceViewMode::List => device_list(cx).into_any_element(),
         DeviceViewMode::Carousel => device_carousel(cx).into_any_element(),
-    }
+    };
+    // The "Any mouse" entry sits below the real devices, never among them.
+    gpui::div()
+        .w_full()
+        .child(gallery)
+        .child(crate::features::generic_input::view::entry(cx))
+        .into_any_element()
 }
 
 /// Connected devices first, preserving AppState's deterministic route order
