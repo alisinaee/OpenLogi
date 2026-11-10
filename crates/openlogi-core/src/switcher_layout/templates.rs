@@ -1,6 +1,9 @@
 //! Ready-made layouts the designer can load.
 
-use super::{CellSize, Presentation, Row, RowKind, SwitcherLayout, Visibility};
+use super::{
+    CellSize, ClockStyle, Presentation, Row, RowKind, SwitcherLayout, Tile, TileContent,
+    Visibility, Widget,
+};
 
 /// A ready-made layout the designer can load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,11 +53,33 @@ impl Template {
                 vec![
                     Row::automatic(1, RowKind::Windows),
                     tall(Row::list(2, "Tools".to_owned()), 2),
-                    tall(Row::list(3, "Status".to_owned()), 2),
+                    status_row(),
                 ],
             ),
         }
     }
+}
+
+/// The Dashboard's "Status" list: a clock and the machine's load, each 2×2.
+fn status_row() -> Row {
+    let mut row = tall(Row::list(3, "Status".to_owned()), 2);
+    row.tiles = [
+        Widget::Clock(ClockStyle::H24),
+        Widget::Cpu,
+        Widget::Memory,
+        Widget::Storage,
+    ]
+    .into_iter()
+    .zip(0u8..)
+    .map(|(widget, slot)| Tile {
+        col: slot * 2,
+        line: 0,
+        w: 2,
+        h: 2,
+        content: TileContent::Widget(widget),
+    })
+    .collect();
+    row
 }
 
 /// `row` with its height set to `height` cells.

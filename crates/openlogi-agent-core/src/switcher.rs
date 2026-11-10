@@ -10,9 +10,11 @@ use std::sync::{Arc, PoisonError};
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::switcher_layout::{
     CanvasView, CellSize, SwitcherLayout, SwitcherSources, TileContent, ViewEntry, Visibility,
+    Widget,
 };
 use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRowRules};
 
+use crate::live::{Shown, start_sampler};
 use crate::observable::ObservableState;
 
 /// The settings and history the canvas is built from, as the orchestrator last
@@ -84,6 +86,8 @@ pub enum SwitcherTarget {
     },
     /// Run this action, as a button binding would.
     Action(ActionRingEntry),
+    /// A live tile was chosen: what that does depends on the widget.
+    Widget(Widget),
 }
 
 impl SwitcherTarget {
@@ -100,6 +104,7 @@ impl SwitcherTarget {
                 activation: app.activation(),
             }),
             ViewEntry::Action(entry) => Some(Self::Action(entry.clone())),
+            ViewEntry::Widget(view) => Some(Self::Widget(view.widget.clone())),
             ViewEntry::EmptySlot => None,
         }
     }
@@ -109,7 +114,7 @@ impl SwitcherTarget {
     pub fn action(&self) -> Option<&Action> {
         match self {
             Self::Action(entry) => Some(entry.action()),
-            Self::Window { .. } | Self::App { .. } => None,
+            Self::Window { .. } | Self::App { .. } | Self::Widget(_) => None,
         }
     }
 }
@@ -165,6 +170,32 @@ impl ObservableSwitcher {
 }
 
 impl ObservableSwitcher {
+    /// Post the canvas of `showing` again with the latest readings, when that
+    /// showing is still the one on show and a reading changed. The check and
+    /// the post happen under the `shown_canvas` lock, so a sampler of an older
+    /// showing can never post into a newer one.
+    fn repost(&self, showing: u64) {
+        let language = self
+            .observable
+            .read_switcher(|inputs| inputs.language.clone());
+        let mut shown = self
+            .observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(on_show) = shown.as_mut().filter(|on_show| on_show.showing == showing) else {
+            return;
+        };
+        if on_show
+            .view
+            .set_readings(&self.observable.live().readings())
+        {
+            self.observable
+                .notices()
+                .post_app_canvas(on_show.view.clone(), language);
+        }
+    }
+
     /// What the switcher's views are filled from, read now: the open windows,
     /// the app rows and the icon file of each app they name. Icons are drawn
     /// for the apps of the rows, the layout's list tiles and `extra_icon_ids`,
@@ -195,7 +226,7 @@ impl ObservableSwitcher {
                 .flat_map(|row| row.tiles.iter())
                 .filter_map(|tile| match &tile.content {
                     TileContent::App(id) => Some(id.clone()),
-                    TileContent::Slot | TileContent::Action(_) => None,
+                    TileContent::Slot | TileContent::Action(_) | TileContent::Widget(_) => None,
                 })
                 .collect();
             (windows, rows, listed, inputs.frontmost.clone())
@@ -218,6 +249,7 @@ impl ObservableSwitcher {
             icons,
             frontmost,
             badges: openlogi_inject::dock_badges(),
+            readings: self.observable.live().readings(),
         }
     }
 }
@@ -234,12 +266,42 @@ impl SwitcherPort for ObservableSwitcher {
         let language = self
             .observable
             .read_switcher(|inputs| inputs.language.clone());
-        self.observable
-            .notices()
-            .post_app_canvas(view.clone(), language);
+        let mut view = view.clone();
+        view.set_readings(&self.observable.live().readings());
+        let has_widgets = !view.widgets().is_empty();
+        let started = {
+            let mut shown = self
+                .observable
+                .shown_canvas()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // A canvas already on show keeps its showing; only a first canvas,
+            // or the first one with widgets, starts a sampler.
+            let (showing, sampled) = match shown.as_ref() {
+                Some(on_show) => (on_show.showing, !on_show.view.widgets().is_empty()),
+                None => (self.observable.next_showing(), false),
+            };
+            *shown = Some(Shown {
+                view: view.clone(),
+                showing,
+            });
+            (has_widgets && !sampled).then_some(showing)
+        };
+        if let Some(showing) = started {
+            let me = Self::new(Arc::clone(&self.observable));
+            start_sampler(&self.observable, showing, move |showing| {
+                me.repost(showing);
+            });
+        }
+        self.observable.notices().post_app_canvas(view, language);
     }
 
     fn hide(&self) {
+        *self
+            .observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         self.observable.notices().end_app_switcher();
     }
 
@@ -255,6 +317,7 @@ impl SwitcherPort for ObservableSwitcher {
                 }
             }
             SwitcherTarget::Action(_) => {}
+            SwitcherTarget::Widget(widget) => activate_widget(widget),
         }
     }
 
@@ -305,5 +368,23 @@ impl SwitcherPort for ObservableSwitcher {
         if was_open {
             self.hide();
         }
+    }
+}
+
+/// What choosing a widget tile does.
+fn activate_widget(widget: &Widget) {
+    match widget {
+        Widget::NowPlaying => openlogi_inject::execute(&Action::PlayPause),
+        Widget::Script(script) if !script.on_choose.is_empty() => {
+            openlogi_inject::execute(&Action::RunShellCommand(script.on_choose.clone()));
+        }
+        Widget::KeyboardLayout
+        | Widget::Script(_)
+        | Widget::Clock(_)
+        | Widget::Cpu
+        | Widget::Memory
+        | Widget::Storage
+        | Widget::Network
+        | Widget::DeviceBattery => {}
     }
 }

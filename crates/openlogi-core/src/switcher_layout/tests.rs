@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::app::ForegroundApp;
 use crate::switcher_rows::{SwitcherRowRules, SwitcherWindow};
@@ -605,4 +607,146 @@ fn view_copies_the_dock_badges() {
         .insert("Telegram".to_owned(), "51".to_owned());
     let view = SwitcherLayout::default_layout().view(&sources);
     assert_eq!(view.badges, sources.badges);
+}
+
+fn clock_layout() -> SwitcherLayout {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.set_row_height(2, 2).expect("height 2 fits");
+    layout
+        .place(
+            2,
+            (0, 0),
+            (2, 2),
+            TileContent::Widget(Widget::Clock(ClockStyle::H24)),
+        )
+        .expect("fits");
+    layout
+        .place(2, (2, 0), (2, 2), TileContent::Widget(Widget::Cpu))
+        .expect("fits");
+    layout
+}
+
+fn fresh(text: &str) -> Reading {
+    Reading {
+        primary: text.to_owned(),
+        freshness: Freshness::Fresh,
+        ..Reading::default()
+    }
+}
+
+#[test]
+fn a_widget_tile_shows_its_reading_or_waits() {
+    let layout = clock_layout();
+    let mut sources = SwitcherSources::default();
+    let view = layout.view(&sources);
+    let ViewEntry::Widget(waiting) = &view.rows[1].tiles[1].entry else {
+        panic!("a widget tile");
+    };
+    assert_eq!(waiting.reading.freshness, Freshness::Waiting);
+    sources.readings.insert(Widget::Cpu, fresh("37%"));
+    let view = layout.view(&sources);
+    let ViewEntry::Widget(shown) = &view.rows[1].tiles[1].entry else {
+        panic!("a widget tile");
+    };
+    assert_eq!(shown.reading.primary, "37%");
+}
+
+#[test]
+fn widgets_lists_each_distinct_widget_once() {
+    let mut layout = clock_layout();
+    layout
+        .place(2, (4, 0), (2, 2), TileContent::Widget(Widget::Cpu))
+        .expect("fits");
+    let view = layout.view(&SwitcherSources::default());
+    assert_eq!(
+        view.widgets(),
+        vec![Widget::Clock(ClockStyle::H24), Widget::Cpu]
+    );
+    assert!(
+        SwitcherLayout::default_layout()
+            .view(&SwitcherSources::default())
+            .widgets()
+            .is_empty()
+    );
+}
+
+#[test]
+fn set_readings_reports_only_real_changes() {
+    let mut view = clock_layout().view(&SwitcherSources::default());
+    let mut readings = BTreeMap::new();
+    readings.insert(Widget::Cpu, fresh("37%"));
+    assert!(view.set_readings(&readings));
+    assert!(!view.set_readings(&readings));
+    readings.insert(Widget::Cpu, fresh("38%"));
+    assert!(view.set_readings(&readings));
+    assert!(!view.set_readings(&BTreeMap::new()));
+}
+
+#[test]
+fn widgets_belong_in_list_rows_only() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.rows[0].tiles.push(Tile {
+        col: 0,
+        line: 0,
+        w: 1,
+        h: 1,
+        content: TileContent::Widget(Widget::Cpu),
+    });
+    assert_eq!(layout.validate(), Err(LayoutError::ItemInAutomaticRow));
+}
+
+#[test]
+fn a_script_widget_needs_a_command_and_a_sane_interval() {
+    let script = |command: &str, every_s: u16| {
+        let mut layout = SwitcherLayout::default_layout();
+        layout.rows[1].tiles.push(Tile {
+            col: 0,
+            line: 0,
+            w: 1,
+            h: 1,
+            content: TileContent::Widget(Widget::Script(ScriptWidget {
+                command: command.to_owned(),
+                every_s,
+                title: "t".to_owned(),
+                on_choose: String::new(),
+            })),
+        });
+        layout.validate()
+    };
+    assert_eq!(script("date", 5), Ok(()));
+    assert_eq!(script("date", 2), Ok(()));
+    assert_eq!(script("date", 3600), Ok(()));
+    assert_eq!(script("date", 1), Err(LayoutError::Script));
+    assert_eq!(script("date", 3601), Err(LayoutError::Script));
+    assert_eq!(script("  ", 5), Err(LayoutError::Script));
+}
+
+#[test]
+fn widget_intervals_are_fixed_per_kind() {
+    assert_eq!(Widget::Clock(ClockStyle::H12).interval().as_secs(), 1);
+    assert_eq!(Widget::Storage.interval().as_secs(), 60);
+    assert_eq!(Widget::DeviceBattery.interval().as_secs(), 30);
+}
+
+#[test]
+fn a_widget_is_placed_at_its_default_size_and_grows_the_row() {
+    let mut layout = SwitcherLayout::default_layout();
+    assert_eq!(layout.rows[1].height, 1);
+    layout
+        .place_first_free(2, TileContent::Widget(Widget::Cpu))
+        .expect("fits");
+    assert_eq!(layout.rows[1].height, 2);
+    assert_eq!(
+        (layout.rows[1].tiles[0].w, layout.rows[1].tiles[0].h),
+        (2, 2)
+    );
+    layout
+        .place_first_free(2, TileContent::Widget(Widget::Network))
+        .expect("fits");
+    let network = &layout.rows[1].tiles[1];
+    assert_eq!((network.col, network.w, network.h), (2, 2, 1));
+    layout
+        .drop_tile(2, (0, 0), TileContent::Widget(Widget::Memory))
+        .expect("pushes the others aside");
+    assert_eq!(layout.validate(), Ok(()));
 }

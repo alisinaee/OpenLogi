@@ -13,7 +13,9 @@ use gpui::{
     hsla, img, prelude::FluentBuilder as _, px, svg,
 };
 use openlogi_core::binding::ActionRingIcon;
-use openlogi_core::switcher_layout::{CanvasView, ViewEntry, ViewRow, Visibility, logical_px};
+use openlogi_core::switcher_layout::{
+    CanvasView, Freshness, Reading, ViewEntry, ViewRow, Visibility, Widget, WidgetView, logical_px,
+};
 
 /// The card's fill, shared so the designer draws the same surface.
 pub const CARD: Hsla = Hsla {
@@ -110,6 +112,8 @@ pub struct Face<'a> {
     pub selected: Selected,
     /// The Dock badge label for this tile's app, if it has one.
     pub badge: Option<&'a str>,
+    /// The title of a widget tile, in the caller's locale. Unused by other tiles.
+    pub title: SharedString,
 }
 
 /// The fallback letter's hue for `name`: stable for one name, spread across the set.
@@ -168,7 +172,7 @@ fn describe(entry: &ViewEntry, icons: &BTreeMap<String, String>) -> Described {
                     .asset_path(),
             ),
         },
-        ViewEntry::EmptySlot => Described {
+        ViewEntry::EmptySlot | ViewEntry::Widget(_) => Described {
             name: String::new(),
             icon: None,
             lit: false,
@@ -230,7 +234,7 @@ fn badge_for<'a>(entry: &ViewEntry, badges: &'a BTreeMap<String, String>) -> Opt
     let name = match entry {
         ViewEntry::Window(window) => &window.app.display_name,
         ViewEntry::App(app) => &app.app.display_name,
-        ViewEntry::Action(_) | ViewEntry::EmptySlot => return None,
+        ViewEntry::Action(_) | ViewEntry::EmptySlot | ViewEntry::Widget(_) => return None,
     };
     badges.get(name).map(String::as_str)
 }
@@ -283,6 +287,9 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
             .border_color(gpui::white().opacity(0.08))
             .into_any_element();
     }
+    if let ViewEntry::Widget(view) = face.entry {
+        return widget_face(face, view);
+    }
     let Described {
         name,
         icon,
@@ -302,7 +309,9 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     };
     let fill = match face.entry {
         ViewEntry::Action(_) => ACTION,
-        ViewEntry::Window(_) | ViewEntry::App(_) | ViewEntry::EmptySlot => TILE,
+        ViewEntry::Window(_) | ViewEntry::App(_) | ViewEntry::EmptySlot | ViewEntry::Widget(_) => {
+            TILE
+        }
     };
     let fill = if face.selected == Selected::Yes {
         TILE_SELECTED
@@ -363,12 +372,143 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     root.into_any_element()
 }
 
+/// The locale key of a widget's title, or `None` for a script widget, which
+/// carries its own title. Callers resolve it in their own catalog.
+#[must_use]
+pub const fn widget_title_key(widget: &Widget) -> Option<&'static str> {
+    match widget {
+        Widget::Clock(_) => Some("app_switcher.widget_clock"),
+        Widget::Cpu => Some("app_switcher.widget_cpu"),
+        Widget::Memory => Some("app_switcher.widget_memory"),
+        Widget::Storage => Some("app_switcher.widget_storage"),
+        Widget::Network => Some("app_switcher.widget_network"),
+        Widget::DeviceBattery => Some("app_switcher.widget_battery"),
+        Widget::NowPlaying => Some("app_switcher.widget_now_playing"),
+        Widget::KeyboardLayout => Some("app_switcher.widget_keyboard"),
+        Widget::Script(_) => None,
+    }
+}
+
+/// Red of a bar at its limit, and of a badge.
+const ALERT: Hsla = Hsla {
+    h: 0.0,
+    s: 0.78,
+    l: 0.52,
+    a: 1.0,
+};
+
+/// Whether a bar at `percent` is past its warning level for `widget`: 90 or
+/// above for a load, 15 or below for a battery.
+fn bar_is_alert(widget: &Widget, percent: u8) -> bool {
+    match widget {
+        Widget::DeviceBattery => percent <= 15,
+        _ => percent >= 90,
+    }
+}
+
+/// The primary text a reading draws: its value, `…` while waiting, `—` without one.
+fn primary_text(reading: &Reading) -> String {
+    match reading.freshness {
+        Freshness::Waiting => "…".to_owned(),
+        Freshness::Unavailable => "—".to_owned(),
+        Freshness::Fresh => reading.primary.clone(),
+    }
+}
+
+/// A widget tile: title, value, detail and an optional level bar.
+fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
+    let scale = face.scale;
+    let fill = if face.selected == Selected::Yes {
+        TILE_SELECTED
+    } else {
+        TILE
+    };
+    let dimmed = view.reading.freshness == Freshness::Unavailable;
+    let primary_px = (face.h * 0.32)
+        .min(face.w * 0.22)
+        .clamp(11.0 * scale, 34.0 * scale);
+    let tall = face.h >= 40.0 * scale * 1.5;
+    let pad = 6.0 * scale;
+    let mut root = div()
+        .w(px(face.w))
+        .h(px(face.h))
+        .p(px(pad))
+        .flex()
+        .flex_col()
+        .justify_between()
+        .rounded(tile_radius(face.w, face.h, scale))
+        .border_2()
+        .border_color(if face.selected == Selected::Yes {
+            SELECTED
+        } else {
+            fill
+        })
+        .bg(fill)
+        .opacity(if dimmed { 0.55 } else { 1.0 })
+        .relative()
+        .overflow_hidden()
+        .child(
+            div()
+                .truncate()
+                .text_size(px((10.0 * scale).max(4.0)))
+                .text_color(LABEL)
+                .child(SharedString::from(face.title.to_uppercase())),
+        );
+    let mut body = div().flex().flex_col().child(
+        div()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(primary_px))
+            .text_color(TEXT)
+            .child(SharedString::from(primary_text(&view.reading))),
+    );
+    if tall && !view.reading.secondary.is_empty() && view.reading.freshness == Freshness::Fresh {
+        body = body.child(
+            div()
+                .truncate()
+                .text_size(px((10.0 * scale).max(4.0)))
+                .text_color(LABEL)
+                .child(SharedString::from(view.reading.secondary.clone())),
+        );
+    }
+    root = root.child(body);
+    match (view.reading.percent, view.reading.freshness) {
+        (Some(percent), Freshness::Fresh) => {
+            let percent = percent.min(100);
+            let color = if bar_is_alert(&view.widget, percent) {
+                ALERT
+            } else {
+                SELECTED
+            };
+            let bar_w = (face.w - 2.0 * pad).max(0.0);
+            root = root.child(
+                div()
+                    .w(px(bar_w))
+                    .h(px((3.0 * scale).max(1.0)))
+                    .rounded_full()
+                    .bg(gpui::white().opacity(0.08))
+                    .child(
+                        div()
+                            .w(px(bar_w * f32::from(percent) / 100.0))
+                            .h_full()
+                            .rounded_full()
+                            .bg(color),
+                    ),
+            );
+        }
+        _ => root = root.child(div().h(px((3.0 * scale).max(1.0)))),
+    }
+    root.into_any_element()
+}
+
 /// Draw the card for `view` at `scale`: each row's title, then each tile at its
-/// rectangle. `row_title` names each row in the caller's locale.
+/// rectangle. `row_title` names each row and `widget_title` each widget in the
+/// caller's locale.
 pub fn canvas_card(
     view: &CanvasView,
     scale: f32,
     row_title: &dyn Fn(&ViewRow) -> SharedString,
+    widget_title: &dyn Fn(&Widget) -> SharedString,
 ) -> impl IntoElement + use<> {
     let at = |v: u32| px(logical_px(v) * scale);
     let labels = view.labels == Visibility::Shown;
@@ -408,6 +548,10 @@ pub fn canvas_card(
                 wide: logical_px(tile.rect.w) >= 2.0 * tile_stride(view),
                 selected,
                 badge: badge_for(&tile.entry, &view.badges),
+                title: match &tile.entry {
+                    ViewEntry::Widget(widget) => widget_title(&widget.widget),
+                    _ => SharedString::default(),
+                },
             };
             children.push(
                 div()
@@ -462,6 +606,26 @@ mod tests {
         assert_eq!(badge_text("51"), "51");
         assert_eq!(badge_text("999"), "999");
         assert_eq!(badge_text("1234"), "123…");
+    }
+
+    #[test]
+    fn bars_alert_at_ninety_and_a_battery_at_fifteen() {
+        assert!(bar_is_alert(&Widget::Cpu, 90));
+        assert!(!bar_is_alert(&Widget::Cpu, 89));
+        assert!(bar_is_alert(&Widget::DeviceBattery, 15));
+        assert!(!bar_is_alert(&Widget::DeviceBattery, 16));
+        assert!(!bar_is_alert(&Widget::DeviceBattery, 95));
+    }
+
+    #[test]
+    fn waiting_and_unavailable_readings_draw_placeholders() {
+        let mut reading = Reading::default();
+        assert_eq!(primary_text(&reading), "…");
+        reading.freshness = Freshness::Unavailable;
+        assert_eq!(primary_text(&reading), "—");
+        reading.freshness = Freshness::Fresh;
+        reading.primary = "37%".to_owned();
+        assert_eq!(primary_text(&reading), "37%");
     }
 
     #[test]

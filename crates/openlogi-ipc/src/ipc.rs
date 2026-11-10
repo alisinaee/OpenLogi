@@ -207,6 +207,9 @@ pub use succession::Identity;
 ///      ids a list row is tied to.
 ///      `CanvasView` and `SwitcherSources` gain `badges`, appended last: the
 ///      Dock's badge label per app display name.
+///      `TileContent::Widget` appended after `Action`: a live tile. `ViewEntry::Widget`
+///      appended after `EmptySlot`: a widget with its reading. `SwitcherSources`
+///      gains `readings`, appended last: the latest reading per widget.
 ///      `GestureDirection::Hold` appended after `Click`: a gesture press
 ///      held past the long-press threshold without a swipe.
 pub const PROTOCOL_VERSION: u32 = 45;

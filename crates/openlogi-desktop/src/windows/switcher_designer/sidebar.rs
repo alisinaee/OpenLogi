@@ -16,7 +16,7 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::switcher_layout::{
-    Fill, Membership, Presentation, RowKind, TileContent, Visibility,
+    ClockStyle, Fill, Membership, Presentation, RowKind, TileContent, Visibility, Widget,
 };
 
 use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
@@ -35,6 +35,7 @@ pub(super) fn sidebar(
     let body = match view.tab {
         SidebarTab::Apps => apps_body(view, pal, cx),
         SidebarTab::Actions => actions_body(view, pal, cx),
+        SidebarTab::Widgets => widgets_body(pal, cx),
         SidebarTab::Inspector => inspector_body(view, pal, cx),
     };
     v_flex()
@@ -68,6 +69,16 @@ pub(super) fn sidebar(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.tab = SidebarTab::Actions;
                             this.ensure_shortcuts(cx);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("sidebar-tab-widgets")
+                        .small()
+                        .label(tr!("switcher_designer.tab_widgets").to_string())
+                        .selected(view.tab == SidebarTab::Widgets)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tab = SidebarTab::Widgets;
                             cx.notify();
                         })),
                 )
@@ -209,6 +220,61 @@ fn action_row(
                 .text_size(px(12.0))
                 .child(SharedString::from(name)),
         )
+        .into_any_element()
+}
+
+/// The widgets of this phase, in the order the Widgets tab lists them.
+const PLACEABLE_WIDGETS: [Widget; 6] = [
+    Widget::Clock(ClockStyle::H24),
+    Widget::Cpu,
+    Widget::Memory,
+    Widget::Storage,
+    Widget::Network,
+    Widget::DeviceBattery,
+];
+
+/// The widgets tab: one row per live tile, draggable onto a list and placed by
+/// a click in the target list, like an action.
+fn widgets_body(pal: Palette, cx: &mut gpui::Context<SwitcherDesignerView>) -> AnyElement {
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (position, widget) in PLACEABLE_WIDGETS.into_iter().enumerate() {
+        rows.push(widget_row(pal, position, widget, cx));
+    }
+    v_flex().w_full().children(rows).into_any_element()
+}
+
+/// One widget row: a drag source and a click target.
+fn widget_row(
+    pal: Palette,
+    position: usize,
+    widget: Widget,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let name = super::widget_title(&widget);
+    let label = name.to_string();
+    h_flex()
+        .id(ElementId::Name(
+            format!("switcher-widget-{position}").into(),
+        ))
+        .h(px(36.0))
+        .px_2()
+        .items_center()
+        .rounded(pal.control_radius)
+        .hover(|style| style.bg(pal.control_hover))
+        .cursor_pointer()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                let start = (f32::from(event.position.x), f32::from(event.position.y));
+                this.begin_item(
+                    TileContent::Widget(widget.clone()),
+                    label.clone(),
+                    start,
+                    cx,
+                );
+            }),
+        )
+        .child(div().flex_1().text_size(px(12.0)).child(name))
         .into_any_element()
 }
 
@@ -403,6 +469,7 @@ fn tile_inspector(
     let name = match &tile.content {
         TileContent::App(id) => id.clone(),
         TileContent::Action(_) => tr!("switcher_designer.action").to_string(),
+        TileContent::Widget(widget) => super::widget_title(widget).to_string(),
         TileContent::Slot => tr!("switcher_designer.slot").to_string(),
     };
     let mut column = v_flex()
@@ -436,6 +503,39 @@ fn tile_inspector(
                     let _ = this.edit(cx, |layout| layout.set_never_show(&id, Membership::Listed));
                 })),
         );
+    }
+    if let TileContent::Widget(Widget::Clock(style)) = &tile.content {
+        let current = *style;
+        let mut toggle = h_flex().gap_1();
+        for (id, choice, label) in [
+            (
+                "tile-clock-24h",
+                ClockStyle::H24,
+                tr!("switcher_designer.clock_24h"),
+            ),
+            (
+                "tile-clock-12h",
+                ClockStyle::H12,
+                tr!("switcher_designer.clock_12h"),
+            ),
+        ] {
+            toggle = toggle.child(
+                Button::new(id)
+                    .small()
+                    .label(label.to_string())
+                    .selected(current == choice)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let _ = this.edit(cx, |layout| {
+                            layout.set_tile_content(
+                                row_id,
+                                index,
+                                TileContent::Widget(Widget::Clock(choice)),
+                            )
+                        });
+                    })),
+            );
+        }
+        column = column.child(toggle);
     }
     if let TileContent::Action(entry) = &tile.content {
         column = action_style_editor(view, pal, cx, row_id, index, entry, column);

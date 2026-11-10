@@ -32,6 +32,8 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 # The machine name Flow peers show for this computer.
 gethostname = "1.1.0"
+sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk", "network"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 [lints]
 workspace = true

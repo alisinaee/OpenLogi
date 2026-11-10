@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use gpui::{Context, Task};
-use openlogi_core::switcher_layout::SwitcherSources;
+use openlogi_core::switcher_layout::{ClockStyle, Freshness, Reading, SwitcherSources, Widget};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
 use super::SwitcherDesignerView;
@@ -62,4 +62,62 @@ async fn fetch(sender: UnboundedSender<Command>, icon_ids: Vec<String>) -> Optio
         .send(ReadSwitcherSources { icon_ids, reply }.into())
         .ok()?;
     answer.await.ok().flatten()
+}
+
+/// `sources` with a fixed sample reading for every widget of this phase the
+/// agent has not sampled yet, so the stage never shows an empty tile. The
+/// designer starts no sampler of its own; the real overlay shows real values.
+pub(super) fn with_sample_readings(mut sources: SwitcherSources) -> SwitcherSources {
+    let sample = |primary: &str, secondary: &str, percent: Option<u8>| Reading {
+        primary: primary.to_owned(),
+        secondary: secondary.to_owned(),
+        percent,
+        freshness: Freshness::Fresh,
+    };
+    let samples = [
+        (
+            Widget::Clock(ClockStyle::H24),
+            sample("14:05", "Tue 10 Nov", None),
+        ),
+        (
+            Widget::Clock(ClockStyle::H12),
+            sample("2:05 PM", "Tue 10 Nov", None),
+        ),
+        (Widget::Cpu, sample("37%", "", Some(37))),
+        (Widget::Memory, sample("62%", "9.9 of 16 GB", Some(62))),
+        (
+            Widget::Storage,
+            sample("212 GB", "free of 500 GB", Some(58)),
+        ),
+        (Widget::Network, sample("↓ 1.2 MB/s", "↑ 80 KB/s", None)),
+        (
+            Widget::DeviceBattery,
+            sample("85%", "MX Master 3S", Some(85)),
+        ),
+    ];
+    for (widget, reading) in samples {
+        sources.readings.entry(widget).or_insert(reading);
+    }
+    sources
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_readings_fill_gaps_and_keep_real_ones() {
+        let mut real = SwitcherSources::default();
+        real.readings.insert(
+            Widget::Cpu,
+            Reading {
+                primary: "5%".to_owned(),
+                freshness: Freshness::Fresh,
+                ..Reading::default()
+            },
+        );
+        let filled = with_sample_readings(real);
+        assert_eq!(filled.readings[&Widget::Cpu].primary, "5%");
+        assert_eq!(filled.readings[&Widget::Memory].primary, "62%");
+    }
 }

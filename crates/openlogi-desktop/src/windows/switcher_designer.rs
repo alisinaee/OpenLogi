@@ -31,7 +31,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
     LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
-    TileContent, ViewRow, logical_px,
+    TileContent, ViewRow, Widget, logical_px,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -67,6 +67,17 @@ pub(crate) fn row_title(row: &ViewRow) -> SharedString {
     SharedString::from(tr!(key).to_string())
 }
 
+/// The title of a widget tile in the app's language; a script widget shows its own.
+pub(crate) fn widget_title(widget: &Widget) -> SharedString {
+    match openlogi_ui::switcher_card::widget_title_key(widget) {
+        Some(key) => SharedString::from(tr!(key).to_string()),
+        None => match widget {
+            Widget::Script(script) => SharedString::from(script.title.clone()),
+            _ => SharedString::default(),
+        },
+    }
+}
+
 /// Which sidebar tab is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarTab {
@@ -74,6 +85,8 @@ pub(super) enum SidebarTab {
     Apps,
     /// Shortcuts and other actions that can be dragged onto a list.
     Actions,
+    /// Live tiles that can be dragged onto a list.
+    Widgets,
     /// The selection's settings, or the overlay's bans when nothing is selected.
     Inspector,
 }
@@ -163,7 +176,7 @@ impl SwitcherDesignerView {
         let poll = sources::spawn_poll(cx, sender);
         Self {
             model: DesignerModel::new(layout),
-            sources: SwitcherSources::sample(),
+            sources: sources::with_sample_readings(SwitcherSources::sample()),
             live: false,
             installed: Vec::new(),
             tab: SidebarTab::Apps,
@@ -192,10 +205,10 @@ impl SwitcherDesignerView {
     /// Replace the sources with the agent's answer, or the sample when there is none.
     pub(super) fn receive_sources(&mut self, fetched: Option<SwitcherSources>) {
         if let Some(sources) = fetched {
-            self.sources = sources;
+            self.sources = sources::with_sample_readings(sources);
             self.live = true;
         } else {
-            self.sources = SwitcherSources::sample();
+            self.sources = sources::with_sample_readings(SwitcherSources::sample());
             self.live = false;
         }
     }
@@ -215,7 +228,7 @@ impl SwitcherDesignerView {
             .get(index)?;
         match &tile.content {
             TileContent::Action(entry) => Some((row, index, entry.clone())),
-            TileContent::Slot | TileContent::App(_) => None,
+            TileContent::Slot | TileContent::App(_) | TileContent::Widget(_) => None,
         }
     }
 

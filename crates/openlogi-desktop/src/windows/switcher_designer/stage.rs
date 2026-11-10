@@ -18,8 +18,9 @@ use gpui_component::{
 };
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::switcher_layout::{
-    Fit, Geometry, MAX_ROW_HEIGHT, MAX_TILE_SPAN, Membership, Rect, Row, RowFilter, RowKind,
-    SwitcherLayout, Tile, TileContent, ViewEntry, ViewRow, Visibility, fit, logical_px,
+    Fit, Geometry, MAX_ROW_HEIGHT, MAX_TILE_SPAN, Membership, Reading, Rect, Row, RowFilter,
+    RowKind, SwitcherLayout, Tile, TileContent, ViewEntry, ViewRow, Visibility, WidgetView, fit,
+    logical_px,
 };
 use openlogi_core::switcher_rows::RowApp;
 use openlogi_ui::switcher_card::canvas_card;
@@ -123,7 +124,15 @@ fn floating_item(
             open: false,
         }),
         TileContent::Action(action) => ViewEntry::Action(action),
+        TileContent::Widget(widget) => ViewEntry::Widget(WidgetView {
+            widget,
+            reading: Reading::default(),
+        }),
         TileContent::Slot => return None,
+    };
+    let title = match &entry {
+        ViewEntry::Widget(view) => super::widget_title(&view.widget),
+        _ => SharedString::default(),
     };
     let size = logical_px(view.draft().cell.px()) * scale;
     let (origin_x, origin_y) = view.stage_origin.get();
@@ -137,6 +146,7 @@ fn floating_item(
         wide: false,
         selected: Selected::Yes,
         badge: None,
+        title,
     });
     Some(
         div()
@@ -211,7 +221,7 @@ pub(super) fn stage(
             let app = match &tile.entry {
                 ViewEntry::Window(window) => Some(window.app.id.clone()),
                 ViewEntry::App(app) => Some(app.app.id.clone()),
-                ViewEntry::Action(_) | ViewEntry::EmptySlot => None,
+                ViewEntry::Action(_) | ViewEntry::EmptySlot | ViewEntry::Widget(_) => None,
             };
             if let Some(app) = app {
                 apps.insert(key, app);
@@ -259,7 +269,7 @@ pub(super) fn stage(
             SharedString::from(format!("{title} · {only}"))
         }
     };
-    let card = canvas_card(&overlay, scale, &context_title);
+    let card = canvas_card(&overlay, scale, &context_title, &super::widget_title);
     // The stage reports where it sits on screen, so a drag from the sidebar knows
     // which cell the pointer is over.
     view.stage_scale.set(scale);

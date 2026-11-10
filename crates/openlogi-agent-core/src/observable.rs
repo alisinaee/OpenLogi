@@ -19,6 +19,7 @@
 //! generation. The lock-key indicator has its own cell for the same reason,
 //! [`LockKeyIndicator`].
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use openlogi_core::app::ForegroundApp;
@@ -33,6 +34,7 @@ use openlogi_ipc::{
 };
 use tokio::sync::watch;
 
+use crate::live::{LiveBoard, Shown};
 use crate::lock_keys::LockKeyIndicator;
 use crate::notices::NoticeBoard;
 use crate::switcher::SwitcherInputs;
@@ -46,6 +48,12 @@ pub struct ObservableState {
     /// The canvas a click-mode switcher left open, awaiting a tile click or
     /// Close. `None` while no such switcher is open.
     pinned_canvas: Mutex<Option<CanvasView>>,
+    /// The latest reading of every widget that has been on show.
+    live: LiveBoard,
+    /// The canvas on screen now and the id of its showing, for the live sampler.
+    shown_canvas: Mutex<Option<Shown>>,
+    /// The id the next showing takes.
+    next_showing: AtomicU64,
 }
 
 impl ObservableState {
@@ -96,12 +104,43 @@ impl ObservableState {
             lock_keys: LockKeyIndicator::default(),
             switcher: RwLock::default(),
             pinned_canvas: Mutex::default(),
+            live: LiveBoard::default(),
+            shown_canvas: Mutex::default(),
+            next_showing: AtomicU64::new(1),
         }
     }
 
     /// The canvas a click-mode switcher left open, if any.
     pub(crate) fn pinned_canvas(&self) -> &Mutex<Option<CanvasView>> {
         &self.pinned_canvas
+    }
+
+    /// The readings of the widgets the switcher has shown.
+    pub(crate) const fn live(&self) -> &LiveBoard {
+        &self.live
+    }
+
+    /// The canvas on screen now, with the id of its showing.
+    pub(crate) fn shown_canvas(&self) -> &Mutex<Option<Shown>> {
+        &self.shown_canvas
+    }
+
+    /// The id for a new showing.
+    pub(crate) fn next_showing(&self) -> u64 {
+        self.next_showing.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// End showing `showing` if it is still the one on show.
+    pub(crate) fn end_showing(&self, showing: u64) {
+        let mut shown = self
+            .shown_canvas
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if shown.as_ref().is_some_and(|shown| shown.showing == showing) {
+            *shown = None;
+            drop(shown);
+            self.notices.end_app_switcher();
+        }
     }
 
     /// The notices the overlay shows.

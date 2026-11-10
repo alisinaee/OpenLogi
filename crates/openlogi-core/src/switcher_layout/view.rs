@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CellSize, Presentation, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent, Visibility,
-    logical_px,
+    CellSize, Presentation, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent,
+    Visibility, Widget, WidgetView, logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -31,6 +31,8 @@ pub struct SwitcherSources {
     pub frontmost: Option<String>,
     /// The Dock's badge label per app display name.
     pub badges: BTreeMap<String, String>,
+    /// The latest reading per widget the agent has sampled.
+    pub readings: BTreeMap<Widget, Reading>,
 }
 
 impl SwitcherSources {
@@ -72,6 +74,7 @@ impl SwitcherSources {
             icons: BTreeMap::new(),
             frontmost: None,
             badges: BTreeMap::new(),
+            readings: BTreeMap::new(),
         }
     }
 }
@@ -88,6 +91,8 @@ pub enum ViewEntry {
     Action(ActionRingEntry),
     /// An automatic row's slot with nothing to fill it. Only the designer sees it.
     EmptySlot,
+    /// A live tile and what it shows now.
+    Widget(WidgetView),
 }
 
 /// One tile of a row in the view, with its rectangle.
@@ -175,6 +180,36 @@ impl CanvasView {
             let index = row.tiles.iter().position(|tile| tile.rect.contains(x, y))?;
             Some((row.id, u16::try_from(index).ok()?))
         })
+    }
+
+    /// The distinct widgets on show, in order of first appearance.
+    #[must_use]
+    pub fn widgets(&self) -> Vec<Widget> {
+        let mut out: Vec<Widget> = Vec::new();
+        for tile in self.rows.iter().flat_map(|row| &row.tiles) {
+            if let ViewEntry::Widget(view) = &tile.entry
+                && !out.contains(&view.widget)
+            {
+                out.push(view.widget.clone());
+            }
+        }
+        out
+    }
+
+    /// Patch every widget tile with its reading from `readings`. A widget with
+    /// no entry keeps what it shows. Returns whether anything changed.
+    pub fn set_readings(&mut self, readings: &BTreeMap<Widget, Reading>) -> bool {
+        let mut changed = false;
+        for tile in self.rows.iter_mut().flat_map(|row| &mut row.tiles) {
+            if let ViewEntry::Widget(view) = &mut tile.entry
+                && let Some(reading) = readings.get(&view.widget)
+                && view.reading != *reading
+            {
+                view.reading.clone_from(reading);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The entry at `cursor`, if there is one.
@@ -294,6 +329,10 @@ impl SwitcherLayout {
                         Some(ViewEntry::App(app_entry(id, sources)))
                     }
                     TileContent::Action(entry) => Some(ViewEntry::Action(entry.clone())),
+                    TileContent::Widget(widget) => Some(ViewEntry::Widget(WidgetView {
+                        widget: widget.clone(),
+                        reading: sources.readings.get(widget).cloned().unwrap_or_default(),
+                    })),
                     // The designer keeps a banned app's tile in place, so tile
                     // indices stay aligned with the stage's geometry.
                     TileContent::App(_) if scope == ViewScope::Designer => {

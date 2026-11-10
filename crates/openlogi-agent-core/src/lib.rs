@@ -18,6 +18,7 @@ mod dpi;
 pub mod event_monitor;
 pub mod flow;
 pub mod hardware;
+pub mod live;
 pub mod lock_keys;
 pub mod notices;
 pub mod observable;

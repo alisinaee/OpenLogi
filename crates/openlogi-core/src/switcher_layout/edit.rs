@@ -239,8 +239,9 @@ impl SwitcherLayout {
         })
     }
 
-    /// Place a 1×1 tile in the first free cell of a row, reading left to right
-    /// and top to bottom, and return that cell.
+    /// Place a tile at the content's default size in the first cell of a row
+    /// where it fits, reading left to right and top to bottom, and return that
+    /// cell. A tile taller than the row grows the row to fit it.
     ///
     /// # Errors
     ///
@@ -253,22 +254,29 @@ impl SwitcherLayout {
         self.transact(|layout| {
             let columns = layout.columns;
             let row = row_mut(layout, row_id)?;
-            let cell = (0..row.height)
+            let (w, h) = content.default_span();
+            let lines = row.height.max(h);
+            let cell = (0..lines)
                 .flat_map(|line| (0..columns).map(move |col| (col, line)))
                 .find(|&(col, line)| {
-                    !row.tiles.iter().any(|tile| {
-                        col >= tile.col
-                            && col < tile.col + tile.w
-                            && line >= tile.line
-                            && line < tile.line + tile.h
-                    })
+                    let candidate = Tile {
+                        col,
+                        line,
+                        w,
+                        h,
+                        content: TileContent::Slot,
+                    };
+                    u32::from(col) + u32::from(w) <= u32::from(columns)
+                        && line + h <= lines
+                        && !row.tiles.iter().any(|tile| tiles_overlap(tile, &candidate))
                 })
                 .ok_or(LayoutError::NoFreeCell)?;
+            row.height = lines;
             row.tiles.push(Tile {
                 col: cell.0,
                 line: cell.1,
-                w: 1,
-                h: 1,
+                w,
+                h,
                 content,
             });
             Ok(cell)
@@ -305,8 +313,9 @@ impl SwitcherLayout {
         })
     }
 
-    /// Drop a 1×1 tile at `(col, line)` of row `row_id`. Tiles it lands on slide
-    /// aside, as they do when a tile is resized or moved.
+    /// Drop a tile at the content's default size at `(col, line)` of row
+    /// `row_id`, kept inside the columns. Tiles it lands on slide aside, as
+    /// they do when a tile is resized or moved.
     ///
     /// # Errors
     ///
@@ -320,11 +329,12 @@ impl SwitcherLayout {
         self.transact(|layout| {
             let columns = layout.columns;
             let row = row_mut(layout, row_id)?;
+            let (w, h) = content.default_span();
             row.tiles.push(Tile {
-                col,
+                col: col.min(columns.saturating_sub(w)),
                 line,
-                w: 1,
-                h: 1,
+                w,
+                h,
                 content,
             });
             let anchor = row.tiles.len() - 1;

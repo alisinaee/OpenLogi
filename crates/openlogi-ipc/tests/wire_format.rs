@@ -556,7 +556,7 @@ fn switcher_canvas() {
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),
-        "00000000000000",
+        "0000000000000000",
     );
 }
 

@@ -19,10 +19,10 @@ use gpui::{
     prelude::FluentBuilder as _, px, white,
 };
 use openlogi_core::switcher_layout::{
-    CanvasView, Presentation, RowKind, ViewEntry, ViewRow, fit, fit_fill, logical_px,
+    CanvasView, Presentation, RowKind, ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius};
+use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius, widget_title_key};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
@@ -97,7 +97,7 @@ impl Render for Panel {
                     .when(full && interactive, |card| {
                         card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     })
-                    .child(canvas_card(&self.view, self.scale, &row_title))
+                    .child(canvas_card(&self.view, self.scale, &row_title, &widget_title))
                     .children(layers),
             )
             // A fixed id: the fade runs once per window, not on in-place updates.
@@ -203,6 +203,18 @@ fn row_title(row: &ViewRow) -> SharedString {
         RowKind::List => return SharedString::from(row.name.clone()),
     };
     SharedString::from(rust_i18n::t!(key).into_owned())
+}
+
+/// The title of a widget tile in the overlay's language; a script widget
+/// shows its own.
+fn widget_title(widget: &Widget) -> SharedString {
+    match widget_title_key(widget) {
+        Some(key) => SharedString::from(rust_i18n::t!(key).into_owned()),
+        None => match widget {
+            Widget::Script(script) => SharedString::from(script.title.clone()),
+            _ => SharedString::default(),
+        },
+    }
 }
 
 fn open_windows(cx: &App) -> Vec<WindowHandle<Panel>> {

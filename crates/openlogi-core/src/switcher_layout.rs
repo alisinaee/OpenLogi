@@ -15,6 +15,7 @@ use crate::switcher_rows::{SwitcherRow, SwitcherRowRules};
 mod edit;
 mod templates;
 mod view;
+mod widget;
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub use view::{
     COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, SwitcherSources, ViewEntry, ViewRow,
     ViewScope, ViewTile, fit, fit_fill,
 };
+pub use widget::{ClockStyle, Freshness, Reading, ScriptWidget, Widget, WidgetView};
 
 /// Fewest columns an overlay may have.
 pub const MIN_COLUMNS: u8 = 4;
@@ -183,6 +185,20 @@ pub enum TileContent {
     App(String),
     /// A shortcut, script or other action the Actions Ring accepts.
     Action(ActionRingEntry),
+    /// A live tile. Only list rows hold one.
+    Widget(Widget),
+}
+
+impl TileContent {
+    /// The size in cells a new tile of this content is placed at: 1×1, except
+    /// a widget, which takes [`Widget::default_span`].
+    #[must_use]
+    pub const fn default_span(&self) -> (u8, u8) {
+        match self {
+            Self::Widget(widget) => widget.default_span(),
+            Self::Slot | Self::App(_) | Self::Action(_) => (1, 1),
+        }
+    }
 }
 
 /// A tile: its position and size in cells inside its row, and what it holds.
@@ -364,6 +380,9 @@ pub enum LayoutError {
     /// Pushed tiles have no room left, even with the row at its tallest.
     #[error("no room for the tiles in this row")]
     NoRoom,
+    /// A script widget has no command, or runs outside `2..=3600` seconds.
+    #[error("script widget needs a command and 2 to 3600 seconds between runs")]
+    Script,
 }
 
 /// Logical-pixel rectangle, top-left origin.
@@ -610,6 +629,7 @@ impl SwitcherLayout {
                 match (row.kind.is_automatic(), &tile.content) {
                     (true, TileContent::Slot)
                     | (false, TileContent::App(_) | TileContent::Action(_)) => {}
+                    (false, TileContent::Widget(widget)) => validate_widget(widget)?,
                     (true, _) => return Err(LayoutError::ItemInAutomaticRow),
                     (false, TileContent::Slot) => return Err(LayoutError::SlotInList),
                 }
@@ -731,4 +751,18 @@ fn tile_rect(body: Rect, cell: u32, gap: u32, tile: &Tile) -> Rect {
         w: span(u32::from(tile.w), cell, gap),
         h: span(u32::from(tile.h), cell, gap),
     }
+}
+
+/// Check the parts of a widget the type cannot: a script's command, interval
+/// and title.
+fn validate_widget(widget: &Widget) -> Result<(), LayoutError> {
+    if let Widget::Script(script) = widget {
+        if script.command.trim().is_empty() || !(2..=3600).contains(&script.every_s) {
+            return Err(LayoutError::Script);
+        }
+        if script.title.chars().count() > MAX_NAME_CHARS {
+            return Err(LayoutError::NameLength);
+        }
+    }
+    Ok(())
 }
