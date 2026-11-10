@@ -403,6 +403,28 @@ pub struct SwitcherLayout {
     /// Where the pointer starts when the switcher opens.
     #[serde(default, skip_serializing_if = "StartOn::is_default")]
     pub start: StartOn,
+    /// How a full-screen card is scaled.
+    #[serde(default, skip_serializing_if = "FullScale::is_default")]
+    pub full_scale: FullScale,
+}
+
+/// How a full-screen card is scaled on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullScale {
+    /// Scaled up to fill as much of the screen as the 80% cap allows.
+    Fill,
+    /// Never larger than its own size; only the backdrop covers the screen.
+    #[default]
+    Natural,
+}
+
+impl FullScale {
+    /// Whether this is the default, so the setting is left out of the file.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::Natural)
+    }
 }
 
 /// Where the pointer starts when a switcher opens.
@@ -901,6 +923,7 @@ impl SwitcherLayout {
             ],
             presentation: Presentation::Card,
             start: StartOn::Previous,
+            full_scale: FullScale::Natural,
         }
     }
 

@@ -20,8 +20,8 @@ use gpui::{
     prelude::FluentBuilder as _, px, white,
 };
 use openlogi_core::switcher_layout::{
-    CLOSE_INSET, CLOSE_SIZE, CanvasView, Presentation, RowKind, ViewEntry, ViewRow, Widget, fit,
-    fit_fill, logical_px,
+    CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Presentation, RowKind, ViewEntry, ViewRow,
+    Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius, widget_title_key};
@@ -344,7 +344,14 @@ fn frame_in(view: &CanvasView, usable: Size<Pixels>) -> (f32, Size<Pixels>) {
             let scale = fit(view.w, view.h, usable_w, usable_h).scale;
             (scale, window_size(view, scale))
         }
-        Presentation::FullScreen => (fit_fill(view.w, view.h, usable_w, usable_h).scale, usable),
+        Presentation::FullScreen => {
+            let scale = match view.full_scale {
+                FullScale::Fill => fit_fill(view.w, view.h, usable_w, usable_h).scale,
+                // Never larger than the layout's own size; `fit` caps at 1.
+                FullScale::Natural => fit(view.w, view.h, usable_w, usable_h).scale,
+            };
+            (scale, usable)
+        }
     }
 }
 
@@ -584,5 +591,15 @@ mod tests {
         cx.simulate_event(turn);
         cx.run_until_parked();
         assert!(sent.try_recv().is_err(), "one flick is one page");
+    }
+
+    #[test]
+    fn a_natural_full_screen_card_is_never_enlarged() {
+        let mut view = sample_view(Presentation::FullScreen);
+        view.full_scale = FullScale::Natural;
+        let usable = Size::new(px(4000.0), px(3000.0));
+        let (scale, frame) = frame_in(&view, usable);
+        assert!(scale <= 1.0 + f32::EPSILON, "natural keeps its own size at most");
+        assert_eq!(frame, usable, "the window still covers the screen");
     }
 }

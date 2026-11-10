@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CellSize, Presentation, Reading, Rect, Row, RowFilter, RowKind, StartOn, SwitcherLayout,
+    CellSize, FullScale, Presentation, Reading, Rect, Row, RowFilter, RowKind, StartOn, SwitcherLayout,
     TileContent, Visibility, Widget, WidgetView, WindowsMode, logical_px,
 };
 use crate::app::ForegroundApp;
@@ -157,6 +157,8 @@ pub struct CanvasView {
     pub tabs: Vec<Rect>,
     /// The selected page tab, when the pointer is on one. Then `cursor` is `None`.
     pub tab_cursor: Option<u8>,
+    /// How a full-screen card is scaled. Read by the overlay only.
+    pub full_scale: FullScale,
 }
 
 /// What the pointer is on: a tile of a row or a page tab.
@@ -405,6 +407,7 @@ impl SwitcherLayout {
             page,
             tabs: geometry.tabs,
             tab_cursor: None,
+            full_scale: self.full_scale,
         }
     }
 

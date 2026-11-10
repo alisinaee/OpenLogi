@@ -163,6 +163,7 @@ impl SwitcherPort for NoSwitcherOverlay {
             page: 0,
             tabs: Vec::new(),
             tab_cursor: None,
+            full_scale: openlogi_core::switcher_layout::FullScale::Natural,
         }
     }
 
