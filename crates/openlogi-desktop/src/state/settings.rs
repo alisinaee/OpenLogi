@@ -479,20 +479,6 @@ impl AppState {
         self.persist_and_reload("desktop switcher size setting");
         StateEvent::SettingsChanged.into()
     }
-    /// Store the app switcher layout the editor made. A layout that fails
-    /// validation, or one equal to the stored one, writes nothing.
-    pub fn commit_switcher_layout(
-        &mut self,
-        layout: openlogi_core::switcher_layout::SwitcherLayout,
-    ) -> StateEvents {
-        if layout.validate().is_err() || self.config.app_settings.app_switcher_layout == layout {
-            return StateEvent::SettingsChanged.into();
-        }
-        self.config
-            .edit(|config| config.app_settings.app_switcher_layout = layout);
-        self.persist_and_reload("app switcher layout setting");
-        StateEvent::SettingsChanged.into()
-    }
     /// Toggle macOS acceleration of the smoothed wheel and persist it. The
     /// agent reads the new value on config reload. An already-set value
     /// writes nothing and is still reported; disk failures restore the

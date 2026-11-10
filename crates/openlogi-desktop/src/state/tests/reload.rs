@@ -197,7 +197,7 @@ fn switcher_layout_is_persisted_and_reloads_only_when_changed() {
     layout
         .set_cell(openlogi_core::switcher_layout::CellSize::L)
         .expect("a bigger cell fits");
-    let events = state.commit_switcher_layout(layout.clone());
+    let events = state.commit_switcher_pages(layout.clone(), Vec::new());
     assert_eq!(events, [StateEvent::SettingsChanged]);
     assert_eq!(state.app_settings().app_switcher_layout, layout);
     assert_eq!(
@@ -212,7 +212,7 @@ fn switcher_layout_is_persisted_and_reloads_only_when_changed() {
         Ok(crate::services::ipc::Command::ReloadConfig(_))
     ));
 
-    let _ = state.commit_switcher_layout(layout.clone());
+    let _ = state.commit_switcher_pages(layout.clone(), Vec::new());
     assert!(
         receiver.try_recv().is_err(),
         "an unchanged layout must not reload"
@@ -220,7 +220,7 @@ fn switcher_layout_is_persisted_and_reloads_only_when_changed() {
 
     let mut broken = layout.clone();
     broken.columns = 2;
-    let _ = state.commit_switcher_layout(broken);
+    let _ = state.commit_switcher_pages(broken, Vec::new());
     assert_eq!(
         state.app_settings().app_switcher_layout,
         layout,

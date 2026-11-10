@@ -4,7 +4,7 @@
 //!
 //! Every edit goes through [`DesignerModel::apply`], which runs the core's
 //! transactional edit operations, and each successful edit is saved at once
-//! through [`AppState::commit_switcher_layout`], so the real overlay follows.
+//! through [`AppState::commit_switcher_pages`], so the real overlay follows.
 
 mod model;
 mod pages;
