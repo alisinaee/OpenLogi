@@ -675,3 +675,143 @@ fn distance_sq(rect: Rect, x: u32, y: u32) -> u64 {
     let (dx, dy) = (axis(x, rect.x, rect.w), axis(y, rect.y, rect.h));
     dx * dx + dy * dy
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::ForegroundApp;
+    use crate::switcher_rows::SwitcherWindow;
+
+    fn window(id: u32, app_id: &str) -> SwitcherWindow {
+        SwitcherWindow {
+            id,
+            pid: 1,
+            app: ForegroundApp::unnamed(app_id.to_owned()),
+            title: String::new(),
+        }
+    }
+
+    fn sources(windows: &[(u32, &str)]) -> SwitcherSources {
+        SwitcherSources {
+            windows: windows.iter().map(|&(id, app)| window(id, app)).collect(),
+            ..SwitcherSources::default()
+        }
+    }
+
+    /// The windows-row entries of `view`, as window ids.
+    fn window_ids(view: &CanvasView) -> Vec<u32> {
+        view.rows
+            .iter()
+            .find(|row| row.kind == RowKind::Windows)
+            .map(|row| {
+                row.tiles
+                    .iter()
+                    .filter_map(|tile| match &tile.entry {
+                        ViewEntry::Window(window) => Some(window.id),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn windows_row_shows_one_tile_per_window_in_order() {
+        let layout = SwitcherLayout::default_layout();
+        let view = layout.view(&sources(&[(7, "a.app"), (3, "b.app")]));
+        assert_eq!(window_ids(&view), vec![7, 3]);
+    }
+
+    #[test]
+    fn never_show_removes_an_app_from_every_row() {
+        let mut layout = SwitcherLayout::default_layout();
+        layout.never_show = vec!["a.app".to_owned()];
+        let view = layout.view(&sources(&[(7, "a.app"), (3, "b.app")]));
+        assert_eq!(window_ids(&view), vec![3]);
+    }
+
+    #[test]
+    fn block_removes_an_app_from_an_automatic_row_only() {
+        let mut layout = SwitcherLayout::default_layout();
+        let windows_row = layout
+            .rows
+            .iter_mut()
+            .find(|row| row.kind == RowKind::Windows)
+            .expect("default layout has a windows row");
+        windows_row.block = vec!["a.app".to_owned()];
+        let view = layout.view(&sources(&[(7, "a.app"), (3, "b.app")]));
+        assert_eq!(window_ids(&view), vec![3]);
+    }
+
+    #[test]
+    fn a_row_tied_to_an_app_shows_only_while_that_app_is_in_front() {
+        let mut layout = SwitcherLayout::default_layout();
+        let row = layout
+            .rows
+            .iter_mut()
+            .find(|row| row.kind == RowKind::List)
+            .expect("default layout has a list row");
+        row.when = vec!["com.example.edit".to_owned()];
+        let mut src = sources(&[]);
+        src.frontmost = Some("com.example.other".to_owned());
+        let hidden = layout.view(&src);
+        assert!(hidden.rows.iter().all(|row| row.kind != RowKind::List));
+
+        src.frontmost = Some("com.example.edit".to_owned());
+        let shown = layout.view(&src);
+        assert!(shown.rows.iter().any(|row| row.kind == RowKind::List));
+    }
+
+    #[test]
+    fn a_widget_tile_copies_its_reading_from_the_sources() {
+        let mut layout = SwitcherLayout::default_layout();
+        layout
+            .place_first_free(2, TileContent::Widget(Widget::Cpu))
+            .expect("the pinned row has room");
+        let mut src = sources(&[]);
+        src.readings.insert(
+            Widget::Cpu,
+            Reading {
+                primary: "37%".to_owned(),
+                ..Reading::default()
+            },
+        );
+        let view = layout.view(&src);
+        let entry = view
+            .rows
+            .iter()
+            .flat_map(|row| row.tiles.iter())
+            .find_map(|tile| match &tile.entry {
+                ViewEntry::Widget(widget) => Some(widget.reading.primary.clone()),
+                _ => None,
+            });
+        assert_eq!(entry.as_deref(), Some("37%"));
+    }
+
+    #[test]
+    fn badges_are_copied_into_the_view() {
+        let layout = SwitcherLayout::default_layout();
+        let mut src = sources(&[]);
+        src.badges.insert("Mail".to_owned(), "3".to_owned());
+        assert_eq!(
+            layout.view(&src).badges.get("Mail").map(String::as_str),
+            Some("3")
+        );
+    }
+
+    #[test]
+    fn set_readings_reports_whether_anything_changed() {
+        let mut layout = SwitcherLayout::default_layout();
+        layout
+            .place_first_free(2, TileContent::Widget(Widget::Cpu))
+            .expect("the pinned row has room");
+        let mut view = layout.view(&sources(&[]));
+        let reading = Reading {
+            primary: "12%".to_owned(),
+            ..Reading::default()
+        };
+        let readings = BTreeMap::from([(Widget::Cpu, reading)]);
+        assert!(view.set_readings(&readings), "a new reading is a change");
+        assert!(!view.set_readings(&readings), "the same reading is not");
+    }
+}

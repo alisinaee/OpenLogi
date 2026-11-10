@@ -124,3 +124,44 @@ pub struct WidgetView {
     /// What it shows now.
     pub reading: Reading,
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn each_widget_refreshes_at_its_own_rate() {
+        assert_eq!(Widget::Clock(ClockStyle::H24).interval(), Duration::from_secs(1));
+        assert_eq!(Widget::Cpu.interval(), Duration::from_secs(2));
+        assert_eq!(Widget::Memory.interval(), Duration::from_secs(2));
+        assert_eq!(Widget::Storage.interval(), Duration::from_secs(60));
+        assert_eq!(Widget::DeviceBattery.interval(), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_script_widget_refreshes_at_its_own_interval() {
+        let script = Widget::Script(ScriptWidget {
+            command: "date".to_owned(),
+            every_s: 17,
+            title: "Date".to_owned(),
+            on_choose: String::new(),
+        });
+        assert_eq!(script.interval(), Duration::from_secs(17));
+    }
+
+    #[test]
+    fn every_widget_takes_one_cell() {
+        assert_eq!(Widget::NowPlaying.default_span(), (1, 1));
+        assert_eq!(Widget::Storage.default_span(), (1, 1));
+    }
+
+    #[test]
+    fn an_unavailable_reading_has_no_value() {
+        let reading = Reading::unavailable();
+        assert_eq!(reading.freshness, Freshness::Unavailable);
+        assert!(reading.primary.is_empty());
+        assert_eq!(reading.percent, None);
+    }
+}
