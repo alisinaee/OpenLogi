@@ -13,6 +13,7 @@ use openlogi_core::switcher_layout::{
     CanvasView, CellSize, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent, ViewEntry,
     Visibility, Widget,
 };
+use openlogi_core::brand::is_openlogi_foreground_id;
 use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow};
 
 use crate::live::{Shown, start_sampler};
@@ -417,7 +418,10 @@ fn admitted_windows(
     mut windows: Vec<SwitcherWindow>,
     rules: &SwitcherRowRules,
 ) -> Vec<SwitcherWindow> {
-    windows.retain(|window| rules.admits(SwitcherRow::Windows, &window.app.id));
+    windows.retain(|window| {
+        !is_openlogi_foreground_id(&window.app.id)
+            && rules.admits(SwitcherRow::Windows, &window.app.id)
+    });
     windows
 }
 
@@ -462,6 +466,7 @@ mod tests {
 
     use openlogi_core::app::ForegroundApp;
     use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
+    use openlogi_core::brand::{AGENT_ID, APP_ID};
     use openlogi_core::switcher_layout::{
         CanvasView, SwitcherLayout, SwitcherSources, ViewEntry, Widget, WidgetView,
     };
@@ -643,5 +648,25 @@ mod tests {
             .iter()
             .map(|id| (*id).to_owned());
         assert_eq!(missing_icons(wanted, &have), vec!["a.app", "c.app"]);
+    }
+
+    #[test]
+    fn openlogi_own_windows_are_never_offered() {
+        let window = |id: u32, app: &str| SwitcherWindow {
+            id,
+            pid: 1,
+            app: ForegroundApp::unnamed(app.to_owned()),
+            title: String::new(),
+        };
+        let windows = vec![
+            window(1, APP_ID),
+            window(2, AGENT_ID),
+            window(3, "com.apple.Safari"),
+        ];
+        let kept: Vec<u32> = admitted_windows(windows, &SwitcherRowRules::default())
+            .iter()
+            .map(|window| window.id)
+            .collect();
+        assert_eq!(kept, vec![3]);
     }
 }

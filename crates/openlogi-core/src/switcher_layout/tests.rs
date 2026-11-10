@@ -100,6 +100,7 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
                 locked: false,
             }],
             locked: false,
+            windows: WindowsMode::PerApp,
         }],
         ..SwitcherLayout::default_layout()
     };

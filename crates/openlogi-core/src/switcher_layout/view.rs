@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     CellSize, Presentation, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, TileContent,
-    Visibility, Widget, WidgetView, logical_px,
+    Visibility, Widget, WidgetView, WindowsMode, logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -442,13 +442,22 @@ impl SwitcherLayout {
                 .collect();
         }
         let mut entries: Vec<ViewEntry> = match row.kind {
-            RowKind::Windows => sources
-                .windows
-                .iter()
-                .filter(|window| allowed(&window.app.id))
-                .cloned()
-                .map(ViewEntry::Window)
-                .collect(),
+            RowKind::Windows => {
+                let mut seen = std::collections::BTreeSet::new();
+                sources
+                    .windows
+                    .iter()
+                    .filter(|window| allowed(&window.app.id))
+                    // Windows are listed front-most first, so the first one of an
+                    // app is its front-most window.
+                    .filter(|window| match row.windows {
+                        WindowsMode::PerWindow => true,
+                        WindowsMode::PerApp => seen.insert(window.app.id.as_str()),
+                    })
+                    .cloned()
+                    .map(ViewEntry::Window)
+                    .collect()
+            }
             RowKind::Recent => sources
                 .rows
                 .recent
@@ -813,5 +822,24 @@ mod tests {
         let readings = BTreeMap::from([(Widget::Cpu, reading)]);
         assert!(view.set_readings(&readings), "a new reading is a change");
         assert!(!view.set_readings(&readings), "the same reading is not");
+    }
+
+    #[test]
+    fn per_app_lists_an_app_once_at_its_front_most_window() {
+        let layout = SwitcherLayout::default_layout();
+        let src = sources(&[(7, "a.app"), (3, "b.app"), (9, "a.app")]);
+        assert_eq!(window_ids(&layout.view(&src)), vec![7, 3]);
+    }
+
+    #[test]
+    fn per_window_lists_every_window() {
+        let mut layout = SwitcherLayout::default_layout();
+        for row in &mut layout.rows {
+            if row.kind == RowKind::Windows {
+                row.windows = WindowsMode::PerWindow;
+            }
+        }
+        let src = sources(&[(7, "a.app"), (3, "b.app"), (9, "a.app")]);
+        assert_eq!(window_ids(&layout.view(&src)), vec![7, 3, 9]);
     }
 }

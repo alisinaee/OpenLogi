@@ -23,7 +23,8 @@ fn window_page_view(ids: &[u32], pages: &[String], page: u8) -> CanvasView {
         .map(|&id| SwitcherWindow {
             id,
             pid: 1,
-            app: ForegroundApp::unnamed("a".to_owned()),
+            // One app per window: the Windows row lists one tile per app by default.
+            app: ForegroundApp::unnamed(format!("app.{id}")),
             title: String::new(),
         })
         .collect();

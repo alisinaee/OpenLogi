@@ -282,6 +282,28 @@ pub struct Row {
     /// A locked row holds every tile in it fixed, as if each were locked.
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
+    /// `Windows` rows only: one tile per app, or one per window.
+    #[serde(default, skip_serializing_if = "WindowsMode::is_default")]
+    pub windows: WindowsMode,
+}
+
+/// How the `Windows` row lists the open windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowsMode {
+    /// One tile per app, at the app's front-most window, as Cmd-Tab lists them.
+    #[default]
+    PerApp,
+    /// One tile per window.
+    PerWindow,
+}
+
+impl WindowsMode {
+    /// Whether this is the default, so the setting is left out of the file.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::PerApp)
+    }
 }
 
 const fn default_fill() -> bool {
@@ -313,6 +335,7 @@ impl Row {
             tiles: Vec::new(),
             when: Vec::new(),
             locked: false,
+            windows: WindowsMode::PerApp,
         }
     }
 
@@ -329,6 +352,7 @@ impl Row {
             tiles: Vec::new(),
             when: Vec::new(),
             locked: false,
+            windows: WindowsMode::PerApp,
         }
     }
 }
