@@ -11,18 +11,23 @@
 //! only then does it take a click target over each tile and a Close button.
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _, StatefulInteractiveElement as _, prelude::FluentBuilder as _,
-    IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString, Size, Styled, Window,
-    WindowHandle, div, hsla, px, white,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString,
+    Size, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, hsla,
+    prelude::FluentBuilder as _, px, white,
 };
 use openlogi_core::switcher_layout::{CanvasView, RowKind, ViewEntry, ViewRow, fit, logical_px};
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius};
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
 use crate::ipc::OverlayCommand;
 use crate::platform::NoticePlacement;
+
+/// How long the card takes to fade in when its window opens.
+const OPEN_FADE: Duration = Duration::from_millis(120);
 
 /// Take the switcher out of the agent's notices. Returns the newest canvas on
 /// show, if any, and the other notices.
@@ -68,6 +73,12 @@ impl Render for Panel {
                     .h(size.height)
                     .child(canvas_card(&self.view, self.scale, &row_title))
                     .children(layers),
+            )
+            // A fixed id: the fade runs once per window, not on in-place updates.
+            .with_animation(
+                "app-switcher-open",
+                Animation::new(OPEN_FADE),
+                Styled::opacity,
             )
     }
 }

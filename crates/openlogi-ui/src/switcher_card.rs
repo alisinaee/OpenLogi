@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    img, px,
+    img, prelude::FluentBuilder as _, px, svg,
 };
+use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{CanvasView, ViewEntry, ViewRow, Visibility, logical_px};
 
 /// The card's fill, shared so the designer draws the same surface.
@@ -19,7 +20,7 @@ pub const CARD: Hsla = Hsla {
     h: 0.0,
     s: 0.0,
     l: 0.11,
-    a: 0.94,
+    a: 0.96,
 };
 /// The card's outline.
 const BORDER: Hsla = Hsla {
@@ -70,6 +71,13 @@ const TEXT: Hsla = Hsla {
     l: 0.92,
     a: 1.0,
 };
+/// The white glyph an action tile draws.
+const GLYPH: Hsla = Hsla {
+    h: 0.0,
+    s: 0.0,
+    l: 0.92,
+    a: 1.0,
+};
 /// Muted hues for the letter a tile falls back to when it has no icon.
 const LETTER_HUES: [f32; 8] = [0.02, 0.09, 0.33, 0.47, 0.58, 0.67, 0.78, 0.92];
 
@@ -108,8 +116,22 @@ fn letter_hue(name: &str) -> f32 {
     LETTER_HUES[sum % LETTER_HUES.len()]
 }
 
-/// The label text and icon path a tile shows.
-fn describe(entry: &ViewEntry, icons: &BTreeMap<String, String>) -> (String, Option<String>, bool) {
+/// What a tile shows: its name, its icon, and whether it is dimmed or dotted.
+struct Described {
+    /// The label text.
+    name: String,
+    /// The rendered app icon file, if the entry is an app or window with one.
+    icon: Option<String>,
+    /// Whether the tile is drawn at full opacity.
+    lit: bool,
+    /// Whether the running-app dot is drawn.
+    running: bool,
+    /// The bundled SVG glyph of an action tile.
+    glyph: Option<&'static str>,
+}
+
+/// The label text and icon a tile shows.
+fn describe(entry: &ViewEntry, icons: &BTreeMap<String, String>) -> Described {
     match entry {
         ViewEntry::Window(window) => {
             let name = if window.title.is_empty() {
@@ -117,19 +139,87 @@ fn describe(entry: &ViewEntry, icons: &BTreeMap<String, String>) -> (String, Opt
             } else {
                 window.title.clone()
             };
-            (name, icons.get(&window.app.id).cloned(), true)
+            Described {
+                name,
+                icon: icons.get(&window.app.id).cloned(),
+                lit: true,
+                running: false,
+                glyph: None,
+            }
         }
-        ViewEntry::App(app) => (
-            app.app.display_name.clone(),
-            icons.get(&app.app.id).cloned(),
-            app.open,
-        ),
-        ViewEntry::Action(action) => (
-            action.custom_label().unwrap_or_default().to_owned(),
-            None,
-            true,
-        ),
-        ViewEntry::EmptySlot => (String::new(), None, false),
+        ViewEntry::App(app) => Described {
+            name: app.app.display_name.clone(),
+            icon: icons.get(&app.app.id).cloned(),
+            lit: app.open,
+            running: app.open,
+            glyph: None,
+        },
+        ViewEntry::Action(action) => Described {
+            name: action.custom_label().unwrap_or_default().to_owned(),
+            icon: None,
+            lit: true,
+            running: false,
+            glyph: Some(
+                action
+                    .custom_icon()
+                    .unwrap_or_else(|| ActionRingIcon::for_action(action.action()))
+                    .asset_path(),
+            ),
+        },
+        ViewEntry::EmptySlot => Described {
+            name: String::new(),
+            icon: None,
+            lit: false,
+            running: false,
+            glyph: None,
+        },
+    }
+}
+
+/// The icon of a tile `icon_px` wide: an action's glyph, an app's icon file, or
+/// the first letter of `name` on a tinted square without either.
+fn icon_element(
+    glyph: Option<&'static str>,
+    icon: Option<String>,
+    name: &str,
+    icon_px: f32,
+) -> AnyElement {
+    if let Some(path) = glyph {
+        svg()
+            .path(path)
+            .size(px(icon_px))
+            .text_color(GLYPH)
+            .into_any_element()
+    } else if let Some(path) = icon {
+        img(std::path::PathBuf::from(path))
+            .w(px(icon_px))
+            .h(px(icon_px))
+            .into_any_element()
+    } else {
+        let letter = name
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_default();
+        let tint = Hsla {
+            h: letter_hue(name),
+            s: 0.35,
+            l: 0.45,
+            a: 1.0,
+        };
+        div()
+            .w(px(icon_px))
+            .h(px(icon_px))
+            .rounded(px(icon_px * 0.25))
+            .bg(tint)
+            .flex()
+            .items_center()
+            .justify_center()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(TEXT)
+            .text_size(px(icon_px * 0.5))
+            .child(letter)
+            .into_any_element()
     }
 }
 
@@ -149,39 +239,15 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
             .border_color(gpui::white().opacity(0.08))
             .into_any_element();
     }
-    let (name, icon, running) = describe(face.entry, face.icons);
+    let Described {
+        name,
+        icon,
+        lit,
+        running,
+        glyph,
+    } = describe(face.entry, face.icons);
     let icon_px = (side * 0.55).clamp(4.0, 64.0 * face.scale);
-    let icon_el = if let Some(path) = icon {
-        img(std::path::PathBuf::from(path))
-            .w(px(icon_px))
-            .h(px(icon_px))
-            .into_any_element()
-    } else {
-        let letter = name
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_default();
-        let tint = Hsla {
-            h: letter_hue(&name),
-            s: 0.35,
-            l: 0.45,
-            a: 1.0,
-        };
-        div()
-            .w(px(icon_px))
-            .h(px(icon_px))
-            .rounded(px(icon_px * 0.25))
-            .bg(tint)
-            .flex()
-            .items_center()
-            .justify_center()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(TEXT)
-            .text_size(px(icon_px * 0.5))
-            .child(letter)
-            .into_any_element()
-    };
+    let icon_el = icon_element(glyph, icon, &name, icon_px);
     let fill = match face.entry {
         ViewEntry::Action(_) => ACTION,
         ViewEntry::Window(_) | ViewEntry::App(_) | ViewEntry::EmptySlot => TILE,
@@ -209,8 +275,26 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
             fill
         })
         .bg(fill)
-        .opacity(if running { 1.0 } else { 0.55 })
+        .opacity(if lit { 1.0 } else { 0.8 })
+        .relative()
         .child(icon_el);
+    if running {
+        root = root.child(
+            div()
+                .absolute()
+                .bottom(px(1.0 * face.scale))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .size(px((4.0 * face.scale).max(1.0)))
+                        .rounded_full()
+                        .bg(SELECTED),
+                ),
+        );
+    }
     if face.labels && face.h >= 40.0 * face.scale {
         root = root.child(
             div()
@@ -218,6 +302,9 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
                 .truncate()
                 .text_size(px(label_px))
                 .text_color(TEXT)
+                .when(face.selected == Selected::Yes, |label| {
+                    label.font_weight(FontWeight::SEMIBOLD)
+                })
                 .child(SharedString::from(name)),
         );
     }
@@ -288,6 +375,16 @@ pub fn canvas_card(
         .border_1()
         .border_color(BORDER)
         .shadow_lg()
+        .child(
+            // A 1 px highlight along the top edge, inset past the corner curves.
+            div()
+                .absolute()
+                .top_0()
+                .left(px(18.0 * scale))
+                .right(px(18.0 * scale))
+                .h(px(1.0))
+                .bg(gpui::white().opacity(0.06)),
+        )
         .children(children)
 }
 
