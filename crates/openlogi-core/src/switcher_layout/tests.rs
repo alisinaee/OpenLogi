@@ -97,7 +97,9 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
                 w: 2,
                 h: 1,
                 content: TileContent::Slot,
+                locked: false,
             }],
+            locked: false,
         }],
         ..SwitcherLayout::default_layout()
     };
@@ -122,6 +124,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             w: 1,
             h: 1,
             content: TileContent::Slot,
+            locked: false,
         },
         Tile {
             col: 0,
@@ -129,6 +132,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             w: 1,
             h: 1,
             content: TileContent::Slot,
+            locked: false,
         },
     ];
     let view = layout.view(&sources_with_windows(&["com.a", "com.b", "com.c"]));
@@ -474,7 +478,7 @@ fn moving_a_tile_onto_another_pushes_it_aside() {
 }
 
 #[test]
-fn dropping_a_tile_on_a_filled_cell_pushes_it_aside() {
+fn dropping_on_a_filled_cell_takes_the_next_free_one_and_moves_nothing() {
     let mut layout = SwitcherLayout::default_layout();
     layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
     layout
@@ -487,9 +491,9 @@ fn dropping_a_tile_on_a_filled_cell_pushes_it_aside() {
             .find(|tile| tile.content == app(id))
             .expect("kept")
     };
-    assert_eq!((at("com.b").col, at("com.b").line), (0, 0));
-    assert_eq!((at("com.a").col, at("com.a").line), (1, 0));
-    assert!(layout.validate().is_ok());
+    assert_eq!((at("com.a").col, at("com.a").line), (0, 0));
+    assert_eq!((at("com.b").col, at("com.b").line), (1, 0));
+    assert_eq!(layout.validate(), Ok(()));
 }
 
 #[test]
@@ -691,6 +695,7 @@ fn widgets_belong_in_list_rows_only() {
         w: 1,
         h: 1,
         content: TileContent::Widget(Widget::Cpu),
+        locked: false,
     });
     assert_eq!(layout.validate(), Err(LayoutError::ItemInAutomaticRow));
 }
@@ -710,6 +715,7 @@ fn a_script_widget_needs_a_command_and_a_sane_interval() {
                 title: "t".to_owned(),
                 on_choose: String::new(),
             })),
+            locked: false,
         });
         layout.validate()
     };
@@ -729,26 +735,161 @@ fn widget_intervals_are_fixed_per_kind() {
 }
 
 #[test]
-fn a_widget_is_placed_at_its_default_size_and_grows_the_row() {
+fn a_widget_is_placed_one_by_one_and_pushes_nothing() {
     let mut layout = SwitcherLayout::default_layout();
-    assert_eq!(layout.rows[1].height, 1);
     layout
         .place_first_free(2, TileContent::Widget(Widget::Cpu))
         .expect("fits");
-    assert_eq!(layout.rows[1].height, 2);
-    assert_eq!(
-        (layout.rows[1].tiles[0].w, layout.rows[1].tiles[0].h),
-        (2, 2)
-    );
     layout
         .place_first_free(2, TileContent::Widget(Widget::Network))
         .expect("fits");
-    let network = &layout.rows[1].tiles[1];
-    assert_eq!((network.col, network.w, network.h), (2, 2, 1));
+    assert_eq!(layout.rows[1].height, 1);
+    for tile in &layout.rows[1].tiles {
+        assert_eq!((tile.w, tile.h), (1, 1));
+    }
+    let before = layout.rows[1].tiles.clone();
     layout
         .drop_tile(2, (0, 0), TileContent::Widget(Widget::Memory))
-        .expect("pushes the others aside");
+        .expect("lands in a free cell");
+    let row = &layout.rows[1];
+    assert_eq!(row.tiles[..2], before[..]);
+    let dropped = &row.tiles[2];
+    assert_eq!(
+        (dropped.col, dropped.line, dropped.w, dropped.h),
+        (2, 0, 1, 1)
+    );
     assert_eq!(layout.validate(), Ok(()));
+}
+
+#[test]
+fn a_drop_into_a_full_row_adds_a_line_then_reports_no_free_cell() {
+    let mut layout = SwitcherLayout::default_layout();
+    let columns = usize::from(layout.columns);
+    for _ in 0..columns {
+        layout.drop_tile(2, (0, 0), app("com.z")).expect("fits");
+    }
+    assert_eq!(layout.rows[1].height, 1);
+    layout.drop_tile(2, (0, 0), app("com.y")).expect("new line");
+    assert_eq!(layout.rows[1].height, 2);
+    assert_eq!(
+        layout.rows[1].tiles.last().map(|t| (t.col, t.line)),
+        Some((0, 1))
+    );
+    while layout.rows[1].height < MAX_ROW_HEIGHT
+        || layout.rows[1].tiles.len() < columns * usize::from(MAX_ROW_HEIGHT)
+    {
+        if layout.drop_tile(2, (0, 0), app("com.x")).is_err() {
+            break;
+        }
+    }
+    let before = layout.clone();
+    assert_eq!(
+        layout.drop_tile(2, (0, 0), app("com.w")),
+        Err(LayoutError::NoFreeCell)
+    );
+    assert_eq!(layout, before);
+}
+
+fn locked_layout() -> SwitcherLayout {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    layout.place(2, (3, 0), (1, 1), app("com.b")).expect("fits");
+    layout.set_tile_locked(2, 0, true).expect("locks");
+    layout
+}
+
+#[test]
+fn a_locked_tile_never_moves_under_reflow() {
+    let mut layout = locked_layout();
+    layout
+        .resize_tile(2, 1, 2, 1)
+        .expect("the unlocked tile resizes");
+    assert_eq!(
+        (layout.rows[1].tiles[0].col, layout.rows[1].tiles[0].line),
+        (0, 0)
+    );
+    let before = layout.clone();
+    assert_eq!(layout.resize_tile(2, 0, 2, 1), Err(LayoutError::Locked));
+    assert_eq!(layout.remove_tile(2, 0), Err(LayoutError::Locked));
+    assert_eq!(layout, before);
+}
+
+#[test]
+fn landing_on_a_locked_tile_is_refused() {
+    let mut layout = locked_layout();
+    assert_eq!(layout.move_tile(2, 1, 2, (0, 0)), Err(LayoutError::Locked));
+    assert_eq!(layout.move_tile(2, 0, 2, (5, 0)), Err(LayoutError::Locked));
+    assert_eq!(
+        layout.drop_tile(2, (0, 0), app("com.c")),
+        Err(LayoutError::Locked)
+    );
+    assert_eq!(layout.set_columns(4), Ok(()));
+    layout.set_tile_locked(2, 1, true).expect("locks");
+    assert_eq!(layout.set_columns(3), Err(LayoutError::Locked));
+}
+
+#[test]
+fn a_locked_row_holds_all_its_tiles() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    layout.set_row_locked(2, true).expect("locks");
+    assert_eq!(layout.remove_tile(2, 0), Err(LayoutError::Locked));
+    assert_eq!(layout.move_tile(2, 0, 2, (1, 0)), Err(LayoutError::Locked));
+    assert_eq!(layout.insert_line(2, 0), Err(LayoutError::Locked));
+}
+
+#[test]
+fn locked_false_is_left_out_of_the_stored_layout() {
+    let mut layout = locked_layout();
+    let body = toml::to_string(&layout).expect("serializes");
+    assert_eq!(body.matches("locked").count(), 1);
+    layout.set_tile_locked(2, 0, false).expect("unlocks");
+    assert!(
+        !toml::to_string(&layout)
+            .expect("serializes")
+            .contains("locked")
+    );
+    let back: SwitcherLayout = toml::from_str(&body).expect("parses");
+    assert!(back.rows[1].tiles[0].locked);
+}
+
+#[test]
+fn inserting_a_line_shifts_tiles_down() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    layout.insert_line(2, 1).expect("appends a line");
+    layout.place(2, (0, 1), (1, 1), app("com.b")).expect("fits");
+    layout.insert_line(2, 1).expect("inserts");
+    assert_eq!(layout.rows[1].height, 3);
+    assert_eq!(
+        (layout.rows[1].tiles[0].line, layout.rows[1].tiles[1].line),
+        (0, 2)
+    );
+    assert_eq!(layout.insert_line(2, 9), Err(LayoutError::UnknownLine));
+}
+
+#[test]
+fn removing_a_non_empty_line_is_refused() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.a")).expect("fits");
+    assert_eq!(layout.remove_line(2, 0), Err(LayoutError::LineNotEmpty));
+    layout.insert_line(2, 1).expect("adds");
+    assert_eq!(layout.remove_line(2, 0), Err(LayoutError::LineNotEmpty));
+    assert_eq!(layout.remove_line(2, 1), Ok(()));
+    assert_eq!(layout.remove_line(2, 5), Err(LayoutError::UnknownLine));
+}
+
+#[test]
+fn removing_an_empty_line_shifts_tiles_up() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.insert_line(2, 0).expect("adds");
+    layout.insert_line(2, 0).expect("adds");
+    layout.place(2, (0, 2), (1, 1), app("com.a")).expect("fits");
+    layout.remove_line(2, 0).expect("removes the empty line");
+    assert_eq!(
+        (layout.rows[1].height, layout.rows[1].tiles[0].line),
+        (2, 1)
+    );
 }
 
 fn page(name: &str) -> SwitcherPage {

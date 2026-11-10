@@ -199,7 +199,7 @@ pub enum TileContent {
 
 impl TileContent {
     /// The size in cells a new tile of this content is placed at: 1×1, except
-    /// a widget, which takes [`Widget::default_span`].
+    /// a widget, which takes [`Widget::default_span`] (also 1×1).
     #[must_use]
     pub const fn default_span(&self) -> (u8, u8) {
         match self {
@@ -222,6 +222,18 @@ pub struct Tile {
     pub h: u8,
     /// What the tile holds.
     pub content: TileContent,
+    /// A locked tile never moves, resizes or goes away until it is unlocked.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+}
+
+/// Serde helper: omit a `false` flag from the stored config.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// One row of the overlay.
@@ -251,6 +263,9 @@ pub struct Row {
     /// otherwise the row shows only while one of these apps is in front.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
+    /// A locked row holds every tile in it fixed, as if each were locked.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
 }
 
 const fn default_fill() -> bool {
@@ -281,6 +296,7 @@ impl Row {
             block: Vec::new(),
             tiles: Vec::new(),
             when: Vec::new(),
+            locked: false,
         }
     }
 
@@ -296,6 +312,7 @@ impl Row {
             block: Vec::new(),
             tiles: Vec::new(),
             when: Vec::new(),
+            locked: false,
         }
     }
 }
@@ -382,6 +399,15 @@ pub enum LayoutError {
     /// A list title is empty or longer than [`MAX_NAME_CHARS`].
     #[error("list title must have 1 to 32 characters")]
     NameLength,
+    /// The edit would move, resize, remove or cover a locked tile.
+    #[error("a locked tile is in the way")]
+    Locked,
+    /// The line index is outside the row.
+    #[error("no such line")]
+    UnknownLine,
+    /// A tile covers the line, so it cannot be removed.
+    #[error("the line still holds a tile")]
+    LineNotEmpty,
     /// No free cell is left in the row.
     #[error("no free cell in this row")]
     NoFreeCell,
@@ -600,6 +626,7 @@ impl SwitcherLayout {
                             w: 1,
                             h: 1,
                             content: TileContent::Slot,
+                            locked: false,
                         });
                     }
                 }
@@ -770,6 +797,7 @@ impl SwitcherLayout {
                         w: 1,
                         h: 1,
                         content: TileContent::App(id.clone()),
+                        locked: false,
                     })
                 })
                 .collect();

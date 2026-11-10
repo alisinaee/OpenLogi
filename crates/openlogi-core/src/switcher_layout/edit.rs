@@ -38,6 +38,15 @@ impl SwitcherLayout {
     /// Fails when the count is out of range or a tile would fall outside.
     pub fn set_columns(&mut self, columns: u8) -> Result<(), LayoutError> {
         self.transact(|layout| {
+            let cut = layout.rows.iter().any(|row| {
+                row.tiles.iter().any(|tile| {
+                    is_fixed(row, tile)
+                        && u32::from(tile.col) + u32::from(tile.w) > u32::from(columns)
+                })
+            });
+            if cut {
+                return Err(LayoutError::Locked);
+            }
             layout.columns = columns;
             Ok(())
         })
@@ -234,6 +243,7 @@ impl SwitcherLayout {
                 w,
                 h,
                 content,
+                locked: false,
             });
             Ok(())
         })
@@ -265,6 +275,7 @@ impl SwitcherLayout {
                         w,
                         h,
                         content: TileContent::Slot,
+                        locked: false,
                     };
                     u32::from(col) + u32::from(w) <= u32::from(columns)
                         && line + h <= lines
@@ -278,6 +289,7 @@ impl SwitcherLayout {
                 w,
                 h,
                 content,
+                locked: false,
             });
             Ok(cell)
         })
@@ -298,8 +310,10 @@ impl SwitcherLayout {
     ) -> Result<(), LayoutError> {
         self.transact(|layout| {
             let source = row_index(layout, from_row)?;
-            if index >= layout.rows[source].tiles.len() {
-                return Err(LayoutError::UnknownTile);
+            let from = &layout.rows[source];
+            let moving = from.tiles.get(index).ok_or(LayoutError::UnknownTile)?;
+            if is_fixed(from, moving) {
+                return Err(LayoutError::Locked);
             }
             let mut tile = layout.rows[source].tiles.remove(index);
             tile.col = col;
@@ -313,13 +327,15 @@ impl SwitcherLayout {
         })
     }
 
-    /// Drop a tile at the content's default size at `(col, line)` of row
-    /// `row_id`, kept inside the columns. Tiles it lands on slide aside, as
-    /// they do when a tile is resized or moved.
+    /// Drop a tile at the content's default size into the first free cell at
+    /// or after `(col, line)` of row `row_id`, in reading order. No other tile
+    /// moves. When the rest of the row is full the row gains one line, up to
+    /// the tallest row allowed.
     ///
     /// # Errors
     ///
-    /// Fails when the row is unknown, or the content does not fit the row.
+    /// Fails when the row is unknown, the target cell holds a locked tile, or
+    /// no free cell is left ([`LayoutError::NoFreeCell`]).
     pub fn drop_tile(
         &mut self,
         row_id: u16,
@@ -330,15 +346,40 @@ impl SwitcherLayout {
             let columns = layout.columns;
             let row = row_mut(layout, row_id)?;
             let (w, h) = content.default_span();
-            row.tiles.push(Tile {
-                col: col.min(columns.saturating_sub(w)),
+            let col = col.min(columns.saturating_sub(w));
+            let probe = Tile {
+                col,
                 line,
                 w,
                 h,
+                content: TileContent::Slot,
+                locked: false,
+            };
+            if row
+                .tiles
+                .iter()
+                .any(|tile| is_fixed(row, tile) && tiles_overlap(tile, &probe))
+            {
+                return Err(LayoutError::Locked);
+            }
+            let find = |row: &Row| first_free_from(row, columns, (col, line), (w, h));
+            let cell = match find(row) {
+                Some(cell) => cell,
+                None if row.height < MAX_ROW_HEIGHT => {
+                    row.height += 1;
+                    find(row).ok_or(LayoutError::NoFreeCell)?
+                }
+                None => return Err(LayoutError::NoFreeCell),
+            };
+            row.tiles.push(Tile {
+                col: cell.0,
+                line: cell.1,
+                w,
+                h,
                 content,
+                locked: false,
             });
-            let anchor = row.tiles.len() - 1;
-            reflow(row, columns, anchor)
+            Ok(())
         })
     }
 
@@ -357,7 +398,11 @@ impl SwitcherLayout {
         self.transact(|layout| {
             let columns = layout.columns;
             let row = row_mut(layout, row_id)?;
+            let locked = row.locked;
             let tile = row.tiles.get_mut(index).ok_or(LayoutError::UnknownTile)?;
+            if locked || tile.locked {
+                return Err(LayoutError::Locked);
+            }
             tile.w = w;
             tile.h = h;
             reflow(row, columns, index)
@@ -372,8 +417,9 @@ impl SwitcherLayout {
     pub fn remove_tile(&mut self, row_id: u16, index: usize) -> Result<(), LayoutError> {
         self.transact(|layout| {
             let row = row_mut(layout, row_id)?;
-            if index >= row.tiles.len() {
-                return Err(LayoutError::UnknownTile);
+            let tile = row.tiles.get(index).ok_or(LayoutError::UnknownTile)?;
+            if is_fixed(row, tile) {
+                return Err(LayoutError::Locked);
             }
             row.tiles.remove(index);
             Ok(())
@@ -393,6 +439,106 @@ impl SwitcherLayout {
     ) -> Result<(), LayoutError> {
         self.transact(|layout| {
             tile_mut(layout, row_id, index)?.content = content;
+            Ok(())
+        })
+    }
+
+    /// Lock or unlock the tile at `index` of row `row_id`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row or tile is unknown.
+    pub fn set_tile_locked(
+        &mut self,
+        row_id: u16,
+        index: usize,
+        locked: bool,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            tile_mut(layout, row_id, index)?.locked = locked;
+            Ok(())
+        })
+    }
+
+    /// Lock or unlock a row. Every tile of a locked row stays fixed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id`.
+    pub fn set_row_locked(&mut self, id: u16, locked: bool) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, id)?.locked = locked;
+            Ok(())
+        })
+    }
+
+    /// Add an empty line to a row at `at_line`, `0..=height`. Tiles on or
+    /// below it move down one line, and a tile that spans it grows by one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row is unknown, `at_line` is past the end, the row is
+    /// already as tall as allowed, or a tile the change would shift is locked.
+    pub fn insert_line(&mut self, row_id: u16, at_line: u8) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, row_id)?;
+            if at_line > row.height {
+                return Err(LayoutError::UnknownLine);
+            }
+            if row.height >= MAX_ROW_HEIGHT {
+                return Err(LayoutError::RowHeight);
+            }
+            let row_locked = row.locked;
+            for tile in &mut row.tiles {
+                if tile.line >= at_line {
+                    if row_locked || tile.locked {
+                        return Err(LayoutError::Locked);
+                    }
+                    tile.line += 1;
+                } else if tile.line + tile.h > at_line {
+                    if row_locked || tile.locked {
+                        return Err(LayoutError::Locked);
+                    }
+                    tile.h += 1;
+                }
+            }
+            row.height += 1;
+            Ok(())
+        })
+    }
+
+    /// Remove an empty line from a row. Tiles below it move up one line.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row is unknown, `line` is outside it, a tile covers the
+    /// line, the row would drop below one line, or a tile that would move is locked.
+    pub fn remove_line(&mut self, row_id: u16, line: u8) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, row_id)?;
+            if line >= row.height {
+                return Err(LayoutError::UnknownLine);
+            }
+            if row
+                .tiles
+                .iter()
+                .any(|tile| tile.line <= line && line < tile.line + tile.h)
+            {
+                return Err(LayoutError::LineNotEmpty);
+            }
+            if row.height <= 1 {
+                return Err(LayoutError::RowHeight);
+            }
+            let row_locked = row.locked;
+            for tile in &mut row.tiles {
+                if tile.line > line {
+                    if row_locked || tile.locked {
+                        return Err(LayoutError::Locked);
+                    }
+                    tile.line -= 1;
+                }
+            }
+            row.height -= 1;
             Ok(())
         })
     }
@@ -429,6 +575,37 @@ impl SwitcherLayout {
             Ok(())
         })
     }
+}
+
+/// Whether `tile` must stay where it is: it is locked, or so is its `row`.
+fn is_fixed(row: &Row, tile: &Tile) -> bool {
+    row.locked || tile.locked
+}
+
+/// The first cell at or after `from` (`(col, line)`), in reading order, where
+/// a `(w, h)` tile fits among the row's tiles inside its current height.
+fn first_free_from(
+    row: &Row,
+    columns: u8,
+    (from_col, from_line): (u8, u8),
+    (w, h): (u8, u8),
+) -> Option<(u8, u8)> {
+    (0..row.height)
+        .flat_map(|line| (0..columns).map(move |col| (col, line)))
+        .filter(|&(col, line)| (line, col) >= (from_line, from_col))
+        .find(|&(col, line)| {
+            let candidate = Tile {
+                col,
+                line,
+                w,
+                h,
+                content: TileContent::Slot,
+                locked: false,
+            };
+            u32::from(col) + u32::from(w) <= u32::from(columns)
+                && u32::from(line) + u32::from(h) <= u32::from(row.height)
+                && !row.tiles.iter().any(|tile| tiles_overlap(tile, &candidate))
+        })
 }
 
 /// The position of row `id`.
@@ -470,6 +647,8 @@ fn set_member(list: &mut Vec<String>, app: &str, membership: Membership) {
 /// stays put. Tiles that now overlap it, and tiles after it in reading order,
 /// slide to the next free spot in reading order and may wrap to a new line. The
 /// row grows to hold them, up to [`MAX_ROW_HEIGHT`](super::MAX_ROW_HEIGHT).
+/// Locked tiles, and every tile of a locked row, never slide: landing on one
+/// fails with [`LayoutError::Locked`].
 /// Only positions change; `row.tiles` keeps its order, so indices stay valid.
 fn reflow(row: &mut Row, columns: u8, anchor: usize) -> Result<(), LayoutError> {
     let span = |tile: &Tile| (tile.line, tile.col);
@@ -480,6 +659,8 @@ fn reflow(row: &mut Row, columns: u8, anchor: usize) -> Result<(), LayoutError> 
     for (index, tile) in row.tiles.iter().enumerate() {
         if index == anchor || !tiles_overlap(tile, &anchor_tile) {
             fixed.push(tile.clone());
+        } else if is_fixed(row, tile) {
+            return Err(LayoutError::Locked);
         } else {
             moving.push((index, tile.clone()));
         }

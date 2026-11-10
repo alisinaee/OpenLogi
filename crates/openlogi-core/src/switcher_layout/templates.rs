@@ -77,6 +77,7 @@ fn status_row() -> Row {
         w: 2,
         h: 2,
         content: TileContent::Widget(widget),
+        locked: false,
     })
     .collect();
     row

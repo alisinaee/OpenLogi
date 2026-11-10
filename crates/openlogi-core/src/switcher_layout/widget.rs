@@ -29,14 +29,11 @@ pub enum Widget {
 }
 
 impl Widget {
-    /// The size in cells a widget tile is placed at from the designer: 2×2,
-    /// and 2×1 for the network speed, which has no room for a bar.
+    /// The size in cells a widget tile is placed at from the designer: 1×1.
+    /// Widgets never push other tiles; the user resizes one afterwards.
     #[must_use]
     pub const fn default_span(&self) -> (u8, u8) {
-        match self {
-            Self::Network => (2, 1),
-            _ => (2, 2),
-        }
+        (1, 1)
     }
 
     /// How often a showing canvas refreshes this widget. The one owner of
