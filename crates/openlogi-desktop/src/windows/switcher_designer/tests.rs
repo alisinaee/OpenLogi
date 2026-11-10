@@ -408,3 +408,48 @@ fn loading_pages_then_undo_restores_the_previous_pages() {
     assert!(model.redo());
     assert_eq!(model.page_names().len(), 1);
 }
+
+mod render {
+    use gpui::{AppContext as _, TestAppContext};
+    use gpui_component::{Theme, ThemeMode};
+    use openlogi_core::config::Config;
+
+    use super::super::{SidebarTab, SwitcherDesignerView};
+    use crate::services::assets::AssetResolver;
+    use crate::state::{AppState, Sources};
+    use crate::ui::theme;
+
+    #[gpui::test]
+    fn the_designer_opens_with_sample_sources_and_draws_every_sidebar_tab(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        cx.update(theme::register_builtin_themes);
+        cx.update(|cx| {
+            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let resolver = AssetResolver::new();
+            let state = cx.new(|_| {
+                AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands))
+            });
+            AppState::set_global(state, cx);
+        });
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |designer, _| {
+            assert!(!designer.live, "no agent: the sample stands in");
+        });
+        for tab in [
+            SidebarTab::Apps,
+            SidebarTab::Actions,
+            SidebarTab::Widgets,
+            SidebarTab::Inspector,
+        ] {
+            view.update(cx, |designer, cx| {
+                designer.tab = tab;
+                cx.notify();
+            });
+            cx.update(|window, cx| {
+                Theme::change(ThemeMode::Dark, Some(window), cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+    }
+}

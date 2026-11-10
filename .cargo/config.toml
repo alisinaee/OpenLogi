@@ -29,6 +29,11 @@ runner = ".cargo/run-macos.sh"
 # above. An exported CLIPPY_CONF_DIR still takes precedence.
 [env]
 CLIPPY_CONF_DIR = { value = ".cargo", relative = true }
+# GPUI renders windows deep enough to overflow Rust's default 2 MiB thread
+# stack, which aborts the whole test binary. Test threads take their stack
+# size from this variable; 64 MiB is reserved lazily, so it costs nothing
+# until used.
+RUST_MIN_STACK = "67108864"
 
 [alias]
 xtask = "run -p xtask --"

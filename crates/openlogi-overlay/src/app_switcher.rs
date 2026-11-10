@@ -374,9 +374,11 @@ pub(crate) fn present(
 
 #[cfg(test)]
 mod tests {
+    use gpui::{Modifiers, Point, TestAppContext, VisualTestContext, point};
     use openlogi_core::switcher_layout::{
         MAX_USABLE_SHARE, Presentation, SwitcherLayout, SwitcherSources,
     };
+    use tokio::sync::mpsc::{self, UnboundedReceiver};
 
     use super::*;
 
@@ -413,5 +415,91 @@ mod tests {
         let usable = Size::new(px(1440.0), px(900.0));
         let (_, size) = frame_in(&view, usable);
         assert_eq!(size, usable);
+    }
+
+    fn panel(view: CanvasView, commands: UnboundedSender<OverlayCommand>) -> Panel {
+        Panel {
+            view,
+            scale: 1.0,
+            frame: Size {
+                width: px(0.0),
+                height: px(0.0),
+            },
+            commands,
+            hovered: None,
+        }
+    }
+
+    /// Open a click-mode panel in a window sized to its card, so card points
+    /// are window points.
+    fn open(
+        cx: &mut TestAppContext,
+        view: CanvasView,
+    ) -> (WindowHandle<Panel>, UnboundedReceiver<OverlayCommand>) {
+        let (commands, received) = mpsc::unbounded_channel();
+        let size = window_size(&view, 1.0);
+        let handle = cx.add_window(move |_, _| {
+            let mut panel = panel(view, commands);
+            panel.frame = size;
+            panel
+        });
+        VisualTestContext::from_window(handle.into(), cx).simulate_resize(size);
+        (handle, received)
+    }
+
+    fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+        cx.run_until_parked();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn clicking_a_tile_picks_its_row_and_slot(cx: &mut TestAppContext) {
+        let view = sample_view(Presentation::Card);
+        let row = view
+            .rows
+            .iter()
+            .find(|row| !row.tiles.is_empty())
+            .expect("the sample view has a tile");
+        let (row_id, rect) = (row.id, row.tiles[0].rect);
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let centre = point(
+            px(logical_px(rect.x + rect.w / 2)),
+            px(logical_px(rect.y + rect.h / 2)),
+        );
+        click(&mut cx, centre);
+        assert!(matches!(
+            sent.try_recv(),
+            Ok(OverlayCommand::PickSwitcherTile { row, slot: 0 }) if row == row_id
+        ));
+    }
+
+    #[gpui::test]
+    fn the_close_button_sends_close(cx: &mut TestAppContext) {
+        let view = sample_view(Presentation::Card);
+        let width = logical_px(view.w);
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        // The button sits 10 px in from the top-right corner and is 26 px wide.
+        click(&mut cx, point(px(width - 23.0), px(23.0)));
+        assert!(matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)));
+    }
+
+    #[gpui::test]
+    fn clicking_a_tab_sends_its_page(cx: &mut TestAppContext) {
+        let view = sample_view(Presentation::Card);
+        let tab = view.tabs[1];
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let centre = point(
+            px(logical_px(tab.x + tab.w / 2)),
+            px(logical_px(tab.y + tab.h / 2)),
+        );
+        click(&mut cx, centre);
+        assert!(matches!(
+            sent.try_recv(),
+            Ok(OverlayCommand::SwitcherPage { page: 1 })
+        ));
     }
 }
