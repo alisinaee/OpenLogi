@@ -52,7 +52,7 @@ pub trait SwitcherPort: Send + Sync {
     fn activate(&self, target: &SwitcherTarget);
 
     /// Open a click-mode switcher: show the canvas and keep it open until a
-    /// tile is clicked or it is closed.
+    /// tile is clicked or it is closed. Called while one is open, it closes it.
     fn pin(&self);
 
     /// The tile at `slot` of row `row` was clicked on the pinned canvas. Takes
@@ -255,13 +255,21 @@ impl SwitcherPort for ObservableSwitcher {
     }
 
     fn pin(&self) {
-        let mut view = self.snapshot();
-        view.interactive = true;
-        *self
+        let mut pinned = self
             .observable
             .pinned_canvas()
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(view.clone());
+            .unwrap_or_else(PoisonError::into_inner);
+        // A second tap while the canvas is open closes it.
+        if pinned.take().is_some() {
+            drop(pinned);
+            self.hide();
+            return;
+        }
+        let mut view = self.snapshot();
+        view.interactive = true;
+        *pinned = Some(view.clone());
+        drop(pinned);
         self.show(&view);
     }
 

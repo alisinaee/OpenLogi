@@ -265,7 +265,8 @@ impl HeldAppSwitchers {
     }
 
     /// A click-mode tap: open the switcher and leave it open, so a tile click
-    /// or its Close button ends it. Releasing the press does not end it.
+    /// or its Close button ends it, and so does another tap. Releasing the
+    /// press does not end it.
     pub(super) fn pin(&self) {
         self.port.pin();
     }
