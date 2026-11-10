@@ -256,6 +256,9 @@ impl DesignerModel {
             return Err(error);
         }
         if self.pages != before {
+            if self.pages.current != before.current {
+                self.selection = Selection::None;
+            }
             self.record(before);
         }
         Ok(())
@@ -309,8 +312,9 @@ impl DesignerModel {
         let Some(previous) = self.history.pop() else {
             return false;
         };
+        let shown = self.pages.current;
         self.future.push(mem::replace(&mut self.pages, previous));
-        self.clamp_selection();
+        self.reselect_after_step(shown);
         true
     }
 
@@ -319,9 +323,19 @@ impl DesignerModel {
         let Some(next) = self.future.pop() else {
             return false;
         };
+        let shown = self.pages.current;
         self.history.push(mem::replace(&mut self.pages, next));
-        self.clamp_selection();
+        self.reselect_after_step(shown);
         true
+    }
+
+    /// After undo or redo: forget the selection when another page is now shown,
+    /// else drop it only when its row or tile is gone.
+    fn reselect_after_step(&mut self, shown_before: usize) {
+        if self.pages.current != shown_before {
+            self.selection = Selection::None;
+        }
+        self.clamp_selection();
     }
 
     /// Drop the selection when it names a row or tile the draft no longer has.

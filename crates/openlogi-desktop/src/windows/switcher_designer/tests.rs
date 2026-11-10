@@ -372,3 +372,39 @@ fn loading_an_invalid_profile_changes_nothing() {
     assert_eq!(model.stored(), before);
     assert!(!model.can_undo());
 }
+
+#[test]
+fn add_duplicate_and_load_are_each_one_undo_step() {
+    let mut model = model();
+    let first = model.stored();
+    model.add_page("Two".to_owned()).expect("adds");
+    let with_two = model.stored();
+    model.duplicate_page(1, "Copy".to_owned()).expect("copies");
+    assert_eq!(model.page_names().len(), 3);
+    assert_eq!(model.current_page(), 2);
+    assert!(model.undo());
+    assert_eq!(model.stored(), with_two);
+    assert_eq!(model.page_names().len(), 2);
+    assert_eq!(model.current_page(), 1);
+    assert!(model.undo());
+    assert_eq!(model.stored(), first);
+    assert_eq!(model.current_page(), 0);
+    assert!(!model.can_undo());
+}
+
+#[test]
+fn loading_pages_then_undo_restores_the_previous_pages() {
+    let mut model = model();
+    model.add_page("Two".to_owned()).expect("adds");
+    let before = model.stored();
+    let mut loaded = SwitcherLayout::default_layout();
+    loaded.set_cell(CellSize::L).expect("fits");
+    model.load_pages(loaded.clone(), Vec::new()).expect("loads");
+    assert_eq!(model.page_names().len(), 1);
+    assert_eq!(model.draft(), &loaded);
+    assert!(model.undo());
+    assert_eq!(model.stored(), before);
+    assert_eq!(model.page_names().len(), 2);
+    assert!(model.redo());
+    assert_eq!(model.page_names().len(), 1);
+}

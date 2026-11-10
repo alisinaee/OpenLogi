@@ -496,7 +496,7 @@ fn app_row(
         .when(placed, |row| {
             row.child(
                 Icon::empty()
-                    .path("icons/check.svg")
+                    .path("action-icons/check.svg")
                     .size(px(12.0))
                     .text_color(pal.text_muted),
             )
@@ -931,7 +931,7 @@ fn overlay_inspector(
                     Button::new(ElementId::Name(format!("unban-{id}").into()))
                         .small()
                         .ghost()
-                        .icon(super::stage::lucide("icons/x.svg"))
+                        .icon(super::stage::lucide("action-icons/x.svg"))
                         .tooltip(tr!("switcher_designer.remove").to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let _ = this.edit(cx, |layout| {

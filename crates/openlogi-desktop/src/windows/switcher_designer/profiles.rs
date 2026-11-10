@@ -23,7 +23,7 @@ use crate::state::AppState;
 use crate::ui::components::{control_button, control_input, save_cancel_footer};
 use crate::ui::theme;
 
-const PROFILES_ICON: &str = "icons/bookmark.svg";
+const PROFILES_ICON: &str = "action-icons/bookmark.svg";
 /// Widest a profile's name grows in the menu before it is cut short, in px.
 const NAME_MAX_W: f32 = 200.0;
 

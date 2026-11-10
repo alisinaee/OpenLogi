@@ -42,9 +42,9 @@ const SIDEBAR_W: f32 = 320.0;
 const TILE_SIZES: [(u8, u8); 6] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 2)];
 
 /// The lock glyph, from the lucide set the asset source bundles.
-const LOCK_ICON: &str = "icons/lock.svg";
-pub(super) const PLUS_ICON: &str = "icons/plus.svg";
-pub(super) const MINUS_ICON: &str = "icons/minus.svg";
+const LOCK_ICON: &str = "action-icons/lock.svg";
+pub(super) const PLUS_ICON: &str = "action-icons/plus.svg";
+pub(super) const MINUS_ICON: &str = "action-icons/minus.svg";
 
 /// A lucide glyph from the bundled set, by asset path.
 pub(super) fn lucide(path: &'static str) -> Icon {
@@ -468,6 +468,9 @@ fn title_layers(
     };
     let row_info = RowInfo::of(row);
     let enabled = row.enabled;
+    // The band sets its own text colour, which the lock glyph inherits; without
+    // it the glyph took no visible colour on the stage.
+    let muted = theme::palette(cx).text_muted;
     out.push(
         h_flex()
             .id(gpui::ElementId::Name(format!("row-title-{row_id}").into()))
@@ -477,6 +480,7 @@ fn title_layers(
             .w(px(at(title.w)))
             .h(px(at(title.h)))
             .cursor_pointer()
+            .text_color(muted)
             .when(selection == Selection::Row(row_id), |this| {
                 this.text_color(theme::accent())
             })
@@ -571,7 +575,12 @@ fn row_layers(
         }
         layers.extend(title_layers(row, rows.title, selection, &weak, scale, cx));
         if row.locked {
-            layers.push(locked_border(rows.title, body, scale, pal.border));
+            layers.push(locked_border(
+                rows.title,
+                body,
+                scale,
+                pal.text_muted.opacity(0.7),
+            ));
         }
         layers.push(body_hit(row, body, layout, scale, stage_origin, &weak, cx));
         // Every tile gets a hit area: a row's own tiles edit on drag and have a
@@ -650,7 +659,10 @@ fn slot_hit(
             cx.listener(move |this, _, _, cx| this.select(Selection::Row(row_id), cx)),
         );
     match app {
+        // `occlude` keeps the row body's hit layer below from also seeing the
+        // right-click, which would open its menu on top of this one.
         Some(app) => hit
+            .occlude()
             .context_menu(item_menu(weak, row_id, app))
             .into_any_element(),
         None => hit.into_any_element(),
@@ -845,6 +857,10 @@ fn tile_hit(
                 this.cursor_pointer()
             }
         })
+        // Blocks the row body's hit layer below: every context menu opens on
+        // the right-click of each hitbox under the pointer, so without this the
+        // row menu opened after the tile menu.
+        .occlude()
         .border_2()
         .rounded(px(10.0 * scale.max(0.5)))
         .border_color(if hit.selected {

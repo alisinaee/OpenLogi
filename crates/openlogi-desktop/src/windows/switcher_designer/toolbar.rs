@@ -28,11 +28,11 @@ use crate::ui::theme::{self, SelectableStyle as _};
 /// Window width under which the toolbar drops its words for icons, in px.
 const NARROW_W: f32 = 1100.0;
 
-const UNDO_ICON: &str = "icons/undo-2.svg";
-const REDO_ICON: &str = "icons/redo-2.svg";
-const RESET_ICON: &str = "icons/rotate-ccw.svg";
-const TEMPLATES_ICON: &str = "icons/layout-template.svg";
-const VIEW_ICON: &str = "icons/sliders-horizontal.svg";
+const UNDO_ICON: &str = "action-icons/undo-2.svg";
+const REDO_ICON: &str = "action-icons/redo-2.svg";
+const RESET_ICON: &str = "action-icons/rotate-ccw.svg";
+const TEMPLATES_ICON: &str = "action-icons/layout-template.svg";
+const VIEW_ICON: &str = "action-icons/sliders-horizontal.svg";
 
 /// The toolbar element.
 pub(super) fn toolbar(
