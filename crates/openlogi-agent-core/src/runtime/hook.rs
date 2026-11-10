@@ -7,7 +7,7 @@ mod chord;
 mod diverted;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::mpsc;
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -232,10 +232,11 @@ thread_local! {
     static ECHOED_PRESSES: RefCell<HashSet<ButtonId>> = RefCell::new(HashSet::new());
     /// Pending first button of a left+right chord, and the swallowed second.
     static CHORD: RefCell<ChordTracker> = RefCell::new(ChordTracker::default());
-    /// Function keys whose held action owns an accepted lifecycle. Repeated
-    /// key-down events are auto-repeat, not replacement presses; their first
-    /// matching key-up ends the lifecycle.
-    static HELD_KEYS: RefCell<HashSet<u16>> = RefCell::new(HashSet::new());
+    /// Matched keys whose key-down was suppressed, mapped to whether the action
+    /// is held (owns a lifecycle that its key-up must end). Repeated key-downs
+    /// are auto-repeat, so they neither refire nor pass through; the first
+    /// matching key-up releases the entry and is suppressed too.
+    static HELD_KEYS: RefCell<HashMap<u16, bool>> = RefCell::new(HashMap::new());
 }
 
 /// Whether a button event's physical source may be remapped/suppressed.
@@ -612,15 +613,17 @@ fn handle_key(
         modifiers,
     } = event;
     if !pressed {
-        return HELD_KEYS.with_borrow_mut(|keys| {
-            if keys.remove(&keycode) {
-                queued_event_disposition(dispatcher.try_hook_key_up(keycode))
-            } else {
-                EventDisposition::PassThrough
+        return HELD_KEYS.with_borrow_mut(|keys| match keys.remove(&keycode) {
+            Some(held) => {
+                if held {
+                    dispatcher.try_hook_key_up(keycode);
+                }
+                EventDisposition::Suppress
             }
+            None => EventDisposition::PassThrough,
         });
     }
-    if HELD_KEYS.with_borrow(|keys| keys.contains(&keycode)) {
+    if HELD_KEYS.with_borrow(|keys| keys.contains_key(&keycode)) {
         return EventDisposition::Suppress;
     }
     let trigger = KeyTrigger { keycode, modifiers };
@@ -633,17 +636,17 @@ fn handle_key(
     };
 
     let action_target = capture_target();
-    let queued = if action.is_held() {
-        let queued = dispatcher.try_hook_key_down(keycode, &action, action_target);
-        if queued {
-            HELD_KEYS.with_borrow_mut(|keys| {
-                keys.insert(keycode);
-            });
-        }
-        queued
+    let held = action.is_held();
+    let queued = if held {
+        dispatcher.try_hook_key_down(keycode, &action, action_target)
     } else {
         try_queue_action(action_tx, action, action_target, PressControl::Key(keycode))
     };
+    if queued {
+        HELD_KEYS.with_borrow_mut(|keys| {
+            keys.insert(keycode, held);
+        });
+    }
     queued_event_disposition(queued)
 }
 
@@ -703,7 +706,7 @@ pub fn start(
                 MouseEvent::CaptureInterrupted => {
                     HOLD.with_borrow_mut(HoldState::cancel);
                     CHORD.with_borrow_mut(ChordTracker::cancel);
-                    HELD_KEYS.with_borrow_mut(HashSet::clear);
+                    HELD_KEYS.with_borrow_mut(HashMap::clear);
                     dispatcher.cancel_hook_thread_buttons();
                     scroll.cancel_hooks();
                     EventDisposition::PassThrough

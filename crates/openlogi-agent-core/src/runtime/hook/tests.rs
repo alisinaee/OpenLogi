@@ -3,7 +3,8 @@
 use super::*;
 use crate::runtime::FocusBinding;
 use openlogi_core::binding::{GESTURE_SWIPE_THRESHOLD, LongPressBinding};
-use openlogi_core::config::{KeyModifiers, MouseChord};
+use openlogi_core::config::{FunctionKey, KeyModifiers, KeyTrigger, MouseChord};
+use openlogi_hook::KeyEvent;
 
 fn token(id: u64, button: ButtonId) -> PressToken {
     PressToken::hook_for_test(id, button)
@@ -1275,4 +1276,79 @@ fn a_non_primary_button_is_not_a_chord_participant() {
         ),
         None
     );
+}
+
+fn key_bindings(trigger: KeyTrigger, action: Action) -> SharedKeyboardBindings {
+    Arc::new(RwLock::new(BTreeMap::from([(trigger, action)])))
+}
+
+/// A bound key fires its action once: the down, its auto-repeats and its up are
+/// suppressed; an unrelated key passes through.
+#[test]
+fn a_bound_key_fires_once_and_suppresses_its_repeats_and_up() {
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    let keycode = FunctionKey::F13.keycode();
+    let trigger = KeyTrigger {
+        keycode,
+        modifiers: KeyModifiers::default(),
+    };
+    let bindings = key_bindings(trigger, Action::PreviousDesktop);
+    let (tx, queued) = mpsc::sync_channel(8);
+    let key = |keycode, pressed| KeyEvent {
+        keycode,
+        pressed,
+        modifiers: KeyModifiers::default(),
+    };
+    let run = |event| {
+        handle_key(event, &bindings, &tx, &dispatcher, || {
+            ActionDispatchTarget::Keyboard
+        })
+    };
+
+    assert_eq!(run(key(keycode, true)), EventDisposition::Suppress);
+    assert_eq!(
+        run(key(keycode, true)),
+        EventDisposition::Suppress,
+        "auto-repeat"
+    );
+    assert_eq!(
+        run(key(keycode, true)),
+        EventDisposition::Suppress,
+        "auto-repeat"
+    );
+    assert_eq!(run(key(keycode, false)), EventDisposition::Suppress);
+    assert_eq!(
+        run(key(FunctionKey::Esc.keycode(), true)),
+        EventDisposition::PassThrough,
+        "an unbound key passes through"
+    );
+    assert_eq!(queued.try_iter().count(), 1, "the action fired once");
+}
+
+/// A trigger's modifiers must match exactly: the bare key does not fire a
+/// binding that requires command.
+#[test]
+fn a_modified_trigger_does_not_fire_on_the_bare_key() {
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    let trigger = KeyTrigger {
+        keycode: 0x28,
+        modifiers: KeyModifiers {
+            command: true,
+            ..KeyModifiers::default()
+        },
+    };
+    let bindings = key_bindings(trigger, Action::PreviousDesktop);
+    let (tx, queued) = mpsc::sync_channel(8);
+    let bare = KeyEvent {
+        keycode: 0x28,
+        pressed: true,
+        modifiers: KeyModifiers::default(),
+    };
+    assert_eq!(
+        handle_key(bare, &bindings, &tx, &dispatcher, || {
+            ActionDispatchTarget::Keyboard
+        }),
+        EventDisposition::PassThrough
+    );
+    assert_eq!(queued.try_iter().count(), 0);
 }
