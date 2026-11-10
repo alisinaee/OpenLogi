@@ -1072,6 +1072,9 @@ impl Render for SwitcherDesignerView {
                     .child(stage::stage(self, window, cx))
                     .child(sidebar::sidebar(self, cx)),
             )
+            .children(gpui_component::Root::render_sheet_layer(window, cx))
+            .children(gpui_component::Root::render_dialog_layer(window, cx))
+            .children(gpui_component::Root::render_notification_layer(window, cx))
     }
 }
 
