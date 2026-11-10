@@ -6,14 +6,21 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Context, IntoElement, ParentElement as _, Styled as _, Window};
-use gpui_component::v_flex;
-use openlogi_core::binding::{AppSwitcherParams, ButtonId, HoldThreshold, StepPx};
+use gpui::{App, Context, IntoElement, ParentElement as _, Styled as _, Window};
+use gpui_component::{
+    Selectable as _,
+    button::{Button, ButtonGroup},
+    v_flex,
+};
+use openlogi_core::binding::{
+    AppSwitcherParams, ButtonId, HoldThreshold, StepPx, SwitcherInteraction,
+};
 
 use super::inspector::{hold_range, hold_seconds};
 use super::view::MouseModelView;
 use crate::state::AppState;
 use crate::ui::commit_slider::{CommitSlider, SliderRange};
+use crate::ui::theme::SelectableStyle as _;
 use crate::ui::number_entry::NumberEntry;
 use crate::ui::slider_row::{SliderRow, slider_with_entry};
 
@@ -26,6 +33,47 @@ fn step_range() -> SliderRange<u16> {
 /// `params`' hold time in milliseconds.
 pub(super) fn hold_ms(params: AppSwitcherParams) -> u16 {
     u16::from(params.hold_threshold())
+}
+
+/// The choice between moving the mouse to select and clicking a tile, as a
+/// two-segment group. The button is read when the choice is clicked, so the
+/// group follows whichever button the panel is showing.
+fn interaction_row(
+    interaction: SwitcherInteraction,
+    button: Rc<Cell<Option<ButtonId>>>,
+    cx: &App,
+) -> impl IntoElement {
+    const MODES: [SwitcherInteraction; 2] = [SwitcherInteraction::Move, SwitcherInteraction::Click];
+    let group = ButtonGroup::new("app-switcher-interaction")
+        .w_full()
+        .outline()
+        .child(
+            Button::new("app-switcher-interaction-move")
+                .flex_1()
+                .label(tr!("actions.switcher_interaction_move"))
+                .selected(interaction == SwitcherInteraction::Move)
+                .selected_segment(interaction == SwitcherInteraction::Move, cx),
+        )
+        .child(
+            Button::new("app-switcher-interaction-click")
+                .flex_1()
+                .label(tr!("actions.switcher_interaction_click"))
+                .selected(interaction == SwitcherInteraction::Click)
+                .selected_segment(interaction == SwitcherInteraction::Click, cx),
+        )
+        .on_click(move |indices, _window, cx| {
+            let Some(mode) = indices.first().and_then(|index| MODES.get(*index)) else {
+                return;
+            };
+            let Some(button) = button.get() else {
+                return;
+            };
+            AppState::apply(cx, |state| {
+                state.commit_app_switcher_interaction(button, *mode)
+            });
+        });
+    SliderRow::new(tr!("actions.switcher_interaction"), group)
+        .description(tr!("actions.switcher_interaction_description"))
 }
 
 /// The controls the app switcher panel owns, kept by the view so a drag or an
@@ -90,11 +138,13 @@ impl AppSwitcherControls {
         &self,
         params: AppSwitcherParams,
         hold_slider: &CommitSlider<u16>,
+        cx: &App,
     ) -> impl IntoElement {
         let step = self.step_slider.shown(params.step().get());
         let hold = hold_slider.shown(hold_ms(params));
         v_flex()
             .gap_3()
+            .child(interaction_row(params.interaction(), self.button.clone(), cx))
             .child(
                 SliderRow::new(
                     tr!("actions.step_distance"),

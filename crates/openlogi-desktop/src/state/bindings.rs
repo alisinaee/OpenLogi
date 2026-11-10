@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use openlogi_core::binding::{
     Action, AppSwitcherBinding, AppSwitcherParams, Binding, ButtonId, GamingLayout,
     GestureDirection, HoldThreshold, KeypadPage, LONG_PRESS_THRESHOLD, LongPressBinding,
-    PerAppBinding, StepPx, WheelHoldBinding, default_binding_on,
+    PerAppBinding, StepPx, SwitcherInteraction, WheelHoldBinding, default_binding_on,
 };
 use openlogi_core::bindings::{
     bindings_for, button_bindings_for, hidpp_gesture_maps_for, oshook_gestures_for,
@@ -268,7 +268,10 @@ fn set_per_app_long_press(
 /// The binding of an app switcher with `params`: the plain action while they
 /// are the defaults, the table form otherwise.
 fn app_switcher_binding(params: AppSwitcherParams) -> Binding {
-    if params.step() == StepPx::DEFAULT && params.hold() == AppSwitcherParams::default().hold() {
+    if params.step() == StepPx::DEFAULT
+        && params.hold() == AppSwitcherParams::default().hold()
+        && params.interaction() == SwitcherInteraction::Move
+    {
         Binding::Single(Action::AppSwitcher)
     } else {
         Binding::AppSwitcher(AppSwitcherBinding::new(params))
@@ -586,9 +589,7 @@ impl AppState {
     /// switcher, in raw counts.
     pub fn commit_app_switcher_step(&mut self, button: ButtonId, step: u16) -> StateEvents {
         match StepPx::try_from(step) {
-            Ok(step) => self.commit_app_switcher(button, |params| {
-                AppSwitcherParams::new(Some(step), Some(params.hold_threshold()))
-            }),
+            Ok(step) => self.commit_app_switcher(button, |params| params.with_step(step)),
             Err(error) => {
                 debug!(%error, "app switcher step out of range — not stored");
                 self.for_current_device(StateEvent::BindingsChanged)
@@ -599,14 +600,22 @@ impl AppState {
     /// Set how long `button`'s app switcher must be held, in milliseconds.
     pub fn commit_app_switcher_hold(&mut self, button: ButtonId, ms: u16) -> StateEvents {
         match HoldThreshold::try_from(ms) {
-            Ok(hold) => self.commit_app_switcher(button, |params| {
-                AppSwitcherParams::new(Some(params.step()), Some(hold))
-            }),
+            Ok(hold) => self.commit_app_switcher(button, |params| params.with_hold(hold)),
             Err(error) => {
                 debug!(%error, "app switcher hold out of range — not stored");
                 self.for_current_device(StateEvent::BindingsChanged)
             }
         }
+    }
+
+    /// Set whether `button`'s app switcher is driven by mouse movement or by
+    /// clicking its tiles.
+    pub fn commit_app_switcher_interaction(
+        &mut self,
+        button: ButtonId,
+        interaction: SwitcherInteraction,
+    ) -> StateEvents {
+        self.commit_app_switcher(button, |params| params.with_interaction(interaction))
     }
 
     fn commit_app_switcher(

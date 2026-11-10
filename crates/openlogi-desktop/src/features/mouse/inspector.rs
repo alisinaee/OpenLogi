@@ -497,7 +497,9 @@ fn button_inspector(
         .children(
             data.app_switcher
                 .zip(data.hold_slider)
-                .map(|((controls, params), hold_slider)| controls.panel(params, hold_slider)),
+                .map(|((controls, params), hold_slider)| {
+                    controls.panel(params, hold_slider, cx)
+                }),
         )
         .when(data.hold_editable, |panel| {
             panel.child(tap_hold_row(button, long_press.is_some(), picker.view, pal))
