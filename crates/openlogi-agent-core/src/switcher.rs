@@ -26,6 +26,8 @@ pub struct SwitcherInputs {
     /// The layout in force, already resolved from the stored layout and the
     /// legacy Pinned list and row switches.
     pub layout: SwitcherLayout,
+    /// How the card looks, from the settings.
+    pub appearance: openlogi_core::switcher_layout::Appearance,
     /// The pages after the first, which `layout` is.
     pub pages: Vec<SwitcherPage>,
     /// The row rules the Recent and Most used sections read through the layout.
@@ -281,7 +283,7 @@ impl SwitcherPort for ObservableSwitcher {
     }
 
     fn snapshot_page(&self, page: u8) -> CanvasView {
-        let (layout, names, page) = self.observable.read_switcher(|inputs| {
+        let (layout, names, page, appearance) = self.observable.read_switcher(|inputs| {
             // A page that does not exist is the first.
             let page = usize::from(page).min(inputs.pages.len());
             let layout = match page.checked_sub(1) {
@@ -291,9 +293,16 @@ impl SwitcherPort for ObservableSwitcher {
             let names: Vec<String> = std::iter::once(String::new())
                 .chain(inputs.pages.iter().map(|page| page.name.clone()))
                 .collect();
-            (layout, names, u8::try_from(page).unwrap_or_default())
+            (
+                layout,
+                names,
+                u8::try_from(page).unwrap_or_default(),
+                inputs.appearance.clone(),
+            )
         });
-        layout.view_page(&self.sources(&[]), &names, page)
+        let mut view = layout.view_page(&self.sources(&[]), &names, page);
+        view.appearance = appearance;
+        view
     }
 
     fn show(&self, view: &CanvasView) {

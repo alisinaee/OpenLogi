@@ -15,7 +15,8 @@ use gpui::{
 use crate::switcher_palette::Palette;
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
-    CanvasView, Freshness, Reading, ViewEntry, ViewRow, Visibility, Widget, WidgetView, logical_px,
+    CanvasView, Freshness, Reading, TileStyle, ViewEntry, ViewRow, Visibility, Widget, WidgetView,
+    logical_px,
 };
 
 /// Muted hues for the letter a tile falls back to when it has no icon.
@@ -264,6 +265,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         fill
     };
     let label_px = (if face.wide { 13.0 } else { 11.0 } * face.scale).max(4.0);
+    let (bg, border) = tile_surface(p, face.selected == Selected::Yes, fill);
     let mut root = div()
         .w(px(face.w))
         .h(px(face.h))
@@ -275,12 +277,8 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         .gap(px(2.0 * face.scale))
         .rounded(tile_radius(face.w, face.h, face.scale))
         .border_2()
-        .border_color(if face.selected == Selected::Yes {
-            p.accent
-        } else {
-            fill
-        })
-        .bg(fill)
+        .border_color(border)
+        .bg(bg)
         .opacity(if lit { 1.0 } else { 0.8 })
         .relative()
         .child(icon_el);
@@ -474,6 +472,25 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         _ => root = root.child(div().h(px((3.0 * scale).max(1.0)))),
     }
     root.into_any_element()
+}
+
+/// The fill and outline of a tile in `style`. A selected tile always shows the
+/// accent outline; a bare selected tile also gets a faint accent fill.
+fn tile_surface(p: Palette, selected: bool, fill: Hsla) -> (Hsla, Hsla) {
+    let clear = gpui::transparent_black();
+    match (p.tile_style, selected) {
+        (TileStyle::Bare, true) => (
+            Hsla {
+                a: 0.10,
+                ..p.accent
+            },
+            p.accent,
+        ),
+        (_, true) => (fill, p.accent),
+        (TileStyle::Filled, false) => (fill, fill),
+        (TileStyle::Outlined, false) => (clear, p.border),
+        (TileStyle::Bare, false) => (clear, clear),
+    }
 }
 
 /// One small tile per page, at its tab rectangle: the shown page lit, the one
@@ -670,7 +687,7 @@ mod tests {
 #[cfg(test)]
 mod render_tests {
     use gpui::{Context, IntoElement, Render, TestAppContext, Window, div};
-    use openlogi_core::switcher_layout::{SwitcherSources, Template};
+    use openlogi_core::switcher_layout::{Appearance, SwitcherSources, Template, Theme, TileStyle};
 
     use super::*;
 
@@ -694,17 +711,34 @@ mod render_tests {
     }
 
     #[gpui::test]
-    fn every_template_draws_a_card_at_three_scales(cx: &mut TestAppContext) {
+    fn every_template_theme_and_tile_style_draws_a_card_at_three_scales(cx: &mut TestAppContext) {
+        let themes = [
+            Theme::Graphite,
+            Theme::Midnight,
+            Theme::Slate,
+            Theme::Paper,
+            Theme::Mono,
+        ];
+        let styles = [TileStyle::Filled, TileStyle::Outlined, TileStyle::Bare];
         for template in Template::ALL {
-            let view = template.layout().view(&SwitcherSources::sample());
-            for scale in [0.5_f32, 1.0, 2.0] {
-                let view = view.clone();
-                let window = cx.add_window(move |_, _| CardHost { view, scale });
-                cx.run_until_parked();
-                window
-                    .update(cx, |_, _, cx| cx.notify())
-                    .expect("the card window is open");
-                cx.run_until_parked();
+            for theme in themes {
+                for style in styles {
+                    let mut view = template.layout().view(&SwitcherSources::sample());
+                    view.appearance = Appearance {
+                        theme,
+                        tiles: style,
+                        ..Appearance::default()
+                    };
+                    for scale in [0.5_f32, 1.0, 2.0] {
+                        let view = view.clone();
+                        let window = cx.add_window(move |_, _| CardHost { view, scale });
+                        cx.run_until_parked();
+                        window
+                            .update(cx, |_, _, cx| cx.notify())
+                            .expect("the card window is open");
+                        cx.run_until_parked();
+                    }
+                }
             }
         }
     }

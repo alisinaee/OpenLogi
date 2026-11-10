@@ -15,13 +15,13 @@
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollDelta,
-    ScrollWheelEvent, SharedString,
-    Size, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, hsla,
+    ScrollWheelEvent, SharedString, Size, StatefulInteractiveElement as _, Styled, Window,
+    WindowBackgroundAppearance, WindowHandle, div, hsla,
     prelude::FluentBuilder as _, px, white,
 };
 use openlogi_core::switcher_layout::{
-    CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Presentation, RowKind, ViewEntry, ViewRow,
-    Widget, fit, fit_fill, logical_px,
+    CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Material, Presentation, RowKind, ViewEntry,
+    ViewRow, Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{canvas_card, tile_radius, widget_title_key};
@@ -357,6 +357,21 @@ fn frame_in(view: &CanvasView, usable: Size<Pixels>) -> (f32, Size<Pixels>) {
     }
 }
 
+/// The window's background for `view`'s material. A translucent card needs a
+/// transparent window behind it. A frosted card blurs only where the card fills
+/// the screen: a card's window is its bounding box, and the blur would show
+/// square corners around the rounded card. Elsewhere frosted is translucent.
+fn window_background(view: &CanvasView) -> WindowBackgroundAppearance {
+    match (view.appearance.material, view.presentation) {
+        (Material::Solid, _) => WindowBackgroundAppearance::Opaque,
+        (Material::Translucent, _) => WindowBackgroundAppearance::Transparent,
+        (Material::Frosted, Presentation::FullScreen) if cfg!(target_os = "macos") => {
+            WindowBackgroundAppearance::Blurred
+        }
+        (Material::Frosted, _) => WindowBackgroundAppearance::Transparent,
+    }
+}
+
 /// Show `shown`, or close the switcher when it is `None` or holds no cell.
 ///
 /// A new view of the same size updates the open window in place, so moving
@@ -405,10 +420,14 @@ pub(crate) fn present(
             return;
         }
     };
+    let background = window_background(&view);
     let alternatives = placement
         .openings()
         .into_iter()
-        .map(|options| vec![options])
+        .map(|mut options| {
+            options.window_background = background;
+            vec![options]
+        })
         .collect();
     let opened = crate::platform::open_first(alternatives, |options| {
         cx.open_window(options, |_, cx| {
@@ -603,5 +622,24 @@ mod tests {
         let (scale, frame) = frame_in(&view, usable);
         assert!(scale <= 1.0 + f32::EPSILON, "natural keeps its own size at most");
         assert_eq!(frame, usable, "the window still covers the screen");
+    }
+
+    #[test]
+    fn the_window_background_follows_the_material_and_presentation() {
+        let mut view = sample_view(Presentation::Card);
+        view.appearance.material = Material::Solid;
+        assert_eq!(window_background(&view), WindowBackgroundAppearance::Opaque);
+        view.appearance.material = Material::Translucent;
+        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        view.appearance.material = Material::Frosted;
+        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        view.presentation = Presentation::FullScreen;
+        let frosted_full = window_background(&view);
+        let expected = if cfg!(target_os = "macos") {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Transparent
+        };
+        assert_eq!(frosted_full, expected);
     }
 }

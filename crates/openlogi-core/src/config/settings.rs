@@ -14,7 +14,9 @@ use crate::binding::ButtonId;
 use crate::color::Rgb;
 use crate::device::ChangedOnLight;
 use crate::hid::{SmartShiftAutoDisengage, SmartShiftThreshold, TunableTorque};
-use crate::switcher_layout::{SwitcherLayout, SwitcherPage, SwitcherProfile};
+use crate::switcher_layout::{
+    Appearance as SwitcherAppearance, SwitcherLayout, SwitcherPage, SwitcherProfile,
+};
 use crate::switcher_rows::SwitcherRowRules;
 use crate::update_feed::UpdateChannel;
 
@@ -352,6 +354,9 @@ pub struct AppSettings {
     /// most [`MAX_PROFILES`](crate::switcher_layout::MAX_PROFILES).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub app_switcher_profiles: Vec<SwitcherProfile>,
+    /// How the switcher looks: theme, accent, material, corners, tiles and density.
+    #[serde(default, skip_serializing_if = "SwitcherAppearance::is_default")]
+    pub app_switcher_appearance: SwitcherAppearance,
     /// Whether macOS may accelerate OpenLogi's smoothed wheel output, so a fast
     /// spin scrolls farther per notch than a slow one. **On by default**
     /// (today's behaviour: a smoothed wheel is posted as wheel ticks, which
@@ -726,6 +731,7 @@ impl Default for AppSettings {
             app_switcher_layout: SwitcherLayout::default(),
             app_switcher_pages: Vec::new(),
             app_switcher_profiles: Vec::new(),
+            app_switcher_appearance: SwitcherAppearance::default(),
         }
     }
 }
