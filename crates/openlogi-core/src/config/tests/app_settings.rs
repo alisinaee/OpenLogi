@@ -306,3 +306,49 @@ fn an_unknown_update_channel_is_rejected() {
     .expect_err("an unknown channel must not load as another one");
     assert!(error.to_string().contains("nightly"), "{error}");
 }
+
+#[test]
+fn app_switcher_pages_default_empty_and_stay_out_of_the_file() {
+    let parsed: Config =
+        toml::from_str("schema_version = 9\n[app_settings]\nlaunch_at_login = false\n")
+            .expect("config predating switcher pages");
+    assert!(parsed.app_settings.app_switcher_pages.is_empty());
+    let body = toml::to_string_pretty(&Config::default()).expect("serialize");
+    assert!(!body.contains("app_switcher_pages"), "{body}");
+}
+
+#[test]
+fn app_switcher_pages_roundtrip_in_order() {
+    use crate::switcher_layout::{SwitcherLayout, SwitcherPage};
+    let mut cfg = Config::default();
+    cfg.app_settings.app_switcher_pages = vec![
+        SwitcherPage {
+            name: "Work".to_owned(),
+            layout: SwitcherLayout::default_layout(),
+        },
+        SwitcherPage {
+            name: "Media".to_owned(),
+            layout: SwitcherLayout {
+                columns: 6,
+                ..SwitcherLayout::default_layout()
+            },
+        },
+    ];
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("app_switcher_pages"), "{body}");
+    let back = write_and_read(&cfg).app_settings.app_switcher_pages;
+    assert_eq!(back, cfg.app_settings.app_switcher_pages);
+}
+
+#[test]
+fn a_page_with_an_unknown_field_is_rejected() {
+    let error = toml::from_str::<Config>(
+        r#"
+            schema_version = 9
+            [[app_settings.app_switcher_pages]]
+            name = "Work"
+            colour = "red"
+        "#,
+    );
+    assert!(error.is_err(), "unknown page keys must not load silently");
+}

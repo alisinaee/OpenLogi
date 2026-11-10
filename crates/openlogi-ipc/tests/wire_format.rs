@@ -547,12 +547,21 @@ fn switcher_canvas() {
                         interactive: false,
                         presentation: openlogi_core::switcher_layout::Presentation::FullScreen,
                         badges: BTreeMap::new(),
+                        pages: vec![String::new(), "B".to_owned()],
+                        page: 1,
+                        tabs: vec![openlogi_core::switcher_layout::Rect {
+                            x: 14,
+                            y: 14,
+                            w: 20,
+                            h: 18,
+                        }],
+                        tab_cursor: Some(1),
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb1002020000000000010000",
+        "06010c03fb1004fb100202000000000001000200014201010e0e1412010100",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),

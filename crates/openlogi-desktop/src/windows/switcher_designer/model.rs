@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use openlogi_core::switcher_layout::{LayoutError, SwitcherLayout};
+use openlogi_core::switcher_layout::{LayoutError, SwitcherLayout, SwitcherPage, validate_pages};
 
 /// Most undo steps kept.
 pub const HISTORY_CAP: usize = 200;
@@ -19,31 +19,90 @@ pub enum Selection {
     Tile(u16, usize),
 }
 
-/// The draft layout the designer edits, with its undo and redo steps.
+/// Every page of the switcher as the designer holds it: the layouts, the names
+/// of the pages after the first, and the page being edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PageSet {
+    /// One layout per page, the first page first.
+    layouts: Vec<SwitcherLayout>,
+    /// The name of each page; the first is always empty.
+    names: Vec<String>,
+    /// The page being edited.
+    current: usize,
+}
+
+/// The pages the designer edits, with one undo and redo history for the whole
+/// list, so undo also brings back a removed page.
 #[derive(Clone, Debug)]
 pub struct DesignerModel {
-    draft: SwitcherLayout,
-    history: Vec<SwitcherLayout>,
-    future: Vec<SwitcherLayout>,
+    pages: PageSet,
+    history: Vec<PageSet>,
+    future: Vec<PageSet>,
     selection: Selection,
 }
 
 impl DesignerModel {
-    /// A model editing `draft`, with nothing selected and no history.
+    /// A model editing `draft` as its only page, with nothing selected and no history.
+    #[cfg(test)]
     #[must_use]
-    pub const fn new(draft: SwitcherLayout) -> Self {
+    pub fn new(draft: SwitcherLayout) -> Self {
+        Self::with_pages(draft, Vec::new())
+    }
+
+    /// A model editing `first` and the pages after it.
+    #[must_use]
+    pub fn with_pages(first: SwitcherLayout, extra: Vec<SwitcherPage>) -> Self {
+        let mut layouts = vec![first];
+        let mut names = vec![String::new()];
+        for page in extra {
+            names.push(page.name);
+            layouts.push(page.layout);
+        }
         Self {
-            draft,
+            pages: PageSet {
+                layouts,
+                names,
+                current: 0,
+            },
             history: Vec::new(),
             future: Vec::new(),
             selection: Selection::None,
         }
     }
 
-    /// The layout being edited.
+    /// The layout of the page being edited.
     #[must_use]
-    pub const fn draft(&self) -> &SwitcherLayout {
-        &self.draft
+    pub fn draft(&self) -> &SwitcherLayout {
+        &self.pages.layouts[self.pages.current]
+    }
+
+    /// The first page and the pages after it, as they are stored.
+    #[must_use]
+    pub fn stored(&self) -> (SwitcherLayout, Vec<SwitcherPage>) {
+        let extra = self
+            .pages
+            .layouts
+            .iter()
+            .zip(&self.pages.names)
+            .skip(1)
+            .map(|(layout, name)| SwitcherPage {
+                name: name.clone(),
+                layout: layout.clone(),
+            })
+            .collect();
+        (self.pages.layouts[0].clone(), extra)
+    }
+
+    /// The page names, the first being empty.
+    #[must_use]
+    pub fn page_names(&self) -> &[String] {
+        &self.pages.names
+    }
+
+    /// The index of the page being edited.
+    #[must_use]
+    pub const fn current_page(&self) -> usize {
+        self.pages.current
     }
 
     /// The current selection.
@@ -57,9 +116,85 @@ impl DesignerModel {
         self.selection = selection;
     }
 
-    /// Run `edit` on the draft. The core's edit operations are transactional,
-    /// so a rejected edit leaves the draft as it was and adds no undo step. A
-    /// successful edit that changed the draft adds one undo step and clears redo.
+    /// Edit page `index` instead. Not an edit: it adds no undo step.
+    pub fn show_page(&mut self, index: usize) {
+        if index < self.pages.layouts.len() && index != self.pages.current {
+            self.pages.current = index;
+            self.selection = Selection::None;
+        }
+    }
+
+    /// Add a page named `name` after the others, with the default layout, and show it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the rule the new page list breaks; nothing changes then.
+    pub fn add_page(&mut self, name: String) -> Result<(), LayoutError> {
+        self.change_pages(|pages| {
+            pages.layouts.push(SwitcherLayout::default_layout());
+            pages.names.push(name);
+            pages.current = pages.layouts.len() - 1;
+        })
+    }
+
+    /// Rename the page at `index`, which is not the first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the rule the new name breaks; nothing changes then.
+    pub fn rename_page(&mut self, index: usize, name: String) -> Result<(), LayoutError> {
+        if index == 0 || index >= self.pages.names.len() {
+            return Err(LayoutError::UnknownPage);
+        }
+        self.change_pages(|pages| pages.names[index] = name)
+    }
+
+    /// Remove the page at `index`, which is not the first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when there is no such page.
+    pub fn remove_page(&mut self, index: usize) -> Result<(), LayoutError> {
+        if index == 0 || index >= self.pages.names.len() {
+            return Err(LayoutError::UnknownPage);
+        }
+        self.change_pages(|pages| {
+            pages.layouts.remove(index);
+            pages.names.remove(index);
+            pages.current = pages.current.min(pages.layouts.len() - 1);
+        })
+    }
+
+    /// Run a change of the page list as one undo step, keeping it only when
+    /// the result is valid.
+    fn change_pages(&mut self, change: impl FnOnce(&mut PageSet)) -> Result<(), LayoutError> {
+        let before = self.pages.clone();
+        change(&mut self.pages);
+        let (_, extra) = self.stored();
+        if let Err(error) = validate_pages(&extra) {
+            self.pages = before;
+            return Err(error);
+        }
+        if self.pages != before {
+            self.record(before);
+        }
+        Ok(())
+    }
+
+    /// Keep `before` as an undo step and drop the redo steps.
+    fn record(&mut self, before: PageSet) {
+        self.history.push(before);
+        if self.history.len() > HISTORY_CAP {
+            self.history.remove(0);
+        }
+        self.future.clear();
+        self.clamp_selection();
+    }
+
+    /// Run `edit` on the current page's layout. The core's edit operations are
+    /// transactional, so a rejected edit leaves the draft as it was and adds no
+    /// undo step. A successful edit that changed the draft adds one undo step
+    /// and clears redo.
     ///
     /// # Errors
     ///
@@ -68,15 +203,11 @@ impl DesignerModel {
         &mut self,
         edit: impl FnOnce(&mut SwitcherLayout) -> Result<T, LayoutError>,
     ) -> Result<T, LayoutError> {
-        let before = self.draft.clone();
-        let out = edit(&mut self.draft)?;
-        if self.draft != before {
-            self.history.push(before);
-            if self.history.len() > HISTORY_CAP {
-                self.history.remove(0);
-            }
-            self.future.clear();
-            self.clamp_selection();
+        let before = self.pages.clone();
+        let current = self.pages.current;
+        let out = edit(&mut self.pages.layouts[current])?;
+        if self.pages != before {
+            self.record(before);
         }
         Ok(out)
     }
@@ -98,7 +229,7 @@ impl DesignerModel {
         let Some(previous) = self.history.pop() else {
             return false;
         };
-        self.future.push(mem::replace(&mut self.draft, previous));
+        self.future.push(mem::replace(&mut self.pages, previous));
         self.clamp_selection();
         true
     }
@@ -108,7 +239,7 @@ impl DesignerModel {
         let Some(next) = self.future.pop() else {
             return false;
         };
-        self.history.push(mem::replace(&mut self.draft, next));
+        self.history.push(mem::replace(&mut self.pages, next));
         self.clamp_selection();
         true
     }
@@ -116,12 +247,12 @@ impl DesignerModel {
     /// Drop the selection when it names a row or tile the draft no longer has.
     fn clamp_selection(&mut self) {
         self.selection = match self.selection {
-            Selection::Row(id) if self.draft.rows.iter().any(|row| row.id == id) => {
+            Selection::Row(id) if self.draft().rows.iter().any(|row| row.id == id) => {
                 Selection::Row(id)
             }
             Selection::Tile(id, index)
                 if self
-                    .draft
+                    .draft()
                     .rows
                     .iter()
                     .any(|row| row.id == id && index < row.tiles.len()) =>

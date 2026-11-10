@@ -13,6 +13,11 @@ use super::*;
 
 /// The default canvas with `ids` as its windows, in the Windows section.
 fn window_view(ids: &[u32]) -> CanvasView {
+    window_page_view(ids, &[], 0)
+}
+
+/// Like [`window_view`], on page `page` of a switcher named `pages`.
+fn window_page_view(ids: &[u32], pages: &[String], page: u8) -> CanvasView {
     let windows: Vec<SwitcherWindow> = ids
         .iter()
         .map(|&id| SwitcherWindow {
@@ -30,7 +35,7 @@ fn window_view(ids: &[u32]) -> CanvasView {
         badges: BTreeMap::new(),
         readings: BTreeMap::new(),
     };
-    SwitcherLayout::default_layout().view(&sources)
+    SwitcherLayout::default_layout().view_page(&sources, pages, page)
 }
 
 /// A port that records what the hold shows and takes down, and lists two
@@ -40,11 +45,22 @@ struct RecordingPort {
     shown: Mutex<Vec<CanvasView>>,
     hidden: AtomicUsize,
     activated: Mutex<Vec<SwitcherTarget>>,
+    /// Whether the switcher has a second page, whose only window is 3.
+    paged: bool,
 }
 
 impl SwitcherPort for RecordingPort {
     fn snapshot(&self) -> CanvasView {
-        window_view(&[1, 2])
+        self.snapshot_page(0)
+    }
+
+    fn snapshot_page(&self, page: u8) -> CanvasView {
+        if !self.paged {
+            return window_view(&[1, 2]);
+        }
+        let names = vec![String::new(), "B".to_owned()];
+        let ids: &[u32] = if page == 0 { &[1, 2] } else { &[3] };
+        window_page_view(ids, &names, page)
     }
 
     fn show(&self, view: &CanvasView) {
@@ -66,6 +82,8 @@ impl SwitcherPort for RecordingPort {
     }
 
     fn pin(&self) {}
+
+    fn pin_page(&self, _page: u8) {}
 
     fn pick(&self, _row: u16, _slot: u16) -> Option<SwitcherTarget> {
         None
@@ -248,4 +266,57 @@ fn ending_before_the_limit_retires_the_watchdog_without_a_second_end() {
         activated(&port).is_empty(),
         "a dropped hold activates nothing"
     );
+}
+
+#[test]
+fn one_hold_reaches_a_tile_on_the_second_page() {
+    let port = Arc::new(RecordingPort {
+        paged: true,
+        ..RecordingPort::default()
+    });
+    let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
+    let token = press(1);
+    switchers.start(&token);
+
+    // Across to the second tab's column, then up onto the tab itself.
+    switchers.motion(&token, 110, 0);
+    switchers.motion(&token, 0, -40);
+    let page = |port: &RecordingPort| {
+        port.shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .map(|view| (view.page, view.tab_cursor, view.cursor))
+    };
+    assert_eq!(
+        page(&port),
+        Some((1, Some(1), None)),
+        "the pointer on the second tab continues the hold on page 2"
+    );
+    assert_eq!(hidden(&port), 0, "the hold was never closed on the way");
+
+    // Down onto the only window of page 2, and release.
+    switchers.motion(&token, -200, 30);
+    assert_eq!(page(&port).map(|(page, _, _)| page), Some(1));
+    switchers.release(&token);
+    assert_eq!(
+        activated(&port),
+        [SwitcherTarget::Window { pid: 1, id: 3 }],
+        "the window of page 2 comes forward"
+    );
+}
+
+#[test]
+fn releasing_on_a_tab_activates_nothing() {
+    let port = Arc::new(RecordingPort {
+        paged: true,
+        ..RecordingPort::default()
+    });
+    let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
+    let token = press(1);
+    switchers.start(&token);
+    switchers.motion(&token, 0, -40);
+    switchers.release(&token);
+    assert!(activated(&port).is_empty());
+    assert_eq!(hidden(&port), 1);
 }

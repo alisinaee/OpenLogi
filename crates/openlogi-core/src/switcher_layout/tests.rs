@@ -750,3 +750,84 @@ fn a_widget_is_placed_at_its_default_size_and_grows_the_row() {
         .expect("pushes the others aside");
     assert_eq!(layout.validate(), Ok(()));
 }
+
+fn page(name: &str) -> SwitcherPage {
+    SwitcherPage {
+        name: name.to_owned(),
+        layout: SwitcherLayout::default_layout(),
+    }
+}
+
+#[test]
+fn pages_are_limited_and_named() {
+    assert_eq!(validate_pages(&[]), Ok(()));
+    let five: Vec<SwitcherPage> = (0..MAX_PAGES - 1).map(|n| page(&format!("p{n}"))).collect();
+    assert_eq!(validate_pages(&five), Ok(()));
+    let six: Vec<SwitcherPage> = (0..MAX_PAGES).map(|n| page(&format!("p{n}"))).collect();
+    assert_eq!(validate_pages(&six), Err(LayoutError::TooManyPages));
+    assert_eq!(validate_pages(&[page("")]), Err(LayoutError::NameLength));
+    let long = "x".repeat(MAX_NAME_CHARS + 1);
+    assert_eq!(validate_pages(&[page(&long)]), Err(LayoutError::NameLength));
+}
+
+#[test]
+fn tabs_reserve_a_band_above_the_first_row() {
+    let layout = SwitcherLayout::default_layout();
+    let single = layout.geometry(RowFilter::All);
+    let paged = layout.geometry_paged(RowFilter::All, 3);
+    assert!(single.tabs.is_empty());
+    assert_eq!(paged.tabs.len(), 3);
+    assert_eq!(paged.h, single.h + TAB_BAND_H);
+    assert_eq!(paged.w, single.w);
+    for (paged_row, row) in paged.rows.iter().zip(&single.rows) {
+        assert_eq!(paged_row.body.y, row.body.y + TAB_BAND_H);
+    }
+    let first = paged.tabs[0];
+    assert!(first.y + first.h < paged.rows[0].body.y);
+    assert!(
+        paged
+            .tabs
+            .windows(2)
+            .all(|pair| pair[0].x + pair[0].w < pair[1].x)
+    );
+    let last = paged.tabs[2];
+    assert!(last.x + last.w <= paged.w - PAD);
+}
+
+#[test]
+fn a_view_with_pages_carries_names_page_and_tabs() {
+    let layout = SwitcherLayout::default_layout();
+    let names = vec![String::new(), "Work".to_owned()];
+    let view = layout.view_page(&SwitcherSources::default(), &names, 1);
+    assert_eq!(view.pages, names);
+    assert_eq!(view.page, 1);
+    assert_eq!(view.tabs.len(), 2);
+    let plain = layout.view(&SwitcherSources::default());
+    assert!(plain.pages.is_empty() && plain.tabs.is_empty());
+}
+
+#[test]
+fn the_pointer_reaches_a_tab_and_opens_on_one() {
+    let layout = SwitcherLayout::default_layout();
+    let names = vec![String::new(), "Work".to_owned()];
+    let view = layout.view_page(&sources_with_windows(&["a"]), &names, 0);
+    let mut selection = CanvasSelection::open(view.clone());
+    assert!(selection.view().cursor.is_some());
+    let mut reached = false;
+    for _ in 0..40 {
+        selection.motion(0, -24);
+        if selection.selected_tab() == Some(0) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "moving up must end on a tab");
+    assert_eq!(selection.view().cursor, None);
+    for _ in 0..40 {
+        selection.motion(24, 0);
+    }
+    assert_eq!(selection.selected_tab(), Some(1));
+    let opened = CanvasSelection::open_on_tab(view, 1);
+    assert_eq!(opened.selected_tab(), Some(1));
+    assert!(opened.selection().is_none());
+}

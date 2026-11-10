@@ -106,6 +106,7 @@ mod scroll;
 mod settings;
 mod sidetone;
 mod smartshift;
+mod switcher_pages;
 
 #[cfg(test)]
 pub(crate) mod tests;

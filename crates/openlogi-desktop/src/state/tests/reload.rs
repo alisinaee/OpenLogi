@@ -652,3 +652,48 @@ fn an_update_channel_pick_adds_only_its_line_to_a_user_file() {
         Some(UpdateChannel::Beta)
     );
 }
+
+#[test]
+fn switcher_pages_are_persisted_and_invalid_ones_refused() {
+    use openlogi_core::switcher_layout::{MAX_PAGES, SwitcherLayout, SwitcherPage};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(openlogi_core::paths::CONFIG_FILE);
+    let (config, file) = ConfigFile::load_from_path(&path).unwrap();
+    let resolver = AssetResolver::new();
+    let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(Sources {
+        persistence: ConfigPersistence::UserFile(file),
+        ..Sources::in_memory(config, &resolver, commands)
+    });
+    while receiver.try_recv().is_ok() {}
+
+    let page = |name: &str| SwitcherPage {
+        name: name.to_owned(),
+        layout: SwitcherLayout::default_layout(),
+    };
+    let pages = vec![page("Work")];
+    let first = SwitcherLayout::default_layout();
+    let _ = state.commit_switcher_pages(first.clone(), pages.clone());
+    assert_eq!(state.app_settings().app_switcher_pages, pages);
+    assert_eq!(
+        Config::load_from_path(&path)
+            .unwrap()
+            .app_settings
+            .app_switcher_pages,
+        pages
+    );
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(crate::services::ipc::Command::ReloadConfig(_))
+    ));
+
+    let _ = state.commit_switcher_pages(first.clone(), pages.clone());
+    assert!(
+        receiver.try_recv().is_err(),
+        "unchanged pages do not reload"
+    );
+
+    let too_many: Vec<SwitcherPage> = (0..MAX_PAGES).map(|n| page(&format!("p{n}"))).collect();
+    let _ = state.commit_switcher_pages(first, too_many);
+    assert_eq!(state.app_settings().app_switcher_pages, pages);
+}

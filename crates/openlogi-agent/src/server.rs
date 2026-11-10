@@ -668,6 +668,14 @@ impl Agent for AgentServer {
     async fn switcher_close(self, _: Context) {
         ObservableSwitcher::new(self.observable.clone()).close_pinned();
     }
+
+    async fn switcher_page(self, _: Context, page: u8) {
+        let observable = self.observable.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            ObservableSwitcher::new(observable).pin_page(page);
+        })
+        .await;
+    }
 }
 
 /// Coalescing Actions Ring haptic player: at most one waveform is in flight,

@@ -7,6 +7,7 @@
 //! through [`AppState::commit_switcher_layout`], so the real overlay follows.
 
 mod model;
+mod pages;
 mod recipes;
 mod script_form;
 mod sidebar;
@@ -68,6 +69,16 @@ pub(crate) fn row_title(row: &ViewRow) -> SharedString {
     SharedString::from(tr!(key).to_string())
 }
 
+/// The text of a page tab in the app's language: the first page has no name of
+/// its own and shows "Main".
+pub(crate) fn page_title(index: usize, name: &str) -> SharedString {
+    if index == 0 && name.is_empty() {
+        SharedString::from(tr!("app_switcher.page_main").to_string())
+    } else {
+        SharedString::from(name.to_owned())
+    }
+}
+
 /// The title of a widget tile in the app's language; a script widget shows its own.
 pub(crate) fn widget_title(widget: &Widget) -> SharedString {
     match openlogi_ui::switcher_card::widget_title_key(widget) {
@@ -122,6 +133,11 @@ pub struct SwitcherDesignerView {
     /// The tile and label the label box was last filled from.
     label_sync: Option<(u16, usize, Option<String>)>,
     _label_sub: Subscription,
+    /// The name box of the page being shown.
+    pub(super) page_input: Entity<InputState>,
+    /// The page and name the page box was last filled from.
+    page_sync: Option<(usize, String)>,
+    _page_sub: Subscription,
     /// The native picker in progress, if any.
     picking: Option<Task<()>>,
     /// Where the stage's top-left corner is, in window px, and its scale. The stage sets both while drawing.
@@ -161,14 +177,28 @@ impl SwitcherDesignerView {
                 this.commit_label(cx);
             }
         });
-        let layout = AppState::try_read(cx).map_or_else(SwitcherLayout::default, |state| {
-            let settings = state.app_settings();
-            SwitcherLayout::resolve(
-                &settings.app_switcher_layout,
-                &settings.pinned_apps,
-                &settings.app_switcher_rules,
-            )
+        let page_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("switcher_designer.page_name_placeholder"))
         });
+        let page_sub = cx.subscribe(&page_input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.commit_page_name(cx);
+            }
+        });
+        let (layout, extra) = AppState::try_read(cx).map_or_else(
+            || (SwitcherLayout::default(), Vec::new()),
+            |state| {
+                let settings = state.app_settings();
+                (
+                    SwitcherLayout::resolve(
+                        &settings.app_switcher_layout,
+                        &settings.pinned_apps,
+                        &settings.app_switcher_rules,
+                    ),
+                    settings.app_switcher_pages.clone(),
+                )
+            },
+        );
         let sender = AppState::try_read(cx).map(AppState::ipc_sender);
         let state_obs = AppState::repaint_on(cx, |event| {
             matches!(
@@ -178,7 +208,7 @@ impl SwitcherDesignerView {
         });
         let poll = sources::spawn_poll(cx, sender);
         Self {
-            model: DesignerModel::new(layout),
+            model: DesignerModel::with_pages(layout, extra),
             sources: sources::with_sample_readings(SwitcherSources::sample()),
             live: false,
             installed: Vec::new(),
@@ -194,6 +224,9 @@ impl SwitcherDesignerView {
             label_input,
             label_sync: None,
             _label_sub: label_sub,
+            page_input,
+            page_sync: None,
+            _page_sub: page_sub,
             picking: None,
             stage_origin: Rc::new(Cell::new((0.0, 0.0))),
             stage_scale: Rc::new(Cell::new(1.0)),
@@ -310,8 +343,8 @@ impl SwitcherDesignerView {
 
     /// Save the draft: the agent reloads, so the real overlay changes at once.
     fn save(&self, cx: &mut Context<Self>) {
-        let layout = self.model.draft().clone();
-        AppState::apply(cx, |state| state.commit_switcher_layout(layout));
+        let (first, extra) = self.model.stored();
+        AppState::apply(cx, |state| state.commit_switcher_pages(first, extra));
     }
 
     /// Select `selection`, and open the inspector when something is selected.
@@ -353,7 +386,7 @@ impl SwitcherDesignerView {
         let mut target = target;
         if dragging {
             let layout = self.preview_layout();
-            let geometry = layout.geometry(RowFilter::All);
+            let geometry = layout.geometry_paged(RowFilter::All, self.model.page_names().len());
             let cell = logical_px(layout.cell.px());
             let gap = logical_px(layout.cell.gap());
             let step = cell + gap;
@@ -488,7 +521,7 @@ impl SwitcherDesignerView {
             let (origin_x, origin_y) = self.stage_origin.get();
             let (lx, ly) = ((x - origin_x) / scale, (y - origin_y) / scale);
             let draft = self.draft();
-            let geometry = draft.geometry(RowFilter::All);
+            let geometry = draft.geometry_paged(RowFilter::All, self.model.page_names().len());
             let cell = logical_px(draft.cell.px());
             let step = cell + logical_px(draft.cell.gap());
             let hovered = geometry.rows.iter().find(|row| {
@@ -855,7 +888,7 @@ impl SwitcherDesignerView {
     /// rather than its position, so a tile that moves keeps its own animation.
     fn tile_targets(&self) -> BTreeMap<(u16, String), Rect> {
         let layout = self.preview_layout();
-        let geometry = layout.geometry(RowFilter::All);
+        let geometry = layout.geometry_paged(RowFilter::All, self.model.page_names().len());
         let mut targets = BTreeMap::new();
         for (row, rows) in layout.rows.iter().zip(geometry.rows.iter()) {
             for (index, rect) in rows.tiles.iter().enumerate() {
@@ -976,6 +1009,7 @@ impl Render for SwitcherDesignerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = theme::palette(cx);
         self.sync_label_input(window, cx);
+        self.sync_page_input(window, cx);
         v_flex()
             .size_full()
             .bg(cx.theme().background)

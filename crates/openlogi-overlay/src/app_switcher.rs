@@ -97,7 +97,13 @@ impl Render for Panel {
                     .when(full && interactive, |card| {
                         card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     })
-                    .child(canvas_card(&self.view, self.scale, &row_title, &widget_title))
+                    .child(canvas_card(
+                        &self.view,
+                        self.scale,
+                        &row_title,
+                        &widget_title,
+                        &page_title,
+                    ))
                     .children(layers),
             )
             // A fixed id: the fade runs once per window, not on in-place updates.
@@ -116,6 +122,26 @@ impl Panel {
         let scale = self.scale;
         let at = |v: u32| px(logical_px(v) * scale);
         let mut targets = Vec::new();
+        for (index, rect) in self.view.tabs.iter().enumerate() {
+            let Ok(page) = u8::try_from(index) else {
+                continue;
+            };
+            let commands = self.commands.clone();
+            targets.push(
+                div()
+                    .id(("switcher-tab", u32::from(page)))
+                    .absolute()
+                    .left(at(rect.x))
+                    .top(at(rect.y))
+                    .w(at(rect.w))
+                    .h(at(rect.h))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        let _ = commands.send(OverlayCommand::SwitcherPage { page });
+                    })
+                    .into_any_element(),
+            );
+        }
         for row in &self.view.rows {
             for (index, tile) in row.tiles.iter().enumerate() {
                 if matches!(tile.entry, ViewEntry::EmptySlot) {
@@ -203,6 +229,16 @@ fn row_title(row: &ViewRow) -> SharedString {
         RowKind::List => return SharedString::from(row.name.clone()),
     };
     SharedString::from(rust_i18n::t!(key).into_owned())
+}
+
+/// The text of a page tab: the first page has no name of its own and shows
+/// "Main" in the overlay's language.
+fn page_title(index: usize, name: &str) -> SharedString {
+    if index == 0 && name.is_empty() {
+        SharedString::from(rust_i18n::t!("app_switcher.page_main").into_owned())
+    } else {
+        SharedString::from(name.to_owned())
+    }
 }
 
 /// The title of a widget tile in the overlay's language; a script widget

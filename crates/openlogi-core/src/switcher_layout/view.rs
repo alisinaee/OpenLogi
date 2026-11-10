@@ -146,9 +146,71 @@ pub struct CanvasView {
     pub presentation: Presentation,
     /// The Dock's badge label per app display name.
     pub badges: BTreeMap<String, String>,
+    /// The page names, first page first. Empty with a single page. The first
+    /// page has no name of its own, so its entry is empty and the reader
+    /// supplies the text.
+    pub pages: Vec<String>,
+    /// The page this view shows, an index into `pages`.
+    pub page: u8,
+    /// One tab rectangle per page, in the overlay's pixels. Empty with a
+    /// single page.
+    pub tabs: Vec<Rect>,
+    /// The selected page tab, when the pointer is on one. Then `cursor` is `None`.
+    pub tab_cursor: Option<u8>,
+}
+
+/// What the pointer is on: a tile of a row or a page tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// A tile, as `(row id, index into that row's tiles)`.
+    Tile(u16, u16),
+    /// The tab of the page at this index.
+    Tab(u8),
 }
 
 impl CanvasView {
+    /// The target nearest the point `(x, y)`: a tile or a page tab. `None` only
+    /// when the view holds neither.
+    #[must_use]
+    pub fn nearest_pick(&self, x: u32, y: u32) -> Option<Pick> {
+        let tile = self.nearest_tile(x, y).map(|(row, index)| {
+            let rect = self
+                .rows
+                .iter()
+                .find(|candidate| candidate.id == row)
+                .and_then(|candidate| candidate.tiles.get(usize::from(index)))
+                .map_or_else(Rect::default, |tile| tile.rect);
+            (distance_sq(rect, x, y), Pick::Tile(row, index))
+        });
+        let tab = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, rect)| {
+                Some((
+                    distance_sq(*rect, x, y),
+                    Pick::Tab(u8::try_from(index).ok()?),
+                ))
+            })
+            .min_by_key(|(distance, _)| *distance);
+        match (tile, tab) {
+            (Some(tile), Some(tab)) => Some(if tab.0 < tile.0 { tab.1 } else { tile.1 }),
+            (Some((_, pick)), None) | (None, Some((_, pick))) => Some(pick),
+            (None, None) => None,
+        }
+    }
+
+    /// Put the selection on `pick`.
+    fn set_pick(&mut self, pick: Option<Pick>) {
+        let (cursor, tab_cursor) = match pick {
+            Some(Pick::Tile(row, index)) => (Some((row, index)), None),
+            Some(Pick::Tab(index)) => (None, Some(index)),
+            None => (None, None),
+        };
+        self.cursor = cursor;
+        self.tab_cursor = tab_cursor;
+    }
+
     /// Whether no row holds a tile to draw.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -243,8 +305,20 @@ impl SwitcherLayout {
     /// The overlay's view: enabled rows, each tile filled from `sources`.
     #[must_use]
     pub fn view(&self, sources: &SwitcherSources) -> CanvasView {
-        self.for_context(sources.frontmost.as_deref())
-            .build(sources, ViewScope::Overlay)
+        self.view_page(sources, &[], 0)
+    }
+
+    /// The overlay's view of page `page` of a switcher whose pages are named
+    /// `pages` (the first name is empty). With fewer than two names it is the
+    /// plain single-page view.
+    #[must_use]
+    pub fn view_page(&self, sources: &SwitcherSources, pages: &[String], page: u8) -> CanvasView {
+        self.for_context(sources.frontmost.as_deref()).build(
+            sources,
+            ViewScope::Overlay,
+            pages,
+            page,
+        )
     }
 
     /// This layout without the context rows that do not apply: rows tied to
@@ -262,11 +336,28 @@ impl SwitcherLayout {
     /// The designer's view: every row, with unfilled slots marked as such.
     #[must_use]
     pub fn view_for_designer(&self, sources: &SwitcherSources) -> CanvasView {
-        self.build(sources, ViewScope::Designer)
+        self.view_for_designer_page(sources, &[], 0)
     }
 
-    fn build(&self, sources: &SwitcherSources, scope: ViewScope) -> CanvasView {
-        let geometry = self.geometry(scope.rows());
+    /// The designer's view of page `page` of a switcher whose pages are named `pages`.
+    #[must_use]
+    pub fn view_for_designer_page(
+        &self,
+        sources: &SwitcherSources,
+        pages: &[String],
+        page: u8,
+    ) -> CanvasView {
+        self.build(sources, ViewScope::Designer, pages, page)
+    }
+
+    fn build(
+        &self,
+        sources: &SwitcherSources,
+        scope: ViewScope,
+        pages: &[String],
+        page: u8,
+    ) -> CanvasView {
+        let geometry = self.geometry_paged(scope.rows(), pages.len());
         let laid_out = self
             .rows
             .iter()
@@ -306,6 +397,14 @@ impl SwitcherLayout {
             interactive: false,
             presentation: self.presentation,
             badges: sources.badges.clone(),
+            pages: if pages.len() > 1 {
+                pages.to_vec()
+            } else {
+                Vec::new()
+            },
+            page,
+            tabs: geometry.tabs,
+            tab_cursor: None,
         }
     }
 
@@ -424,6 +523,21 @@ pub struct CanvasSelection {
 }
 
 impl CanvasSelection {
+    /// Start a selection with the pointer on the centre of the tab of page
+    /// `tab`, and select that tab. Without such a tab it opens as [`open`](Self::open) does.
+    #[must_use]
+    pub fn open_on_tab(mut view: CanvasView, tab: u8) -> Self {
+        let Some(rect) = view.tabs.get(usize::from(tab)).copied() else {
+            return Self::open(view);
+        };
+        let pointer = (
+            logical_px(rect.x) + logical_px(rect.w) / 2.0,
+            logical_px(rect.y) + logical_px(rect.h) / 2.0,
+        );
+        view.set_pick(Some(Pick::Tab(tab)));
+        Self { view, pointer }
+    }
+
     /// Start a selection with the pointer on the centre of the first tile, and
     /// select that tile.
     #[must_use]
@@ -441,7 +555,8 @@ impl CanvasSelection {
             });
         let pointer =
             centre_of_first.unwrap_or_else(|| (logical_px(view.w) / 2.0, logical_px(view.h) / 2.0));
-        view.cursor = view.nearest_tile(to_px(pointer.0), to_px(pointer.1));
+        let pick = view.nearest_pick(to_px(pointer.0), to_px(pointer.1));
+        view.set_pick(pick);
         Self { view, pointer }
     }
 
@@ -454,10 +569,25 @@ impl CanvasSelection {
         let x = (self.pointer.0 + f32::from(dx) * gain).clamp(0.0, last_px(self.view.w));
         let y = (self.pointer.1 + f32::from(dy) * gain).clamp(0.0, last_px(self.view.h));
         self.pointer = (x, y);
-        let next = self.view.nearest_tile(to_px(x), to_px(y));
-        let changed = next != self.view.cursor;
-        self.view.cursor = next;
+        let next = self.view.nearest_pick(to_px(x), to_px(y));
+        let changed = next != self.picked();
+        self.view.set_pick(next);
         changed
+    }
+
+    /// What the pointer is on now.
+    fn picked(&self) -> Option<Pick> {
+        match (self.view.cursor, self.view.tab_cursor) {
+            (Some((row, index)), _) => Some(Pick::Tile(row, index)),
+            (None, Some(tab)) => Some(Pick::Tab(tab)),
+            (None, None) => None,
+        }
+    }
+
+    /// The page tab the pointer is on, if it is on one.
+    #[must_use]
+    pub const fn selected_tab(&self) -> Option<u8> {
+        self.view.tab_cursor
     }
 
     /// What the overlay draws now.

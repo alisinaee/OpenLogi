@@ -28,8 +28,8 @@ pub(super) fn toolbar(
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
     let layout = view.draft().clone();
-    let geometry = layout.geometry(RowFilter::Enabled);
-    let fit = overlay_fit(&layout, cx);
+    let geometry = layout.geometry_paged(RowFilter::Enabled, view.model.page_names().len());
+    let fit = overlay_fit(&layout, view.model.page_names().len(), cx);
     let chip = size_chip(geometry.w, geometry.h, cx);
     h_flex()
         .w_full()

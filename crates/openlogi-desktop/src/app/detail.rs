@@ -930,6 +930,7 @@ fn switcher_designer_card(cx: &mut Context<AppView>) -> impl IntoElement {
             0.35,
             &crate::windows::switcher_designer::row_title,
             &crate::windows::switcher_designer::widget_title,
+            &crate::windows::switcher_designer::page_title,
         ))
         .child(
             Button::new("open-switcher-designer")

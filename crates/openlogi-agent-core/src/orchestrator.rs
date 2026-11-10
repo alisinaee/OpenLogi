@@ -2078,6 +2078,7 @@ impl Orchestrator {
                     &self.config.app_settings.pinned_apps,
                     &self.config.app_settings.app_switcher_rules,
                 ),
+                pages: self.config.app_settings.app_switcher_pages.clone(),
                 rules: self.config.app_settings.app_switcher_rules.clone(),
                 usage: self.app_usage.usage().clone(),
                 frontmost: self.current_app.clone(),

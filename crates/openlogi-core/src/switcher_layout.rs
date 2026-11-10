@@ -22,7 +22,7 @@ mod tests;
 
 pub use templates::Template;
 pub use view::{
-    COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, SwitcherSources, ViewEntry, ViewRow,
+    COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, Pick, SwitcherSources, ViewEntry, ViewRow,
     ViewScope, ViewTile, fit, fit_fill,
 };
 pub use widget::{ClockStyle, Freshness, Reading, ScriptWidget, Widget, WidgetView};
@@ -43,6 +43,9 @@ pub const MAX_LISTS: usize = 5;
 pub const MAX_TILES: usize = 160;
 /// Longest a list row's title may be, in characters.
 pub const MAX_NAME_CHARS: usize = 32;
+/// Most pages a switcher holds: the layout in `app_switcher_layout` plus at
+/// most five more.
+pub const MAX_PAGES: usize = 6;
 /// The share of the display's usable area the overlay may use, per axis.
 pub const MAX_USABLE_SHARE: f32 = 0.8;
 
@@ -54,6 +57,11 @@ pub const ROW_GAP: u32 = 10;
 pub const TITLE_H: u32 = 18;
 /// Gap between a row's title band and its body, in logical px.
 const TITLE_GAP: u32 = 4;
+/// Height of the band that holds the page tabs, in logical px: a tab as high as
+/// a title band, then the gap to the first row.
+pub const TAB_BAND_H: u32 = TITLE_H + 10;
+/// Gap between two page tabs, in logical px.
+const TAB_GAP: u32 = 6;
 
 /// The five grid cell sizes the user picks from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,6 +391,41 @@ pub enum LayoutError {
     /// A script widget has no command, or runs outside `2..=3600` seconds.
     #[error("script widget needs a command and 2 to 3600 seconds between runs")]
     Script,
+    /// More extra pages than [`MAX_PAGES`] allows.
+    #[error("too many pages")]
+    TooManyPages,
+    /// The page index names no page, or the edit does not apply to the first page.
+    #[error("no such page")]
+    UnknownPage,
+}
+
+/// A page of the switcher after the first: a name for its tab and its layout.
+/// The first page is `app_switcher_layout` and has no name of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitcherPage {
+    /// The tab's text, `1..=MAX_NAME_CHARS` characters.
+    pub name: String,
+    /// What the page shows.
+    pub layout: SwitcherLayout,
+}
+
+/// Check the extra pages: at most `MAX_PAGES - 1`, each named and valid.
+///
+/// # Errors
+///
+/// Returns the first rule a page breaks.
+pub fn validate_pages(pages: &[SwitcherPage]) -> Result<(), LayoutError> {
+    if pages.len() >= MAX_PAGES {
+        return Err(LayoutError::TooManyPages);
+    }
+    for page in pages {
+        let chars = page.name.chars().count();
+        if chars == 0 || chars > MAX_NAME_CHARS {
+            return Err(LayoutError::NameLength);
+        }
+        page.layout.validate()?;
+    }
+    Ok(())
 }
 
 /// Logical-pixel rectangle, top-left origin.
@@ -448,6 +491,8 @@ pub struct Geometry {
     pub h: u32,
     /// The laid-out rows, top to bottom.
     pub rows: Vec<RowGeometry>,
+    /// One tab rectangle per page, left to right. Empty with a single page.
+    pub tabs: Vec<Rect>,
 }
 
 /// A logical-pixel length as a float, for scaling. Layout lengths are far
@@ -473,10 +518,22 @@ impl SwitcherLayout {
     /// whole number of cells. A tile's rectangle is its cell span, gaps included.
     #[must_use]
     pub fn geometry(&self, filter: RowFilter) -> Geometry {
+        self.geometry_paged(filter, 1)
+    }
+
+    /// Like [`geometry`](Self::geometry) for a switcher of `pages` pages. With
+    /// more than one, a band of [`TAB_BAND_H`] at the top holds one tab per page
+    /// and every row sits below it.
+    #[must_use]
+    pub fn geometry_paged(&self, filter: RowFilter, pages: usize) -> Geometry {
         let cell = self.cell.px();
         let gap = self.cell.gap();
         let body_w = span(u32::from(self.columns), cell, gap);
         let mut y = PAD;
+        let tabs = tab_rects(body_w, pages);
+        if !tabs.is_empty() {
+            y += TAB_BAND_H;
+        }
         let mut rows = Vec::new();
         for row in self.rows.iter().filter(|row| filter.admits(row.enabled)) {
             let title = (self.titles == Visibility::Shown).then_some(Rect {
@@ -509,7 +566,7 @@ impl SwitcherLayout {
             y += body_h + ROW_GAP;
         }
         let h = if rows.is_empty() {
-            PAD * 2
+            PAD * 2 + if tabs.is_empty() { 0 } else { TITLE_H }
         } else {
             y.saturating_sub(ROW_GAP) + PAD
         };
@@ -517,6 +574,7 @@ impl SwitcherLayout {
             w: body_w + PAD * 2,
             h,
             rows,
+            tabs,
         }
     }
 
@@ -740,6 +798,23 @@ fn tiles_overlap(a: &Tile, b: &Tile) -> bool {
         && u16::from(b.col) < a_right
         && u16::from(a.line) < b_bottom
         && u16::from(b.line) < a_bottom
+}
+
+/// The tab rectangles of `pages` pages over a body `body_w` wide: equal widths in
+/// one line at the top padding. Empty for fewer than two pages.
+fn tab_rects(body_w: u32, pages: usize) -> Vec<Rect> {
+    let Some(count) = u32::try_from(pages).ok().filter(|count| *count > 1) else {
+        return Vec::new();
+    };
+    let width = (body_w.saturating_sub(TAB_GAP * (count - 1)) / count).max(1);
+    (0..count)
+        .map(|index| Rect {
+            x: PAD + index * (width + TAB_GAP),
+            y: PAD,
+            w: width,
+            h: TITLE_H,
+        })
+        .collect()
 }
 
 /// The rectangle of `tile` inside a row whose cell area is `body`.

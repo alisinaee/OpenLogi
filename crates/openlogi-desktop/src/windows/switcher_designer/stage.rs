@@ -50,8 +50,8 @@ pub(super) fn usable(cx: &gpui::App) -> (f32, f32) {
 /// How the overlay is fitted on the display: its scale and whether the 80%
 /// cap limited it. The designer and the overlay use the same rule.
 #[must_use]
-pub(super) fn overlay_fit(layout: &SwitcherLayout, cx: &gpui::App) -> Fit {
-    let geometry = layout.geometry(RowFilter::Enabled);
+pub(super) fn overlay_fit(layout: &SwitcherLayout, pages: usize, cx: &gpui::App) -> Fit {
+    let geometry = layout.geometry_paged(RowFilter::Enabled, pages);
     let (usable_w, usable_h) = usable(cx);
     fit(geometry.w, geometry.h, usable_w, usable_h)
 }
@@ -207,8 +207,13 @@ pub(super) fn stage(
     let pal = theme::palette(cx);
     let shown = view.preview_layout();
     let layout = &shown;
-    let geometry = layout.geometry(RowFilter::All);
-    let mut overlay = layout.view_for_designer(&view.sources);
+    let names = view.model.page_names();
+    let geometry = layout.geometry_paged(RowFilter::All, names.len());
+    let mut overlay = layout.view_for_designer_page(
+        &view.sources,
+        names,
+        u8::try_from(view.model.current_page()).unwrap_or_default(),
+    );
     let now = Instant::now();
     let rects = drawn_by_position(view, layout, &geometry, now);
     let mut apps: BTreeMap<(u16, usize), String> = BTreeMap::new();
@@ -233,7 +238,8 @@ pub(super) fn stage(
     }
     let viewport = window.viewport_size();
     let avail_w = (f32::from(viewport.width) - SIDEBAR_W - 2.0 * MARGIN).max(120.0);
-    let avail_h = (f32::from(viewport.height) - TOOLBAR_H - 2.0 * MARGIN).max(120.0);
+    let avail_h =
+        (f32::from(viewport.height) - TOOLBAR_H - super::pages::STRIP_H - 2.0 * MARGIN).max(120.0);
     let scale = (avail_w / logical_px(geometry.w))
         .min(avail_h / logical_px(geometry.h))
         .min(1.0);
@@ -269,7 +275,13 @@ pub(super) fn stage(
             SharedString::from(format!("{title} · {only}"))
         }
     };
-    let card = canvas_card(&overlay, scale, &context_title, &super::widget_title);
+    let card = canvas_card(
+        &overlay,
+        scale,
+        &context_title,
+        &super::widget_title,
+        &super::page_title,
+    );
     // The stage reports where it sits on screen, so a drag from the sidebar knows
     // which cell the pointer is over.
     view.stage_scale.set(scale);
@@ -296,13 +308,14 @@ pub(super) fn stage(
         stage = stage.child(ghost);
     }
 
-    let fit = overlay_fit(layout, cx);
+    let fit = overlay_fit(layout, view.model.page_names().len(), cx);
     let mut root = v_flex()
         .flex_1()
         .min_w_0()
         .items_center()
         .justify_center()
         .bg(pal.muted)
+        .child(super::pages::page_strip(view, cx))
         .child(stage);
     if !view.live {
         root = root.child(

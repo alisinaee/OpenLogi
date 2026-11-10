@@ -48,6 +48,10 @@ pub(crate) enum OverlayCommand {
     },
     /// The click-mode switcher's Close button.
     CloseSwitcher,
+    /// A click on a page tab of the click-mode switcher canvas.
+    SwitcherPage {
+        page: u8,
+    },
 }
 
 impl OverlayCommand {
@@ -375,6 +379,7 @@ async fn send_command(client: &AgentClient, command: OverlayCommand) -> bool {
             client.switcher_pick(ctx, row, slot).await.is_ok()
         }
         OverlayCommand::CloseSwitcher => client.switcher_close(ctx).await.is_ok(),
+        OverlayCommand::SwitcherPage { page } => client.switcher_page(ctx, page).await.is_ok(),
     }
 }
 

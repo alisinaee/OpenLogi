@@ -226,3 +226,49 @@ fn undo_restores_the_previous_presentation() {
     assert!(model.undo());
     assert_eq!(model.draft().presentation, before);
 }
+
+#[test]
+fn page_changes_share_one_history_and_undo_brings_back_a_removed_page() {
+    let mut model = model();
+    model.add_page("Work".to_owned()).expect("a second page");
+    assert_eq!(model.current_page(), 1);
+    model
+        .apply(|layout| layout.set_columns(12))
+        .expect("edits the new page");
+    assert_eq!(model.stored().0.columns, 10, "the first page is untouched");
+    model.remove_page(1).expect("removes the page");
+    assert_eq!(model.page_names().len(), 1);
+    assert_eq!(model.current_page(), 0);
+
+    assert!(model.undo());
+    assert_eq!(model.page_names(), ["", "Work"]);
+    assert_eq!(model.stored().1[0].layout.columns, 12);
+    assert!(model.undo());
+    assert!(model.undo());
+    assert_eq!(model.page_names().len(), 1);
+    assert!(!model.can_undo());
+}
+
+#[test]
+fn pages_are_capped_named_and_the_first_stays_put() {
+    use openlogi_core::switcher_layout::MAX_PAGES;
+    let mut model = model();
+    for number in 1..MAX_PAGES {
+        model.add_page(format!("p{number}")).expect("room left");
+    }
+    assert_eq!(
+        model.add_page("one too many".to_owned()),
+        Err(LayoutError::TooManyPages)
+    );
+    assert_eq!(model.page_names().len(), MAX_PAGES);
+    assert_eq!(
+        model.rename_page(1, String::new()),
+        Err(LayoutError::NameLength)
+    );
+    assert_eq!(model.page_names()[1], "p1");
+    assert_eq!(
+        model.rename_page(0, "x".to_owned()),
+        Err(LayoutError::UnknownPage)
+    );
+    assert_eq!(model.remove_page(0), Err(LayoutError::UnknownPage));
+}

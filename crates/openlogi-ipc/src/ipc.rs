@@ -212,6 +212,12 @@ pub use succession::Identity;
 ///      gains `readings`, appended last: the latest reading per widget.
 ///      `GestureDirection::Hold` appended after `Click`: a gesture press
 ///      held past the long-press threshold without a swipe.
+///      `CanvasView` gains `pages`, `page`, `tabs` and `tab_cursor`, appended
+///      last in that order: the page names (empty with one page, the first name
+///      empty), the page shown, the tab rectangles, and the tab the pointer is
+///      on. `switcher_page` is appended after `switcher_close`: a click on a
+///      page tab of the click-mode canvas. `AppSettings` gains
+///      `app_switcher_pages` (config file only, not the wire).
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1295,4 +1301,8 @@ pub trait Agent {
     /// Close the click-mode switcher canvas without choosing a tile. Appended
     /// after `switcher_sources`.
     async fn switcher_close();
+    /// Show page `page` on the click-mode switcher canvas, keeping it open:
+    /// the page tab was clicked. Ignored when no canvas is open. Appended
+    /// after `switcher_close`.
+    async fn switcher_page(page: u8);
 }

@@ -501,18 +501,64 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     root.into_any_element()
 }
 
+/// One small tile per page, at its tab rectangle: the shown page lit, the one
+/// under the pointer outlined.
+fn page_tabs(
+    view: &CanvasView,
+    scale: f32,
+    page_title: &dyn Fn(usize, &str) -> SharedString,
+) -> Vec<AnyElement> {
+    let at = |v: u32| px(logical_px(v) * scale);
+    let mut tabs: Vec<AnyElement> = Vec::new();
+    for (index, rect) in view.tabs.iter().enumerate() {
+        let current = usize::from(view.page) == index;
+        let pointed = view.tab_cursor.is_some_and(|tab| usize::from(tab) == index);
+        let name = view.pages.get(index).map_or("", String::as_str);
+        tabs.push(
+            div()
+                .absolute()
+                .left(at(rect.x))
+                .top(at(rect.y))
+                .w(at(rect.w))
+                .h(at(rect.h))
+                .px(px(4.0 * scale))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0 * scale))
+                .border_2()
+                .border_color(if pointed {
+                    SELECTED
+                } else {
+                    gpui::transparent_black()
+                })
+                .bg(gpui::white().opacity(if current { 0.16 } else { 0.06 }))
+                .overflow_hidden()
+                .text_size(px((11.0 * scale).max(4.0)))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if current { TEXT } else { LABEL })
+                .child(div().truncate().child(page_title(index, name)))
+                .into_any_element(),
+        );
+    }
+    tabs
+}
+
 /// Draw the card for `view` at `scale`: each row's title, then each tile at its
-/// rectangle. `row_title` names each row and `widget_title` each widget in the
-/// caller's locale.
+/// rectangle. `row_title` names each row, `widget_title` each widget and
+/// `page_title` each page tab (given its index and the name in the view; the
+/// first page's name is empty) in the caller's locale.
 pub fn canvas_card(
     view: &CanvasView,
     scale: f32,
     row_title: &dyn Fn(&ViewRow) -> SharedString,
     widget_title: &dyn Fn(&Widget) -> SharedString,
+    page_title: &dyn Fn(usize, &str) -> SharedString,
 ) -> impl IntoElement + use<> {
     let at = |v: u32| px(logical_px(v) * scale);
     let labels = view.labels == Visibility::Shown;
     let mut children: Vec<AnyElement> = Vec::new();
+    children.extend(page_tabs(view, scale, page_title));
     for row in &view.rows {
         if let Some(title) = row.title {
             children.push(

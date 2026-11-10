@@ -1085,6 +1085,8 @@ impl Agent for MockAgent {
 
     async fn switcher_close(self, _: Context) {}
 
+    async fn switcher_page(self, _: Context, _page: u8) {}
+
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {
         let mut state = self.state.lock().await;
         let settings = state.settings_for_mut(&route)?;

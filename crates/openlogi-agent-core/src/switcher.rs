@@ -9,8 +9,8 @@ use std::sync::{Arc, PoisonError};
 
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::switcher_layout::{
-    CanvasView, CellSize, SwitcherLayout, SwitcherSources, TileContent, ViewEntry, Visibility,
-    Widget,
+    CanvasView, CellSize, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent, ViewEntry,
+    Visibility, Widget,
 };
 use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRowRules};
 
@@ -24,6 +24,8 @@ pub struct SwitcherInputs {
     /// The layout in force, already resolved from the stored layout and the
     /// legacy Pinned list and row switches.
     pub layout: SwitcherLayout,
+    /// The pages after the first, which `layout` is.
+    pub pages: Vec<SwitcherPage>,
     /// The row rules the Recent and Most used sections read through the layout.
     pub rules: SwitcherRowRules,
     /// The activation history behind the Recent and Most used sections.
@@ -43,6 +45,10 @@ pub trait SwitcherPort: Send + Sync {
     /// placed.
     fn snapshot(&self) -> CanvasView;
 
+    /// Like [`snapshot`](Self::snapshot) for the page at index `page`, the
+    /// first page being 0. A page that does not exist gives the first.
+    fn snapshot_page(&self, page: u8) -> CanvasView;
+
     /// Show `view` as the open switcher, replacing the one on show.
     fn show(&self, view: &CanvasView);
 
@@ -56,6 +62,10 @@ pub trait SwitcherPort: Send + Sync {
     /// Open a click-mode switcher: show the canvas and keep it open until a
     /// tile is clicked or it is closed. Called while one is open, it closes it.
     fn pin(&self);
+
+    /// Show page `page` on the open click-mode canvas, keeping it open. Does
+    /// nothing when no pinned canvas is open.
+    fn pin_page(&self, page: u8);
 
     /// The tile at `slot` of row `row` was clicked on the pinned canvas. Takes
     /// the canvas down and returns what the tile does, or `None` when no
@@ -126,6 +136,10 @@ pub struct NoSwitcherOverlay;
 
 impl SwitcherPort for NoSwitcherOverlay {
     fn snapshot(&self) -> CanvasView {
+        self.snapshot_page(0)
+    }
+
+    fn snapshot_page(&self, _page: u8) -> CanvasView {
         CanvasView {
             w: 0,
             h: 0,
@@ -137,6 +151,10 @@ impl SwitcherPort for NoSwitcherOverlay {
             interactive: false,
             presentation: openlogi_core::switcher_layout::Presentation::Card,
             badges: std::collections::BTreeMap::new(),
+            pages: Vec::new(),
+            page: 0,
+            tabs: Vec::new(),
+            tab_cursor: None,
         }
     }
 
@@ -147,6 +165,8 @@ impl SwitcherPort for NoSwitcherOverlay {
     fn activate(&self, _target: &SwitcherTarget) {}
 
     fn pin(&self) {}
+
+    fn pin_page(&self, _page: u8) {}
 
     fn pick(&self, _row: u16, _slot: u16) -> Option<SwitcherTarget> {
         None
@@ -219,10 +239,9 @@ impl ObservableSwitcher {
                 &running,
                 inputs.frontmost.as_deref(),
             );
-            let listed: Vec<String> = inputs
-                .layout
-                .rows
-                .iter()
+            let listed: Vec<String> = std::iter::once(&inputs.layout)
+                .chain(inputs.pages.iter().map(|page| &page.layout))
+                .flat_map(|layout| layout.rows.iter())
                 .flat_map(|row| row.tiles.iter())
                 .filter_map(|tile| match &tile.content {
                     TileContent::App(id) => Some(id.clone()),
@@ -256,10 +275,23 @@ impl ObservableSwitcher {
 
 impl SwitcherPort for ObservableSwitcher {
     fn snapshot(&self) -> CanvasView {
-        let layout = self
-            .observable
-            .read_switcher(|inputs| inputs.layout.clone());
-        layout.view(&self.sources(&[]))
+        self.snapshot_page(0)
+    }
+
+    fn snapshot_page(&self, page: u8) -> CanvasView {
+        let (layout, names, page) = self.observable.read_switcher(|inputs| {
+            // A page that does not exist is the first.
+            let page = usize::from(page).min(inputs.pages.len());
+            let layout = match page.checked_sub(1) {
+                Some(extra) => inputs.pages[extra].layout.clone(),
+                None => inputs.layout.clone(),
+            };
+            let names: Vec<String> = std::iter::once(String::new())
+                .chain(inputs.pages.iter().map(|page| page.name.clone()))
+                .collect();
+            (layout, names, u8::try_from(page).unwrap_or_default())
+        });
+        layout.view_page(&self.sources(&[]), &names, page)
     }
 
     fn show(&self, view: &CanvasView) {
@@ -334,6 +366,22 @@ impl SwitcherPort for ObservableSwitcher {
             return;
         }
         let mut view = self.snapshot();
+        view.interactive = true;
+        *pinned = Some(view.clone());
+        drop(pinned);
+        self.show(&view);
+    }
+
+    fn pin_page(&self, page: u8) {
+        let mut pinned = self
+            .observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if pinned.is_none() {
+            return;
+        }
+        let mut view = self.snapshot_page(page);
         view.interactive = true;
         *pinned = Some(view.clone());
         drop(pinned);
