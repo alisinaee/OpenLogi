@@ -3,7 +3,7 @@
 use super::*;
 use crate::runtime::FocusBinding;
 use openlogi_core::binding::{GESTURE_SWIPE_THRESHOLD, LongPressBinding};
-use openlogi_core::config::KeyModifiers;
+use openlogi_core::config::{KeyModifiers, MouseChord};
 
 fn token(id: u64, button: ButtonId) -> PressToken {
     PressToken::hook_for_test(id, button)
@@ -1147,5 +1147,132 @@ fn generic_long_press_on_back_is_never_a_native_click() {
             || None
         ),
         EventDisposition::Suppress
+    );
+}
+
+fn chord_maps(chord_bound: bool) -> HookMaps {
+    HookMaps {
+        generic_enabled: true,
+        generic_chords: if chord_bound {
+            BTreeMap::from([(MouseChord::LeftRight, Action::PreviousDesktop)])
+        } else {
+            BTreeMap::new()
+        },
+        ..HookMaps::default()
+    }
+}
+
+/// Left then right, in the window: the chord fires once, the right press and
+/// its release are swallowed, and the left button passes through untouched.
+#[test]
+fn left_then_right_fires_once_and_swallows_only_the_second_button() {
+    use super::super::button::ButtonRuntimeEvent;
+
+    let (dispatcher, _owner, events) = test_dispatcher();
+    let hooks = Arc::new(RwLock::new(chord_maps(true)));
+    let other = generic_mouse_source();
+    let device = Some(&other);
+    let pass = |id, pressed| handle_chord(id, pressed, device, &hooks, &dispatcher, || None);
+
+    assert_eq!(
+        pass(ButtonId::LeftClick, true),
+        Some(EventDisposition::PassThrough)
+    );
+    assert_eq!(
+        pass(ButtonId::RightClick, true),
+        Some(EventDisposition::Suppress)
+    );
+    assert_eq!(
+        pass(ButtonId::RightClick, false),
+        Some(EventDisposition::Suppress)
+    );
+    assert_eq!(
+        pass(ButtonId::LeftClick, false),
+        Some(EventDisposition::PassThrough)
+    );
+
+    let mut started = 0;
+    while let Ok(event) = events.recv_timeout(Duration::from_millis(200)) {
+        if matches!(event, ButtonRuntimeEvent::Started(_)) {
+            started += 1;
+        }
+    }
+    assert_eq!(started, 1, "the chord runs its action exactly once");
+}
+
+#[test]
+fn a_chord_with_no_binding_swallows_nothing() {
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    let hooks = Arc::new(RwLock::new(chord_maps(false)));
+    let other = generic_mouse_source();
+    let device = Some(&other);
+    assert_eq!(
+        handle_chord(
+            ButtonId::LeftClick,
+            true,
+            device,
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        Some(EventDisposition::PassThrough)
+    );
+    assert_eq!(
+        handle_chord(
+            ButtonId::RightClick,
+            true,
+            device,
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        Some(EventDisposition::PassThrough)
+    );
+}
+
+#[test]
+fn a_trackpad_never_completes_a_chord() {
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    let hooks = Arc::new(RwLock::new(chord_maps(true)));
+    let trackpad = EventDevice {
+        product_name: Some("Apple Internal Keyboard / Trackpad".into()),
+        ..EventDevice::default()
+    };
+    let device = Some(&trackpad);
+    handle_chord(
+        ButtonId::LeftClick,
+        true,
+        device,
+        &hooks,
+        &dispatcher,
+        || None,
+    );
+    assert_eq!(
+        handle_chord(
+            ButtonId::RightClick,
+            true,
+            device,
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        Some(EventDisposition::PassThrough)
+    );
+}
+
+#[test]
+fn a_non_primary_button_is_not_a_chord_participant() {
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    let hooks = Arc::new(RwLock::new(chord_maps(true)));
+    assert_eq!(
+        handle_chord(
+            ButtonId::MiddleClick,
+            true,
+            None,
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        None
     );
 }

@@ -3,6 +3,7 @@
 //! Installs the platform hook lazily, reads atomically published button maps,
 //! and converts callback-thread mouse/key input into the shared action runtime.
 
+mod chord;
 mod diverted;
 
 use std::cell::RefCell;
@@ -16,7 +17,7 @@ use openlogi_core::binding::{
     Action, Binding, ButtonId, GestureDirection, SourceClass, SwipeAccumulator, UnattributedPolicy,
     classify_source, default_binding,
 };
-use openlogi_core::config::KeyTrigger;
+use openlogi_core::config::{KeyTrigger, MouseChord};
 use openlogi_hook::{EventDevice, EventDisposition, Hook, HookEvent, KeyEvent, MouseEvent};
 use tracing::{debug, info, warn};
 
@@ -28,6 +29,7 @@ use super::{
 };
 use crate::event_monitor::SharedEventMonitor;
 use crate::flow::FlowInput;
+use chord::{ChordStep, ChordTracker};
 pub(crate) use diverted::DivertedButtons;
 
 /// The button maps and HID++ capture observations the OS-hook callback reads,
@@ -63,6 +65,8 @@ pub struct HookMaps {
     /// Generic-mouse bindings for the application in front, already resolved
     /// with its per-application overlay. Empty when the switch is off.
     pub(crate) generic_bindings: BTreeMap<ButtonId, Binding>,
+    /// Generic-mouse chords in effect. Empty when the switch is off.
+    pub(crate) generic_chords: BTreeMap<MouseChord, Action>,
 }
 
 impl HookMaps {
@@ -226,6 +230,8 @@ thread_local! {
     /// Presses dropped as echoes of a HID++-diverted control. Their release
     /// is dropped too, even if the capture session ends in between.
     static ECHOED_PRESSES: RefCell<HashSet<ButtonId>> = RefCell::new(HashSet::new());
+    /// Pending first button of a left+right chord, and the swallowed second.
+    static CHORD: RefCell<ChordTracker> = RefCell::new(ChordTracker::default());
     /// Function keys whose held action owns an accepted lifecycle. Repeated
     /// key-down events are auto-repeat, not replacement presses; their first
     /// matching key-up ends the lifecycle.
@@ -352,6 +358,53 @@ fn read_press_lookup(
             diverted: device.is_some_and(|source| maps.diverted_buttons.owns(source, id)),
         }
     })
+}
+
+/// Left + right chord. Owns the primary buttons: returns `None` for any other
+/// button, which goes to [`handle_button`]. The first button always passes
+/// through; only a second button that completes a chord is swallowed.
+fn handle_chord(
+    id: ButtonId,
+    pressed: bool,
+    device: Option<&EventDevice>,
+    hooks: &SharedHookMaps,
+    dispatcher: &ActionDispatcher,
+    capture_safari_pid: impl FnOnce() -> Option<i32>,
+) -> Option<EventDisposition> {
+    if !matches!(id, ButtonId::LeftClick | ButtonId::RightClick) {
+        return None;
+    }
+    if !pressed {
+        let swallowed = CHORD.with_borrow_mut(|chord| chord.release(id));
+        if swallowed {
+            dispatcher.try_hook_button_up(id);
+            return Some(EventDisposition::Suppress);
+        }
+        return Some(EventDisposition::PassThrough);
+    }
+    let class = button_source_class(device);
+    if class == SourceClass::Untouchable {
+        return Some(EventDisposition::PassThrough);
+    }
+    let action = hooks
+        .try_read()
+        .ok()
+        .and_then(|maps| maps.generic_chords.get(&MouseChord::LeftRight).cloned());
+    let step = CHORD.with_borrow_mut(|chord| chord.press(id, Instant::now(), action.is_some()));
+    let (ChordStep::Complete(second), Some(action)) = (step, action) else {
+        return Some(EventDisposition::PassThrough);
+    };
+    let target = ActionDispatchTarget::for_pointer(None, capture_safari_pid);
+    if dispatcher
+        .try_hook_button_down(second, Some(&Binding::Single(action)), target)
+        .is_some()
+    {
+        CHORD.with_borrow_mut(|chord| chord.swallow(second));
+        Some(EventDisposition::Suppress)
+    } else {
+        // Rejected input fails open: the second button reaches the desktop.
+        Some(EventDisposition::PassThrough)
+    }
 }
 
 /// Remap path for Middle/Back/Forward. Must stay lock-light and non-blocking.
@@ -625,20 +678,31 @@ pub fn start(
                     id,
                     pressed,
                     device,
-                } => handle_button(
+                } => handle_chord(
                     id,
                     pressed,
                     device.as_ref(),
                     &hooks,
                     &dispatcher,
                     openlogi_hook::frontmost_safari_pid,
-                ),
+                )
+                .unwrap_or_else(|| {
+                    handle_button(
+                        id,
+                        pressed,
+                        device.as_ref(),
+                        &hooks,
+                        &dispatcher,
+                        openlogi_hook::frontmost_safari_pid,
+                    )
+                }),
                 MouseEvent::Moved { delta_x, delta_y } => {
                     flow.moved();
                     handle_moved(delta_x, delta_y, &hooks, &dispatcher)
                 }
                 MouseEvent::CaptureInterrupted => {
                     HOLD.with_borrow_mut(HoldState::cancel);
+                    CHORD.with_borrow_mut(ChordTracker::cancel);
                     HELD_KEYS.with_borrow_mut(HashSet::clear);
                     dispatcher.cancel_hook_thread_buttons();
                     scroll.cancel_hooks();

@@ -881,10 +881,12 @@ impl Orchestrator {
         // does not switch them off.
         let generic_enabled = self.config.generic_mouse.enabled;
         let generic_bindings = self.config.generic_mouse_bindings_for(app);
+        let generic_chords = self.config.generic_mouse_chords();
         if key.is_some_and(|k| !self.config.device_enabled(k)) {
             return HookMaps {
                 generic_enabled,
                 generic_bindings,
+                generic_chords,
                 ..HookMaps::default()
             };
         }
@@ -920,6 +922,7 @@ impl Orchestrator {
             shift_bindings,
             generic_enabled,
             generic_bindings,
+            generic_chords,
             ..HookMaps::default()
         }
     }

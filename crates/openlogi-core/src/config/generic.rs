@@ -264,3 +264,16 @@ mod resolve_tests {
         );
     }
 }
+
+impl Config {
+    /// The generic-mouse chords in effect. Empty when the switch is off, so an
+    /// off table never completes a chord.
+    #[must_use]
+    pub fn generic_mouse_chords(&self) -> BTreeMap<MouseChord, Action> {
+        if self.generic_mouse.enabled {
+            self.generic_mouse.chords.clone()
+        } else {
+            BTreeMap::new()
+        }
+    }
+}

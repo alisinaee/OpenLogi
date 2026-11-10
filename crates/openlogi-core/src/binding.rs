@@ -56,6 +56,6 @@ pub use swipe::{
     GESTURE_SWIPE_THRESHOLD, SwipeAccumulator, detect_swipe,
 };
 pub use value::{
-    Binding, HeldWheel, HoldThreshold, LONG_PRESS_THRESHOLD, LongPressBinding, PerAppBinding,
-    WheelHoldBinding,
+    Binding, CHORD_WINDOW, HeldWheel, HoldThreshold, LONG_PRESS_THRESHOLD, LongPressBinding,
+    PerAppBinding, WheelHoldBinding,
 };
