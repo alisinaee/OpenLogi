@@ -17,7 +17,7 @@ use gpui::{
 };
 use openlogi_core::switcher_layout::{CanvasView, RowKind, ViewEntry, ViewRow, fit, logical_px};
 use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::switcher_card::canvas_card;
+use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
@@ -96,6 +96,14 @@ fn pick_targets(
                     .top(at(tile.rect.y))
                     .w(at(tile.rect.w))
                     .h(at(tile.rect.h))
+                    .rounded(tile_radius(
+                        logical_px(tile.rect.w) * scale,
+                        logical_px(tile.rect.h) * scale,
+                        scale,
+                    ))
+                    .border_2()
+                    .border_color(gpui::transparent_black())
+                    .hover(|style| style.bg(hsla(0.0, 0.0, 1.0, 0.08)).border_color(SELECTED))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, _, _| {
                         let _ = commands.send(OverlayCommand::PickSwitcherTile {

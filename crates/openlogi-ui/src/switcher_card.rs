@@ -9,7 +9,8 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div, img, px,
+    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
+    img, px,
 };
 use openlogi_core::switcher_layout::{CanvasView, ViewEntry, ViewRow, Visibility, logical_px};
 
@@ -48,8 +49,8 @@ const ACTION: Hsla = Hsla {
     l: 0.19,
     a: 1.0,
 };
-/// The selection outline.
-const SELECTED: Hsla = Hsla {
+/// The selection outline, also the hover outline of a clickable tile.
+pub const SELECTED: Hsla = Hsla {
     h: 0.58,
     s: 0.75,
     l: 0.56,
@@ -142,7 +143,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         return div()
             .w(px(face.w))
             .h(px(face.h))
-            .rounded(px((side / 5.0).min(10.0 * face.scale)))
+            .rounded(tile_radius(face.w, face.h, face.scale))
             .bg(gpui::white().opacity(0.03))
             .border_1()
             .border_color(gpui::white().opacity(0.08))
@@ -200,7 +201,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         .items_center()
         .justify_center()
         .gap(px(2.0 * face.scale))
-        .rounded(px((side / 5.0).min(10.0 * face.scale)))
+        .rounded(tile_radius(face.w, face.h, face.scale))
         .border_2()
         .border_color(if face.selected == Selected::Yes {
             SELECTED
@@ -288,6 +289,13 @@ pub fn canvas_card(
         .border_color(BORDER)
         .shadow_lg()
         .children(children)
+}
+
+/// The corner radius of a tile `w` by `h` px drawn at `scale`, so a layer over
+/// the tile can follow its corners.
+#[must_use]
+pub fn tile_radius(w: f32, h: f32, scale: f32) -> Pixels {
+    px((w.min(h) / 5.0).min(10.0 * scale))
 }
 
 /// One cell plus one gap, in layout px: the stride a tile of width `w` cells spans.
