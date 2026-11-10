@@ -300,6 +300,10 @@ impl SwitcherPort for ObservableSwitcher {
                 inputs.appearance.clone(),
             )
         });
+        // The geometry takes the density from the appearance, which the stored
+        // layout does not hold.
+        let mut layout = layout;
+        layout.density = appearance.density;
         let mut view = layout.view_page(&self.sources(&[]), &names, page);
         view.appearance = appearance;
         view

@@ -269,7 +269,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     let mut root = div()
         .w(px(face.w))
         .h(px(face.h))
-        .p(px(4.0 * face.scale))
+        .p(px(p.tile_pad * face.scale))
         .flex()
         .flex_col()
         .items_center()

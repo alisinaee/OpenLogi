@@ -82,9 +82,15 @@ fn arb_layout() -> impl Strategy<Value = SwitcherLayout> {
     (
         MIN_COLUMNS..=MAX_COLUMNS,
         prop::collection::vec((0u16..4, 0u8..6), 0..24),
+        prop_oneof![
+            Just(Density::Compact),
+            Just(Density::Regular),
+            Just(Density::Roomy)
+        ],
     )
-        .prop_map(|(columns, placements)| {
+        .prop_map(|(columns, placements, density)| {
             let mut layout = SwitcherLayout::default_layout();
+            layout.density = density;
             let _ = layout.set_columns(columns);
             for (row, app) in placements {
                 let _ = layout.place_first_free(row, TileContent::App(format!("app.{app}")));
@@ -167,7 +173,10 @@ proptest! {
     fn layouts_survive_a_toml_round_trip(layout in arb_layout()) {
         let text = toml::to_string(&layout).expect("layout serialises");
         let back: SwitcherLayout = toml::from_str(&text).expect("layout parses back");
-        prop_assert_eq!(back, layout);
+        // Density is runtime state the appearance supplies, never stored.
+        let mut expected = layout;
+        expected.density = Density::Regular;
+        prop_assert_eq!(back, expected);
     }
 
     #[test]

@@ -934,7 +934,7 @@ fn tabs_reserve_a_band_above_the_first_row() {
             .all(|pair| pair[0].x + pair[0].w < pair[1].x)
     );
     let last = paged.tabs[2];
-    assert!(last.x + last.w <= paged.w - PAD);
+    assert!(last.x + last.w <= paged.w - Metrics::of(Density::Regular).pad);
 }
 
 #[test]
@@ -1079,4 +1079,18 @@ fn a_centred_tile_keeps_its_place_in_the_row_geometry() {
     let body = geometry.rows[0].body;
     let tile = geometry.rows[0].tiles[0];
     assert_eq!(tile.x - body.x, 4 * (layout.cell.px() + layout.cell.gap()));
+}
+
+#[test]
+fn density_sets_the_padding_of_the_rows() {
+    for density in [Density::Compact, Density::Regular, Density::Roomy] {
+        let mut layout = SwitcherLayout::default_layout();
+        layout.density = density;
+        let geometry = layout.geometry(RowFilter::Enabled);
+        let pad = Metrics::of(density).pad;
+        assert_eq!(geometry.rows[0].body.x, pad, "{density:?}: body starts at the pad");
+        assert!(geometry.w >= 2 * pad, "{density:?}: the pad surrounds the body");
+    }
+    assert!(Metrics::of(Density::Compact).pad < Metrics::of(Density::Regular).pad);
+    assert!(Metrics::of(Density::Roomy).pad > Metrics::of(Density::Regular).pad);
 }

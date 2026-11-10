@@ -100,6 +100,7 @@ fn layout(
     SwitcherLayout {
         start: super::StartOn::default(),
         full_scale: super::FullScale::default(),
+        density: super::Density::default(),
         cell,
         columns,
         labels,

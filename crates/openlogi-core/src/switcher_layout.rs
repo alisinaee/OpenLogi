@@ -60,10 +60,41 @@ pub const MAX_PROFILE_NAME_CHARS: usize = 40;
 /// The share of the display's usable area the overlay may use, per axis.
 pub const MAX_USABLE_SHARE: f32 = 0.8;
 
-/// Padding around the overlay's rows, in logical px.
-pub const PAD: u32 = 14;
-/// Gap between two rows, in logical px.
-pub const ROW_GAP: u32 = 10;
+/// The spacing a density gives, in logical px. The one owner of the density
+/// numbers; geometry and the card both read them from here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Metrics {
+    /// Padding around the overlay's rows.
+    pub pad: u32,
+    /// Gap between two rows.
+    pub row_gap: u32,
+    /// Padding inside a tile, in logical px at scale 1.
+    pub tile_pad: u32,
+}
+
+impl Metrics {
+    /// The metrics of `density`.
+    #[must_use]
+    pub const fn of(density: Density) -> Self {
+        match density {
+            Density::Compact => Self {
+                pad: 10,
+                row_gap: 8,
+                tile_pad: 3,
+            },
+            Density::Regular => Self {
+                pad: 14,
+                row_gap: 10,
+                tile_pad: 4,
+            },
+            Density::Roomy => Self {
+                pad: 20,
+                row_gap: 14,
+                tile_pad: 6,
+            },
+        }
+    }
+}
 /// Height of a row's title band, in logical px.
 pub const TITLE_H: u32 = 18;
 /// Gap between a row's title band and its body, in logical px.
@@ -408,6 +439,10 @@ pub struct SwitcherLayout {
     /// Where the pointer starts when the switcher opens.
     #[serde(default, skip_serializing_if = "StartOn::is_default")]
     pub start: StartOn,
+    /// The spacing the geometry uses. Set from the appearance when a view is
+    /// built; never stored, so the config keeps its own copy in the appearance.
+    #[serde(skip)]
+    pub density: Density,
     /// How a full-screen card is scaled.
     #[serde(default, skip_serializing_if = "FullScale::is_default")]
     pub full_scale: FullScale,
@@ -733,15 +768,16 @@ impl SwitcherLayout {
         let cell = self.cell.px();
         let gap = self.cell.gap();
         let body_w = span(u32::from(self.columns), cell, gap);
-        let mut y = PAD;
-        let tabs = tab_rects(body_w, pages);
+        let metrics = Metrics::of(self.density);
+        let mut y = metrics.pad;
+        let tabs = tab_rects(body_w, pages, metrics.pad);
         if !tabs.is_empty() {
             y += TAB_BAND_H;
         }
         let mut rows = Vec::new();
         for row in self.rows.iter().filter(|row| filter.admits(row.enabled)) {
             let title = (self.titles == Visibility::Shown).then_some(Rect {
-                x: PAD,
+                x: metrics.pad,
                 y,
                 w: body_w,
                 h: TITLE_H,
@@ -751,7 +787,7 @@ impl SwitcherLayout {
             }
             let body_h = span(u32::from(row.height), cell, gap);
             let body = Rect {
-                x: PAD,
+                x: metrics.pad,
                 y,
                 w: body_w,
                 h: body_h,
@@ -772,15 +808,15 @@ impl SwitcherLayout {
                 body,
                 tiles,
             });
-            y += body_h + ROW_GAP;
+            y += body_h + metrics.row_gap;
         }
         let h = if rows.is_empty() {
-            PAD * 2 + if tabs.is_empty() { 0 } else { TITLE_H }
+            metrics.pad * 2 + if tabs.is_empty() { 0 } else { TITLE_H }
         } else {
-            y.saturating_sub(ROW_GAP) + PAD
+            y.saturating_sub(metrics.row_gap) + metrics.pad
         };
         Geometry {
-            w: body_w + PAD * 2,
+            w: body_w + metrics.pad * 2,
             h,
             rows,
             tabs,
@@ -929,6 +965,7 @@ impl SwitcherLayout {
             presentation: Presentation::Card,
             start: StartOn::Previous,
             full_scale: FullScale::Natural,
+            density: Density::Regular,
         }
     }
 
@@ -1015,7 +1052,7 @@ fn tiles_overlap(a: &Tile, b: &Tile) -> bool {
 
 /// The tab rectangles of `pages` pages over a body `body_w` wide: equal widths in
 /// one line at the top padding. Empty for fewer than two pages.
-fn tab_rects(body_w: u32, pages: usize) -> Vec<Rect> {
+fn tab_rects(body_w: u32, pages: usize, pad: u32) -> Vec<Rect> {
     let Some(count) = u32::try_from(pages).ok().filter(|count| *count > 1) else {
         return Vec::new();
     };
@@ -1023,8 +1060,8 @@ fn tab_rects(body_w: u32, pages: usize) -> Vec<Rect> {
     let width = (usable.saturating_sub(TAB_GAP * (count - 1)) / count).max(1);
     (0..count)
         .map(|index| Rect {
-            x: PAD + index * (width + TAB_GAP),
-            y: PAD,
+            x: pad + index * (width + TAB_GAP),
+            y: pad,
             w: width,
             h: TITLE_H,
         })

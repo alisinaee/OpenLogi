@@ -31,6 +31,8 @@ pub struct Palette {
     pub radius_scale: f32,
     /// How a tile is drawn.
     pub tile_style: TileStyle,
+    /// Padding inside a tile, in logical px at scale 1, from the density.
+    pub tile_pad: f32,
 }
 
 /// The base colours one theme gives: lightness and hue for each part.
@@ -164,6 +166,8 @@ impl Palette {
             alert: ALERT,
             radius_scale: radius_scale(appearance.corners),
             tile_style: appearance.tiles,
+            tile_pad: openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad
+                as f32,
         }
     }
 }
