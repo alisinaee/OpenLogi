@@ -101,6 +101,7 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
             }],
             locked: false,
             windows: WindowsMode::PerApp,
+            align: RowAlign::Centre,
         }],
         ..SwitcherLayout::default_layout()
     };
@@ -1016,4 +1017,66 @@ fn a_profile_with_an_invalid_layout_or_page_is_refused() {
     let mut nameless = profile("Pages");
     nameless.pages = vec![page("")];
     assert_eq!(validate_profiles(&[nameless]), Err(LayoutError::NameLength));
+}
+
+fn no_fill_row(tiles: Vec<Tile>, align: RowAlign) -> Row {
+    Row {
+        id: 1,
+        kind: RowKind::MostUsed,
+        name: String::new(),
+        enabled: true,
+        height: 1,
+        fill: false,
+        block: Vec::new(),
+        when: Vec::new(),
+        tiles,
+        locked: false,
+        windows: WindowsMode::PerApp,
+        align,
+    }
+}
+
+fn wide_tile(col: u8, w: u8) -> Tile {
+    Tile {
+        col,
+        line: 0,
+        w,
+        h: 1,
+        content: TileContent::App("a".to_owned()),
+        locked: false,
+    }
+}
+
+#[test]
+fn a_placed_block_is_centred_in_a_no_fill_row() {
+    // A 2-cell block at the left of a 10-column row moves 4 cells right.
+    let row = no_fill_row(vec![wide_tile(0, 2)], RowAlign::Centre);
+    assert_eq!(centring_shift(&row, 10), 4);
+}
+
+#[test]
+fn start_alignment_and_fill_keep_tiles_where_they_are() {
+    let start = no_fill_row(vec![wide_tile(0, 2)], RowAlign::Start);
+    assert_eq!(centring_shift(&start, 10), 0);
+    let mut filled = no_fill_row(vec![wide_tile(0, 2)], RowAlign::Centre);
+    filled.fill = true;
+    assert_eq!(centring_shift(&filled, 10), 0);
+}
+
+#[test]
+fn a_list_row_is_never_centred() {
+    let mut row = no_fill_row(vec![wide_tile(0, 2)], RowAlign::Centre);
+    row.kind = RowKind::List;
+    assert_eq!(centring_shift(&row, 10), 0);
+}
+
+#[test]
+fn a_centred_tile_keeps_its_place_in_the_row_geometry() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.columns = 10;
+    layout.rows = vec![no_fill_row(vec![wide_tile(0, 2)], RowAlign::Centre)];
+    let geometry = layout.geometry(RowFilter::Enabled);
+    let body = geometry.rows[0].body;
+    let tile = geometry.rows[0].tiles[0];
+    assert_eq!(tile.x - body.x, 4 * (layout.cell.px() + layout.cell.gap()));
 }

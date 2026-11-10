@@ -285,6 +285,28 @@ pub struct Row {
     /// `Windows` rows only: one tile per app, or one per window.
     #[serde(default, skip_serializing_if = "WindowsMode::is_default")]
     pub windows: WindowsMode,
+    /// Automatic rows without fill only: where the placed tiles sit across the row.
+    #[serde(default, skip_serializing_if = "RowAlign::is_default")]
+    pub align: RowAlign,
+}
+
+/// Where an automatic row's placed tiles sit across the row when it has room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowAlign {
+    /// Centred in the row.
+    #[default]
+    Centre,
+    /// From the left edge, as stored.
+    Start,
+}
+
+impl RowAlign {
+    /// Whether this is the default, so the setting is left out of the file.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::Centre)
+    }
 }
 
 /// How the `Windows` row lists the open windows.
@@ -336,6 +358,7 @@ impl Row {
             when: Vec::new(),
             locked: false,
             windows: WindowsMode::PerApp,
+            align: RowAlign::Centre,
         }
     }
 
@@ -353,6 +376,7 @@ impl Row {
             when: Vec::new(),
             locked: false,
             windows: WindowsMode::PerApp,
+            align: RowAlign::Centre,
         }
     }
 }
@@ -682,10 +706,15 @@ impl SwitcherLayout {
                 w: body_w,
                 h: body_h,
             };
+            let shift = centring_shift(row, self.columns);
             let tiles = self
                 .effective_tiles(row)
                 .iter()
-                .map(|tile| tile_rect(body, cell, gap, tile))
+                .map(|tile| {
+                    let mut tile = tile.clone();
+                    tile.col = shift_col(tile.col, shift);
+                    tile_rect(body, cell, gap, &tile)
+                })
                 .collect();
             rows.push(RowGeometry {
                 id: row.id,
@@ -948,6 +977,33 @@ fn tab_rects(body_w: u32, pages: usize) -> Vec<Rect> {
             h: TITLE_H,
         })
         .collect()
+}
+
+/// How many cells the placed tiles of `row` move right so they sit centred in
+/// `columns`. Zero unless the row is automatic, has no fill, aligns to the
+/// centre and has room to spare. Only whole cells move.
+#[must_use]
+pub fn centring_shift(row: &Row, columns: u8) -> i32 {
+    if !row.kind.is_automatic() || row.fill || row.align != RowAlign::Centre {
+        return 0;
+    }
+    let Some(first) = row.tiles.iter().map(|tile| i32::from(tile.col)).min() else {
+        return 0;
+    };
+    let last = row
+        .tiles
+        .iter()
+        .map(|tile| i32::from(tile.col) + i32::from(tile.w))
+        .max()
+        .unwrap_or(first);
+    let block = last - first;
+    let start = (i32::from(columns) - block) / 2;
+    start - first
+}
+
+/// `col` moved by `shift` cells, never left of the row's edge.
+fn shift_col(col: u8, shift: i32) -> u8 {
+    u8::try_from((i32::from(col) + shift).max(0)).unwrap_or(u8::MAX)
 }
 
 /// The rectangle of `tile` inside a row whose cell area is `body`.

@@ -208,3 +208,46 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn centred_blocks_stay_inside_the_row_and_keep_their_order(
+        columns in MIN_COLUMNS..=MAX_COLUMNS,
+        spans in prop::collection::vec((1u8..=3, 0u8..=24), 1..6),
+    ) {
+        // Lay the spans out left to right with a gap; the row is not full.
+        let mut tiles = Vec::new();
+        let mut col = 0u8;
+        for (w, skip) in spans {
+            if u32::from(col) + u32::from(w) > u32::from(columns) {
+                break;
+            }
+            tiles.push(Tile { col, line: 0, w, h: 1, content: TileContent::App("a".to_owned()), locked: false });
+            col = col.saturating_add(w).saturating_add(skip % 3);
+        }
+        prop_assume!(!tiles.is_empty());
+        let row = Row {
+            id: 1,
+            kind: RowKind::MostUsed,
+            name: String::new(),
+            enabled: true,
+            height: 1,
+            fill: false,
+            block: Vec::new(),
+            when: Vec::new(),
+            tiles: tiles.clone(),
+            locked: false,
+            windows: WindowsMode::PerApp,
+            align: RowAlign::Centre,
+        };
+        let shift = centring_shift(&row, columns);
+        let mut last_right = i32::MIN;
+        for tile in &tiles {
+            let new_col = i32::from(tile.col) + shift;
+            let right = new_col + i32::from(tile.w);
+            prop_assert!(new_col >= 0 && right <= i32::from(columns), "tile moved out of the row");
+            prop_assert!(new_col >= last_right, "tile order changed");
+            last_right = right;
+        }
+    }
+}
