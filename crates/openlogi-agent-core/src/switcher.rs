@@ -5,6 +5,7 @@
 //! canvas holds right now (the layout, the windows the OS lists, and the usage
 //! history), and how to show or take down the one on screen.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
 use openlogi_core::binding::{Action, ActionRingEntry};
@@ -12,7 +13,7 @@ use openlogi_core::switcher_layout::{
     CanvasView, CellSize, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent, ViewEntry,
     Visibility, Widget,
 };
-use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRowRules};
+use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow};
 
 use crate::live::{Shown, start_sampler};
 use crate::observable::ObservableState;
@@ -226,13 +227,7 @@ impl ObservableSwitcher {
         // An app with a window is running; the rows only ever ask that.
         let running: Vec<String> = windows.iter().map(|w| w.app.id.clone()).collect();
         let (windows, rows, listed, frontmost) = self.observable.read_switcher(|inputs| {
-            let mut windows = windows;
-            windows.retain(|w| {
-                inputs.rules.admits(
-                    openlogi_core::switcher_rows::SwitcherRow::Windows,
-                    &w.app.id,
-                )
-            });
+            let windows = admitted_windows(windows, &inputs.rules);
             let rows = inputs.usage.rows(
                 &inputs.rules,
                 &inputs.pinned,
@@ -250,17 +245,15 @@ impl ObservableSwitcher {
                 .collect();
             (windows, rows, listed, inputs.frontmost.clone())
         });
-        let wanted: std::collections::BTreeSet<String> = rows
+        let wanted = rows
             .pinned
             .iter()
             .chain(&rows.recent)
             .chain(&rows.most_used)
             .map(|app| app.app.id.clone())
             .chain(listed)
-            .chain(extra_icon_ids.iter().cloned())
-            .filter(|id| !icons.contains_key(id))
-            .collect();
-        let missing: Vec<String> = wanted.into_iter().collect();
+            .chain(extra_icon_ids.iter().cloned());
+        let missing = missing_icons(wanted, &icons);
         icons.extend(openlogi_inject::app_icons(&missing));
         SwitcherSources {
             windows,
@@ -419,6 +412,28 @@ impl SwitcherPort for ObservableSwitcher {
     }
 }
 
+/// The windows a switcher offers under `rules`, in the order the OS listed them.
+fn admitted_windows(
+    mut windows: Vec<SwitcherWindow>,
+    rules: &SwitcherRowRules,
+) -> Vec<SwitcherWindow> {
+    windows.retain(|window| rules.admits(SwitcherRow::Windows, &window.app.id));
+    windows
+}
+
+/// The apps in `wanted` whose icon is not in `have` yet, each once, sorted.
+fn missing_icons(
+    wanted: impl IntoIterator<Item = String>,
+    have: &BTreeMap<String, String>,
+) -> Vec<String> {
+    wanted
+        .into_iter()
+        .filter(|id| !have.contains_key(id))
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect()
+}
+
 /// What choosing a widget tile does.
 fn activate_widget(observable: &ObservableState, widget: &Widget) {
     match widget {
@@ -572,5 +587,61 @@ mod tests {
             Some(SwitcherTarget::Window { pid: 42, id: 9 })
         );
         assert_eq!(port.pick(1, 0), None, "the canvas is gone after a pick");
+    }
+
+    #[test]
+    fn a_second_pin_closes_the_pinned_canvas() {
+        let observable = observable();
+        pinned_with_one_window(&observable);
+        let port = ObservableSwitcher::new(Arc::clone(&observable));
+        port.pin();
+        assert!(
+            observable
+                .pinned_canvas()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "a second tap takes the canvas down"
+        );
+    }
+
+    #[test]
+    fn rules_drop_windows_of_excluded_apps_and_keep_order() {
+        let windows = vec![
+            SwitcherWindow {
+                id: 1,
+                pid: 1,
+                app: ForegroundApp::unnamed("keep.a".to_owned()),
+                title: String::new(),
+            },
+            SwitcherWindow {
+                id: 2,
+                pid: 1,
+                app: ForegroundApp::unnamed("drop.b".to_owned()),
+                title: String::new(),
+            },
+            SwitcherWindow {
+                id: 3,
+                pid: 1,
+                app: ForegroundApp::unnamed("keep.a".to_owned()),
+                title: String::new(),
+            },
+        ];
+        let mut rules = SwitcherRowRules::default();
+        rules.never_show = vec!["drop.b".to_owned()];
+        let kept: Vec<u32> = admitted_windows(windows, &rules)
+            .iter()
+            .map(|window| window.id)
+            .collect();
+        assert_eq!(kept, vec![1, 3]);
+    }
+
+    #[test]
+    fn missing_icons_are_the_unseen_apps_once_and_sorted() {
+        let have = BTreeMap::from([("b.app".to_owned(), "b.png".to_owned())]);
+        let wanted = ["c.app", "a.app", "b.app", "a.app"]
+            .iter()
+            .map(|id| (*id).to_owned());
+        assert_eq!(missing_icons(wanted, &have), vec!["a.app", "c.app"]);
     }
 }
