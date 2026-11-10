@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
-    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -19,7 +19,7 @@ use gpui_component::{
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::switcher_layout::{
     Fit, Geometry, MAX_ROW_HEIGHT, MAX_TILE_SPAN, Membership, Rect, Row, RowFilter, RowKind,
-    SwitcherLayout, Tile, TileContent, ViewEntry, Visibility, fit, logical_px,
+    SwitcherLayout, Tile, TileContent, ViewEntry, ViewRow, Visibility, fit, logical_px,
 };
 use openlogi_core::switcher_rows::RowApp;
 use openlogi_ui::switcher_card::canvas_card;
@@ -237,7 +237,28 @@ pub(super) fn stage(
         cx,
     );
 
-    let card = canvas_card(&overlay, scale, &row_title);
+    let context_title = |row: &ViewRow| -> SharedString {
+        let title = row_title(row);
+        let apps: Vec<String> = layout
+            .rows
+            .iter()
+            .find(|candidate| candidate.id == row.id)
+            .map(|candidate| {
+                candidate
+                    .when
+                    .iter()
+                    .map(|id| super::sidebar::app_name(view, id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if apps.is_empty() {
+            title
+        } else {
+            let only = tr!("switcher_designer.only_in", apps => apps.join(", "));
+            SharedString::from(format!("{title} · {only}"))
+        }
+    };
+    let card = canvas_card(&overlay, scale, &context_title);
     // The stage reports where it sits on screen, so a drag from the sidebar knows
     // which cell the pointer is over.
     view.stage_scale.set(scale);

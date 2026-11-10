@@ -88,6 +88,7 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
             height: 1,
             fill: true,
             block: Vec::new(),
+            when: Vec::new(),
             tiles: vec![Tile {
                 col: 0,
                 line: 0,
@@ -546,4 +547,52 @@ fn set_presentation_changes_it_and_setting_back_restores_it() {
     assert_eq!(layout.presentation, Presentation::FullScreen);
     layout.set_presentation(before).expect("always fits");
     assert_eq!(layout.presentation, before);
+}
+
+fn context_layout() -> SwitcherLayout {
+    let mut layout = SwitcherLayout::default_layout();
+    let arc = layout.add_row(RowKind::List).expect("a list fits");
+    layout
+        .set_row_when(arc, vec!["company.thebrowser.Browser".to_owned()])
+        .expect("a list takes apps");
+    layout
+}
+
+fn row_ids(layout: &SwitcherLayout) -> Vec<u16> {
+    layout.rows.iter().map(|row| row.id).collect()
+}
+
+#[test]
+fn for_context_keeps_unconditional_and_matching_rows() {
+    let layout = context_layout();
+    let ids = row_ids(&layout);
+    let inside = layout.for_context(Some("company.thebrowser.Browser"));
+    assert_eq!(row_ids(&inside), ids);
+    let outside = layout.for_context(Some("com.apple.finder"));
+    assert_eq!(row_ids(&outside), ids[..ids.len() - 1]);
+}
+
+#[test]
+fn for_context_without_frontmost_drops_every_conditional_row() {
+    let layout = context_layout();
+    let ids = row_ids(&layout);
+    assert_eq!(row_ids(&layout.for_context(None)), ids[..ids.len() - 1]);
+}
+
+#[test]
+fn set_row_when_rejects_a_non_list_row() {
+    let mut layout = SwitcherLayout::default_layout();
+    assert_eq!(
+        layout.set_row_when(1, vec!["a".to_owned()]),
+        Err(LayoutError::NotList)
+    );
+    assert!(layout.rows[0].when.is_empty());
+}
+
+#[test]
+fn the_overlay_view_hides_context_rows_but_the_designer_shows_them() {
+    let layout = context_layout();
+    let sources = SwitcherSources::default();
+    assert_eq!(layout.view(&sources).rows.len(), 4);
+    assert_eq!(layout.view_for_designer(&sources).rows.len(), 5);
 }

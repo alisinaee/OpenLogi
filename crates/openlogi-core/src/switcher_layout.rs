@@ -223,6 +223,10 @@ pub struct Row {
     /// The tiles placed in this row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tiles: Vec<Tile>,
+    /// List rows only: app ids this row is tied to. Empty means always shown;
+    /// otherwise the row shows only while one of these apps is in front.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
 }
 
 const fn default_fill() -> bool {
@@ -252,6 +256,7 @@ impl Row {
             fill: true,
             block: Vec::new(),
             tiles: Vec::new(),
+            when: Vec::new(),
         }
     }
 
@@ -266,6 +271,7 @@ impl Row {
             fill: false,
             block: Vec::new(),
             tiles: Vec::new(),
+            when: Vec::new(),
         }
     }
 }
@@ -578,6 +584,9 @@ impl SwitcherLayout {
                 if chars == 0 || chars > MAX_NAME_CHARS {
                     return Err(LayoutError::NameLength);
                 }
+            }
+            if row.kind != RowKind::List && !row.when.is_empty() {
+                return Err(LayoutError::NotList);
             }
             if !(1..=MAX_ROW_HEIGHT).contains(&row.height) {
                 return Err(LayoutError::RowHeight);

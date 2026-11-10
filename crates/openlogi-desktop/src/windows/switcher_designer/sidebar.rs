@@ -588,6 +588,9 @@ fn row_inspector(
                 })),
         );
     }
+    if row.kind == RowKind::List {
+        column = column.child(when_section(view, pal, cx, row_id, &row.when));
+    }
     let delete = Button::new("row-delete")
         .small()
         .danger()
@@ -603,6 +606,101 @@ fn row_inspector(
         column
     };
     column.into_any_element()
+}
+
+/// The display name of an app: its window's name, its catalogue name, or its id.
+pub(super) fn app_name(view: &SwitcherDesignerView, id: &str) -> String {
+    view.sources
+        .windows
+        .iter()
+        .find(|window| window.app.id == id)
+        .map(|window| window.app.display_name.clone())
+        .or_else(|| {
+            view.installed
+                .iter()
+                .find(|app| app.id == id)
+                .map(|app| app.name.clone())
+        })
+        .unwrap_or_else(|| id.to_owned())
+}
+
+/// How many matching apps the "Show only in" picker lists at once.
+const WHEN_PICKER_ROWS: usize = 6;
+
+/// "Show only in": a chip per chosen app, then the app search and the matches.
+fn when_section(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+    row_id: u16,
+    chosen: &[String],
+) -> AnyElement {
+    let mut section = v_flex().gap_2().child(heading(
+        pal,
+        if chosen.is_empty() {
+            tr!("switcher_designer.show_always").to_string().into()
+        } else {
+            tr!("switcher_designer.show_only_in").to_string().into()
+        },
+    ));
+    let mut chips = h_flex().flex_wrap().gap_1();
+    for id in chosen {
+        let apps = chosen.to_vec();
+        let removed = id.clone();
+        chips = chips.child(
+            Button::new(ElementId::Name(format!("when-chip-{row_id}-{id}").into()))
+                .small()
+                .label(format!("{} ×", app_name(view, id)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let rest: Vec<String> =
+                        apps.iter().filter(|a| **a != removed).cloned().collect();
+                    let _ = this.edit(cx, |layout| layout.set_row_when(row_id, rest));
+                })),
+        );
+    }
+    section = section.child(chips);
+    let query = view.app_search.read(cx).value().to_string();
+    let mut seen = BTreeSet::new();
+    let candidates: Vec<(String, String)> = view
+        .sources
+        .windows
+        .iter()
+        .map(|window| (window.app.id.clone(), window.app.display_name.clone()))
+        .chain(
+            view.installed
+                .iter()
+                .map(|app| (app.id.clone(), app.name.clone())),
+        )
+        .filter(|(id, name)| {
+            !chosen.contains(id) && app_matches(&query, id, name) && seen.insert(id.clone())
+        })
+        .take(WHEN_PICKER_ROWS)
+        .collect();
+    section = section.child(control_input(&view.app_search).w_full());
+    for (id, name) in candidates {
+        let mut apps = chosen.to_vec();
+        apps.push(id.clone());
+        section = section.child(
+            h_flex()
+                .id(ElementId::Name(format!("when-pick-{row_id}-{id}").into()))
+                .h(px(28.0))
+                .px_2()
+                .items_center()
+                .rounded(pal.control_radius)
+                .hover(|style| style.bg(pal.control_hover))
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        let apps = apps.clone();
+                        let _ = this.edit(cx, |layout| layout.set_row_when(row_id, apps));
+                    }),
+                )
+                .child(div().truncate().child(name)),
+        );
+    }
+    section.into_any_element()
 }
 
 fn overlay_inspector(

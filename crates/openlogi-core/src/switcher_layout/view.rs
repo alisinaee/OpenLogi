@@ -27,6 +27,8 @@ pub struct SwitcherSources {
     pub rows: SwitcherRows,
     /// Rendered icon file per app id.
     pub icons: BTreeMap<String, String>,
+    /// Id of the app in front when the view was sampled, when known.
+    pub frontmost: Option<String>,
 }
 
 impl SwitcherSources {
@@ -66,6 +68,7 @@ impl SwitcherSources {
                 most_used: vec![row_app("com.apple.Finder", "Finder", true)],
             },
             icons: BTreeMap::new(),
+            frontmost: None,
         }
     }
 }
@@ -200,7 +203,20 @@ impl SwitcherLayout {
     /// The overlay's view: enabled rows, each tile filled from `sources`.
     #[must_use]
     pub fn view(&self, sources: &SwitcherSources) -> CanvasView {
-        self.build(sources, ViewScope::Overlay)
+        self.for_context(sources.frontmost.as_deref())
+            .build(sources, ViewScope::Overlay)
+    }
+
+    /// This layout without the context rows that do not apply: rows tied to
+    /// apps are kept only while `frontmost` is one of them. With `None`, every
+    /// context row is dropped. Row ids are unchanged.
+    #[must_use]
+    pub fn for_context(&self, frontmost: Option<&str>) -> Self {
+        let mut layout = self.clone();
+        layout.rows.retain(|row| {
+            row.when.is_empty() || frontmost.is_some_and(|app| row.when.iter().any(|id| id == app))
+        });
+        layout
     }
 
     /// The designer's view: every row, with unfilled slots marked as such.

@@ -201,6 +201,10 @@ pub use succession::Identity;
 ///      click-mode switcher; `CanvasView` gains `interactive`, appended last.
 ///      `CanvasView` gains `presentation` after it: how the overlay sits on
 ///      the screen, a card or the whole usable area.
+///      `SwitcherSources` gains `frontmost`, appended last: the id of the app
+///      in front, which context rows are matched against.
+///      `Row` gains `when`, appended last and skipped while empty: the app
+///      ids a list row is tied to.
 ///      `GestureDirection::Hold` appended after `Click`: a gesture press
 ///      held past the long-press threshold without a swipe.
 pub const PROTOCOL_VERSION: u32 = 45;

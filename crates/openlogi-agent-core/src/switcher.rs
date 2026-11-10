@@ -173,7 +173,7 @@ impl ObservableSwitcher {
         let (windows, mut icons) = openlogi_inject::open_windows();
         // An app with a window is running; the rows only ever ask that.
         let running: Vec<String> = windows.iter().map(|w| w.app.id.clone()).collect();
-        let (windows, rows, listed) = self.observable.read_switcher(|inputs| {
+        let (windows, rows, listed, frontmost) = self.observable.read_switcher(|inputs| {
             let mut windows = windows;
             windows.retain(|w| {
                 inputs.rules.admits(
@@ -197,7 +197,7 @@ impl ObservableSwitcher {
                     TileContent::Slot | TileContent::Action(_) => None,
                 })
                 .collect();
-            (windows, rows, listed)
+            (windows, rows, listed, inputs.frontmost.clone())
         });
         let wanted: std::collections::BTreeSet<String> = rows
             .pinned
@@ -215,6 +215,7 @@ impl ObservableSwitcher {
             windows,
             rows,
             icons,
+            frontmost,
         }
     }
 }

@@ -170,6 +170,23 @@ impl SwitcherLayout {
         })
     }
 
+    /// Tie a list row to apps: it shows only while one of `apps` is in front.
+    /// An empty list shows the row always.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id` or the row is not a list.
+    pub fn set_row_when(&mut self, id: u16, apps: Vec<String>) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, id)?;
+            if row.kind != RowKind::List {
+                return Err(LayoutError::NotList);
+            }
+            row.when = apps;
+            Ok(())
+        })
+    }
+
     /// Set a row's height in cells.
     ///
     /// # Errors
