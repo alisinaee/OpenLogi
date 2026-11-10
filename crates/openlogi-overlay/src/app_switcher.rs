@@ -11,7 +11,7 @@
 //! only then does it take a click target over each tile and a Close button.
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _, StatefulInteractiveElement as _, prelude::FluentBuilder as _,
     IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString, Size, Styled, Window,
     WindowHandle, div, hsla, px, white,
 };
@@ -44,14 +44,16 @@ pub(crate) struct Panel {
     view: CanvasView,
     scale: f32,
     commands: UnboundedSender<OverlayCommand>,
+    /// The tile under the pointer, by row id and slot, on a click-mode card.
+    hovered: Option<(u16, u16)>,
 }
 
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window_size(&self.view, self.scale);
         let mut layers: Vec<AnyElement> = Vec::new();
         if self.view.interactive {
-            layers.extend(pick_targets(&self.view, self.scale, &self.commands));
+            layers.extend(self.pick_targets(cx));
             layers.push(close_button(&self.commands));
         }
         div()
@@ -70,52 +72,66 @@ impl Render for Panel {
     }
 }
 
-/// One transparent click target over each tile that shows an entry, sending its
-/// row and slot to the agent.
-fn pick_targets(
-    view: &CanvasView,
-    scale: f32,
-    commands: &UnboundedSender<OverlayCommand>,
-) -> Vec<AnyElement> {
-    let at = |v: u32| px(logical_px(v) * scale);
-    let mut targets = Vec::new();
-    for row in &view.rows {
-        for (index, tile) in row.tiles.iter().enumerate() {
-            if matches!(tile.entry, ViewEntry::EmptySlot) {
-                continue;
+impl Panel {
+    /// One click target over each tile that shows an entry, sending its row and
+    /// slot to the agent. The tile under the pointer is lit and outlined.
+    fn pick_targets(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let scale = self.scale;
+        let at = |v: u32| px(logical_px(v) * scale);
+        let mut targets = Vec::new();
+        for row in &self.view.rows {
+            for (index, tile) in row.tiles.iter().enumerate() {
+                if matches!(tile.entry, ViewEntry::EmptySlot) {
+                    continue;
+                }
+                let Ok(slot) = u16::try_from(index) else {
+                    continue;
+                };
+                let key = (row.id, slot);
+                let lit = self.hovered == Some(key);
+                let commands = self.commands.clone();
+                targets.push(
+                    div()
+                        .id(("switcher-tile", u32::from(row.id) << 16 | u32::from(slot)))
+                        .absolute()
+                        .left(at(tile.rect.x))
+                        .top(at(tile.rect.y))
+                        .w(at(tile.rect.w))
+                        .h(at(tile.rect.h))
+                        .rounded(tile_radius(
+                            logical_px(tile.rect.w) * scale,
+                            logical_px(tile.rect.h) * scale,
+                            scale,
+                        ))
+                        .border_2()
+                        .border_color(if lit {
+                            SELECTED
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .when(lit, |target| target.bg(hsla(0.0, 0.0, 1.0, 0.08)))
+                        .cursor_pointer()
+                        .on_hover(cx.listener(move |this, hovered, _, cx| {
+                            if *hovered && this.hovered != Some(key) {
+                                this.hovered = Some(key);
+                                cx.notify();
+                            } else if !*hovered && this.hovered == Some(key) {
+                                this.hovered = None;
+                                cx.notify();
+                            }
+                        }))
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                            let _ = commands.send(OverlayCommand::PickSwitcherTile {
+                                row: key.0,
+                                slot: key.1,
+                            });
+                        })
+                        .into_any_element(),
+                );
             }
-            let Ok(slot) = u16::try_from(index) else {
-                continue;
-            };
-            let row_id = row.id;
-            let commands = commands.clone();
-            targets.push(
-                div()
-                    .absolute()
-                    .left(at(tile.rect.x))
-                    .top(at(tile.rect.y))
-                    .w(at(tile.rect.w))
-                    .h(at(tile.rect.h))
-                    .rounded(tile_radius(
-                        logical_px(tile.rect.w) * scale,
-                        logical_px(tile.rect.h) * scale,
-                        scale,
-                    ))
-                    .border_2()
-                    .border_color(gpui::transparent_black())
-                    .hover(|style| style.bg(hsla(0.0, 0.0, 1.0, 0.08)).border_color(SELECTED))
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                        let _ = commands.send(OverlayCommand::PickSwitcherTile {
-                            row: row_id,
-                            slot,
-                        });
-                    })
-                    .into_any_element(),
-            );
         }
+        targets
     }
-    targets
 }
 
 /// The Close button of a click-mode card, in its top-right corner.
@@ -209,15 +225,11 @@ pub(crate) fn present(
             .read(cx)
             .is_ok_and(|panel| window_size(&panel.view, panel.scale) == wanted);
         if same_size && !reused {
-            let next = Panel {
-                view: view.clone(),
-                scale,
-                commands: commands.clone(),
-            };
+            let next = view.clone();
             reused = handle
                 .update(cx, |panel, _, cx| {
-                    panel.view = next.view;
-                    panel.scale = next.scale;
+                    panel.view = next;
+                    panel.scale = scale;
                     cx.notify();
                 })
                 .is_ok();
@@ -250,6 +262,7 @@ pub(crate) fn present(
                 view: view.clone(),
                 scale,
                 commands: commands.clone(),
+                hovered: None,
             })
         })
     });
