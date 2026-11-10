@@ -6,13 +6,16 @@ use std::collections::BTreeSet;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, SharedString, Styled as _, div, img, px,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    img, px,
 };
 use gpui_component::{
     Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
+    tab::{Tab, TabBar},
+    tooltip::Tooltip,
     v_flex,
 };
 use openlogi_core::switcher_layout::{
@@ -38,6 +41,38 @@ pub(super) fn sidebar(
         SidebarTab::Widgets => widgets_body(view, pal, cx),
         SidebarTab::Inspector => inspector_body(view, pal, cx),
     };
+    let weak = cx.entity().downgrade();
+    let selected_tab = match view.tab {
+        SidebarTab::Apps => 0,
+        SidebarTab::Actions => 1,
+        SidebarTab::Widgets => 2,
+        SidebarTab::Inspector => 3,
+    };
+    // Each tab shares the bar equally and cuts a long translation short.
+    let tab = |label: String| Tab::new().label(label).flex_1().min_w_0().overflow_hidden();
+    let tabs = TabBar::new("sidebar-tabs")
+        .underline()
+        .w_full()
+        .last_empty_space(div())
+        .selected_index(selected_tab)
+        .child(tab(tr!("switcher_designer.tab_apps").to_string()))
+        .child(tab(tr!("switcher_designer.tab_actions").to_string()))
+        .child(tab(tr!("switcher_designer.tab_widgets").to_string()))
+        .child(tab(tr!("switcher_designer.tab_inspector").to_string()))
+        .on_click(move |index: &usize, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.tab = match index {
+                    0 => SidebarTab::Apps,
+                    1 => SidebarTab::Actions,
+                    2 => SidebarTab::Widgets,
+                    _ => SidebarTab::Inspector,
+                };
+                if this.tab == SidebarTab::Actions {
+                    this.ensure_shortcuts(cx);
+                }
+                cx.notify();
+            });
+        });
     v_flex()
         .w(px(320.0))
         .h_full()
@@ -46,59 +81,19 @@ pub(super) fn sidebar(
         .border_color(pal.border)
         .bg(pal.panel)
         .child(
-            h_flex()
-                .gap_2()
-                .p_2()
+            div()
+                .px_4()
+                .pt_3()
                 .border_b_1()
                 .border_color(pal.border)
-                .child(
-                    Button::new("sidebar-tab-apps")
-                        .small()
-                        .label(tr!("switcher_designer.tab_apps").to_string())
-                        .selected(view.tab == SidebarTab::Apps)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tab = SidebarTab::Apps;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("sidebar-tab-actions")
-                        .small()
-                        .label(tr!("switcher_designer.tab_actions").to_string())
-                        .selected(view.tab == SidebarTab::Actions)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tab = SidebarTab::Actions;
-                            this.ensure_shortcuts(cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("sidebar-tab-widgets")
-                        .small()
-                        .label(tr!("switcher_designer.tab_widgets").to_string())
-                        .selected(view.tab == SidebarTab::Widgets)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tab = SidebarTab::Widgets;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("sidebar-tab-inspector")
-                        .small()
-                        .label(tr!("switcher_designer.tab_inspector").to_string())
-                        .selected(view.tab == SidebarTab::Inspector)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tab = SidebarTab::Inspector;
-                            cx.notify();
-                        })),
-                ),
+                .child(tabs),
         )
         .child(
             div()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
-                .p_2()
+                .p_4()
                 .child(body),
         )
 }
@@ -128,8 +123,7 @@ fn actions_body(
     pal: Palette,
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
-    let mut rows: Vec<AnyElement> =
-        vec![heading(pal, tr!("switcher_designer.quick").to_string().into()).into_any_element()];
+    let mut rows: Vec<AnyElement> = Vec::new();
     for (action, name) in presets() {
         let Ok(ring) = RingAction::new(action) else {
             continue;
@@ -137,8 +131,16 @@ fn actions_body(
         let entry = ActionRingEntry::new(ring).with_label(name);
         rows.push(action_row(pal, entry, name, cx));
     }
-    rows.push(custom_actions(view, pal, cx));
-    v_flex().w_full().children(rows).into_any_element()
+    v_flex()
+        .w_full()
+        .gap_4()
+        .child(section(
+            pal,
+            tr!("switcher_designer.quick").to_string(),
+            rows,
+        ))
+        .child(custom_actions(view, pal, cx))
+        .into_any_element()
 }
 
 /// Your own shortcuts: a folder or a file from the disk, and a typed command.
@@ -148,13 +150,10 @@ fn custom_actions(
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     v_flex()
-        .gap_2()
-        .pt_4()
-        .child(heading(
+        .gap_4()
+        .child(field(
             pal,
-            tr!("switcher_designer.custom").to_string().into(),
-        ))
-        .child(
+            tr!("switcher_designer.custom").to_string(),
             h_flex()
                 .gap_2()
                 .child(
@@ -173,12 +172,17 @@ fn custom_actions(
                             this.choose_path(PathChoice::File, cx);
                         })),
                 ),
-        )
+        ))
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().flex_1().child(control_input(&view.command_input)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(control_input(&view.command_input)),
+                )
                 .child(
                     Button::new("add-command")
                         .small()
@@ -201,8 +205,8 @@ fn action_row(
     let label = name.to_owned();
     h_flex()
         .id(ElementId::Name(format!("switcher-action-{name}").into()))
-        .h(px(36.0))
-        .px_2()
+        .h(px(32.0))
+        .px_3()
         .items_center()
         .rounded(pal.control_radius)
         .hover(|style| style.bg(pal.control_hover))
@@ -215,10 +219,12 @@ fn action_row(
             }),
         )
         .child(
-            div()
-                .flex_1()
-                .text_size(px(12.0))
-                .child(SharedString::from(name)),
+            line(
+                ElementId::Name(format!("switcher-action-name-{name}").into()),
+                name,
+                12.0,
+            )
+            .flex_1(),
         )
         .into_any_element()
 }
@@ -248,7 +254,8 @@ fn widgets_body(
     }
     v_flex()
         .w_full()
-        .children(rows)
+        .gap_4()
+        .child(v_flex().gap_0p5().children(rows))
         .child(super::script_form::section(view, pal, cx))
         .into_any_element()
 }
@@ -266,8 +273,8 @@ fn widget_row(
         .id(ElementId::Name(
             format!("switcher-widget-{position}").into(),
         ))
-        .h(px(36.0))
-        .px_2()
+        .h(px(32.0))
+        .px_3()
         .items_center()
         .rounded(pal.control_radius)
         .hover(|style| style.bg(pal.control_hover))
@@ -284,17 +291,66 @@ fn widget_row(
                 );
             }),
         )
-        .child(div().flex_1().text_size(px(12.0)).child(name))
+        .child(
+            line(
+                ElementId::Name(format!("switcher-widget-name-{position}").into()),
+                name,
+                12.0,
+            )
+            .flex_1(),
+        )
         .into_any_element()
 }
 
-/// A small section heading in the sidebar.
-pub(super) fn heading(pal: Palette, text: SharedString) -> impl IntoElement {
+/// One line of sidebar text, cut short with an ellipsis and, since the cut hides
+/// words, carrying the full text as its tooltip.
+pub(super) fn line(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    size: f32,
+) -> Stateful<gpui::Div> {
+    let text: SharedString = text.into();
+    let tip = text.clone();
     div()
-        .pb_1()
-        .text_size(px(12.0))
-        .text_color(pal.text_muted)
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .text_size(px(size))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(text)
+}
+
+/// A small section heading in the sidebar: 12 px, muted, one line.
+pub(super) fn heading(pal: Palette, text: SharedString) -> impl IntoElement {
+    line(
+        ElementId::Name(format!("sidebar-heading-{text}").into()),
+        text,
+        12.0,
+    )
+    .text_color(pal.text_muted)
+}
+
+/// A heading above its control: 8 px apart.
+fn field(pal: Palette, title: String, control: impl IntoElement) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .child(heading(pal, title.into()))
+        .child(control)
+        .into_any_element()
+}
+
+/// A heading above a stack of rows. Sections sit 16 px apart in their tab.
+fn section(pal: Palette, title: String, rows: Vec<AnyElement>) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .child(heading(pal, title.into()))
+        .child(v_flex().gap_0p5().children(rows))
+        .into_any_element()
+}
+
+/// The name of the selected object at the top of the inspector: 14 px.
+fn title_line(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
+    line(id, text, 14.0).into_any_element()
 }
 
 /// The apps tab: the running apps, then every installed app. Each row is
@@ -320,45 +376,44 @@ fn apps_body(
         .map(|app| (app.id.clone(), app.name.clone()))
         .filter(|(id, name)| app_matches(&query, id, name))
         .collect();
-    let mut rows: Vec<AnyElement> =
-        vec![control_input(&view.app_search).w_full().into_any_element()];
+    let mut body = v_flex()
+        .w_full()
+        .gap_4()
+        .child(control_input(&view.app_search).w_full());
     if running.is_empty() && installed.is_empty() {
-        rows.push(
-            div()
-                .py_4()
-                .text_size(px(12.0))
-                .text_color(pal.text_muted)
-                .child(
-                    tr!("switcher_designer.no_apps_match", query => query.trim().to_owned())
-                        .to_string(),
-                )
-                .into_any_element(),
-        );
+        body = body.child(div().text_size(px(12.0)).text_color(pal.text_muted).child(
+            tr!("switcher_designer.no_apps_match", query => query.trim().to_owned()).to_string(),
+        ));
     }
     if !running.is_empty() {
-        rows.push(
-            heading(pal, tr!("switcher_designer.running").to_string().into()).into_any_element(),
-        );
-        for (id, name) in running {
-            rows.push(app_row(view, pal, &id, name, cx));
-        }
+        let rows = running
+            .into_iter()
+            .map(|(id, name)| app_row(view, pal, &id, name, cx))
+            .collect();
+        body = body.child(section(
+            pal,
+            tr!("switcher_designer.running").to_string(),
+            rows,
+        ));
     }
     if !installed.is_empty() {
-        rows.push(
-            heading(pal, tr!("switcher_designer.installed").to_string().into()).into_any_element(),
-        );
-        for (id, name) in installed {
-            rows.push(app_row(view, pal, &id, name, cx));
-        }
+        let rows = installed
+            .into_iter()
+            .map(|(id, name)| app_row(view, pal, &id, name, cx))
+            .collect();
+        body = body.child(section(
+            pal,
+            tr!("switcher_designer.installed").to_string(),
+            rows,
+        ));
     }
-    rows.push(
+    body.child(
         Button::new("choose-app")
             .small()
             .label(tr!("switcher_designer.choose_app").to_string())
-            .on_click(cx.listener(|this, _, _, cx| this.choose_path(PathChoice::App, cx)))
-            .into_any_element(),
-    );
-    v_flex().w_full().gap_1().children(rows).into_any_element()
+            .on_click(cx.listener(|this, _, _, cx| this.choose_path(PathChoice::App, cx))),
+    )
+    .into_any_element()
 }
 
 /// Whether an app matches the search: an empty query matches everything, otherwise
@@ -410,8 +465,8 @@ fn app_row(
     let item_name = name.clone();
     h_flex()
         .id(ElementId::Name(format!("switcher-app-{id}").into()))
-        .h(px(36.0))
-        .px_2()
+        .h(px(32.0))
+        .px_3()
         .gap_2()
         .items_center()
         .rounded(pal.control_radius)
@@ -431,19 +486,19 @@ fn app_row(
         )
         .child(face)
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .child(name),
+            line(
+                ElementId::Name(format!("switcher-app-name-{id}").into()),
+                name,
+                12.0,
+            )
+            .flex_1(),
         )
         .when(placed, |row| {
             row.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(pal.text_muted)
-                    .child("✓"),
+                Icon::empty()
+                    .path("icons/check.svg")
+                    .size(px(12.0))
+                    .text_color(pal.text_muted),
             )
         })
         .into_any_element()
@@ -482,15 +537,9 @@ fn tile_inspector(
         TileContent::Widget(widget) => super::widget_title(widget).to_string(),
         TileContent::Slot => tr!("switcher_designer.slot").to_string(),
     };
-    let mut column = v_flex()
-        .gap_3()
-        .child(div().text_size(px(13.0)).child(SharedString::from(name)))
-        .child(heading(
-            pal,
-            tr!("switcher_designer.size").to_string().into(),
-        ));
+    let mut column = v_flex().gap_4().child(title_line("tile-title", name));
     let sizes = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (3, 2), (4, 2)];
-    let mut size_row = h_flex().gap_1().flex_wrap();
+    let mut size_row = h_flex().gap_2().flex_wrap();
     for (w, h) in sizes {
         size_row = size_row.child(
             Button::new(ElementId::Name(format!("tile-size-{w}x{h}").into()))
@@ -502,7 +551,11 @@ fn tile_inspector(
                 })),
         );
     }
-    column = column.child(size_row);
+    column = column.child(field(
+        pal,
+        tr!("switcher_designer.size").to_string(),
+        size_row,
+    ));
     if let TileContent::App(id) = &tile.content {
         let id = id.clone();
         column = column.child(
@@ -516,7 +569,7 @@ fn tile_inspector(
     }
     if let TileContent::Widget(Widget::Clock(style)) = &tile.content {
         let current = *style;
-        let mut toggle = h_flex().gap_1();
+        let mut toggle = h_flex().gap_2();
         for (id, choice, label) in [
             (
                 "tile-clock-24h",
@@ -576,7 +629,7 @@ fn action_style_editor(
     column: gpui::Div,
 ) -> gpui::Div {
     let current = entry.custom_icon();
-    let mut grid = h_flex().flex_wrap().gap_1();
+    let mut grid = h_flex().flex_wrap().gap_2();
     for (position, icon) in ActionRingIcon::ALL.into_iter().enumerate() {
         grid = grid.child(
             Button::new(("tile-icon", position))
@@ -603,16 +656,12 @@ fn action_style_editor(
         );
     }
     column
-        .child(heading(
+        .child(field(
             pal,
-            tr!("switcher_designer.label").to_string().into(),
+            tr!("switcher_designer.label").to_string(),
+            control_input(&view.label_input),
         ))
-        .child(control_input(&view.label_input))
-        .child(heading(
-            pal,
-            tr!("switcher_designer.icon").to_string().into(),
-        ))
-        .child(grid)
+        .child(field(pal, tr!("switcher_designer.icon").to_string(), grid))
 }
 
 fn row_inspector(
@@ -638,19 +687,19 @@ fn row_inspector(
     let enabled = row.enabled;
     let filled = row.fill;
     let mut column = v_flex()
-        .gap_3()
-        .child(div().text_size(px(13.0)).child(SharedString::from(title)))
-        .child(heading(
+        .gap_4()
+        .child(title_line("row-title", title))
+        .child(field(
             pal,
-            tr!("switcher_designer.height").to_string().into(),
-        ))
-        .child(
+            tr!("switcher_designer.height").to_string(),
             h_flex()
                 .gap_2()
+                .items_center()
                 .child(
                     Button::new("row-height-down")
                         .small()
-                        .label("−")
+                        .icon(super::stage::lucide(super::stage::MINUS_ICON))
+                        .tooltip(tr!("switcher_designer.shorter").to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let _ = this.edit(cx, |layout| {
                                 layout.set_row_height(row_id, height.saturating_sub(1).max(1))
@@ -661,14 +710,15 @@ fn row_inspector(
                 .child(
                     Button::new("row-height-up")
                         .small()
-                        .label("+")
+                        .icon(super::stage::lucide(super::stage::PLUS_ICON))
+                        .tooltip(tr!("switcher_designer.taller").to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let _ = this.edit(cx, |layout| {
                                 layout.set_row_height(row_id, height.saturating_add(1))
                             });
                         })),
                 ),
-        )
+        ))
         .child(
             Button::new("row-visible")
                 .small()
@@ -753,7 +803,7 @@ fn when_section(
             tr!("switcher_designer.show_only_in").to_string().into()
         },
     ));
-    let mut chips = h_flex().flex_wrap().gap_1();
+    let mut chips = h_flex().flex_wrap().gap_2();
     for id in chosen {
         let apps = chosen.to_vec();
         let removed = id.clone();
@@ -793,13 +843,12 @@ fn when_section(
         section = section.child(
             h_flex()
                 .id(ElementId::Name(format!("when-pick-{row_id}-{id}").into()))
-                .h(px(28.0))
-                .px_2()
+                .h(px(32.0))
+                .px_3()
                 .items_center()
                 .rounded(pal.control_radius)
                 .hover(|style| style.bg(pal.control_hover))
                 .cursor_pointer()
-                .text_size(px(12.0))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -807,7 +856,14 @@ fn when_section(
                         let _ = this.edit(cx, |layout| layout.set_row_when(row_id, apps));
                     }),
                 )
-                .child(div().truncate().child(name)),
+                .child(
+                    line(
+                        ElementId::Name(format!("when-pick-name-{row_id}-{id}").into()),
+                        name,
+                        12.0,
+                    )
+                    .flex_1(),
+                ),
         );
     }
     section.into_any_element()
@@ -821,7 +877,7 @@ fn overlay_inspector(
     let layout = view.draft();
     let bans: Vec<String> = layout.never_show.clone();
     let presentation = layout.presentation;
-    let mut modes = h_flex().gap_1();
+    let mut modes = h_flex().gap_2();
     for (mode, id, label) in [
         (
             Presentation::Card,
@@ -844,50 +900,61 @@ fn overlay_inspector(
                 })),
         );
     }
-    let mut column = v_flex()
-        .gap_3()
-        .child(heading(
-            pal,
-            tr!("switcher_designer.presentation").to_string().into(),
-        ))
-        .child(modes)
-        .child(heading(
-            pal,
-            tr!("switcher_designer.never_show_title").to_string().into(),
-        ));
+    let mut ban_rows: Vec<AnyElement> = Vec::new();
     if bans.is_empty() {
-        column = column.child(
+        ban_rows.push(
             div()
                 .text_size(px(12.0))
                 .text_color(pal.text_muted)
-                .child(tr!("switcher_designer.no_bans").to_string()),
+                .child(tr!("switcher_designer.no_bans").to_string())
+                .into_any_element(),
         );
     }
     for id in bans {
         let remove_id = id.clone();
-        column = column.child(
+        ban_rows.push(
             h_flex()
+                .h(px(32.0))
+                .px_3()
+                .gap_2()
                 .justify_between()
                 .items_center()
                 .child(
-                    div()
-                        .text_size(px(12.0))
-                        .child(SharedString::from(id.clone())),
+                    line(
+                        ElementId::Name(format!("ban-name-{id}").into()),
+                        id.clone(),
+                        12.0,
+                    )
+                    .flex_1(),
                 )
                 .child(
                     Button::new(ElementId::Name(format!("unban-{id}").into()))
                         .small()
                         .ghost()
-                        .label("×")
+                        .icon(super::stage::lucide("icons/x.svg"))
+                        .tooltip(tr!("switcher_designer.remove").to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let _ = this.edit(cx, |layout| {
                                 layout.set_never_show(&remove_id, Membership::Unlisted)
                             });
                         })),
-                ),
+                )
+                .into_any_element(),
         );
     }
-    column.into_any_element()
+    v_flex()
+        .gap_4()
+        .child(field(
+            pal,
+            tr!("switcher_designer.presentation").to_string(),
+            modes,
+        ))
+        .child(section(
+            pal,
+            tr!("switcher_designer.never_show_title").to_string(),
+            ban_rows,
+        ))
+        .into_any_element()
 }
 
 /// The inspector's text when the selection no longer exists.

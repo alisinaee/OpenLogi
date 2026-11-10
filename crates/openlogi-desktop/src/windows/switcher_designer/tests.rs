@@ -272,3 +272,56 @@ fn pages_are_capped_named_and_the_first_stays_put() {
     );
     assert_eq!(model.remove_page(0), Err(LayoutError::UnknownPage));
 }
+
+#[test]
+fn a_duplicated_page_is_one_undo_step_and_copies_the_layout() {
+    let mut model = model();
+    model.add_page("Work".to_owned()).expect("a second page");
+    model
+        .apply(|layout| layout.set_columns(10))
+        .expect("edits the page");
+    model
+        .duplicate_page(1, "Work copy".to_owned())
+        .expect("room left");
+    assert_eq!(model.page_names(), ["", "Work", "Work copy"]);
+    assert_eq!(model.current_page(), 2);
+    assert_eq!(model.draft().columns, 10, "the copy keeps the layout");
+    assert!(model.undo());
+    assert_eq!(model.page_names(), ["", "Work"]);
+    assert!(model.redo());
+    assert_eq!(model.page_names(), ["", "Work", "Work copy"]);
+}
+
+#[test]
+fn duplicating_is_refused_past_the_page_cap_or_for_an_unknown_page() {
+    use openlogi_core::switcher_layout::MAX_PAGES;
+    let mut model = model();
+    assert_eq!(
+        model.duplicate_page(3, "x".to_owned()),
+        Err(LayoutError::UnknownPage)
+    );
+    for number in 1..MAX_PAGES {
+        model.add_page(format!("p{number}")).expect("room left");
+    }
+    let names = model.page_names().to_vec();
+    assert!(model.duplicate_page(0, "full".to_owned()).is_err());
+    assert_eq!(model.page_names(), names);
+}
+
+#[test]
+fn a_moved_page_is_one_undo_step_and_the_first_page_stays_put() {
+    let mut model = model();
+    model.add_page("A".to_owned()).expect("page");
+    model.add_page("B".to_owned()).expect("page");
+    assert_eq!(model.current_page(), 2);
+    model.move_page(2, 1).expect("moves left");
+    assert_eq!(model.page_names(), ["", "B", "A"]);
+    assert_eq!(model.current_page(), 1, "the shown page moves with itself");
+    assert!(model.undo());
+    assert_eq!(model.page_names(), ["", "A", "B"]);
+    assert_eq!(model.current_page(), 2);
+    assert_eq!(model.move_page(1, 0), Err(LayoutError::UnknownPage));
+    assert_eq!(model.move_page(0, 1), Err(LayoutError::UnknownPage));
+    assert_eq!(model.move_page(1, 3), Err(LayoutError::UnknownPage));
+    assert_eq!(model.page_names(), ["", "A", "B"]);
+}

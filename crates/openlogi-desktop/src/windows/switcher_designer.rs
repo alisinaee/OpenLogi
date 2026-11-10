@@ -133,11 +133,6 @@ pub struct SwitcherDesignerView {
     /// The tile and label the label box was last filled from.
     label_sync: Option<(u16, usize, Option<String>)>,
     _label_sub: Subscription,
-    /// The name box of the page being shown.
-    pub(super) page_input: Entity<InputState>,
-    /// The page and name the page box was last filled from.
-    page_sync: Option<(usize, String)>,
-    _page_sub: Subscription,
     /// The native picker in progress, if any.
     picking: Option<Task<()>>,
     /// Where the stage's top-left corner is, in window px, and its scale. The stage sets both while drawing.
@@ -182,14 +177,6 @@ impl SwitcherDesignerView {
                 this.commit_label(cx);
             }
         });
-        let page_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("switcher_designer.page_name_placeholder"))
-        });
-        let page_sub = cx.subscribe(&page_input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.commit_page_name(cx);
-            }
-        });
         let (layout, extra) = AppState::try_read(cx).map_or_else(
             || (SwitcherLayout::default(), Vec::new()),
             |state| {
@@ -229,9 +216,6 @@ impl SwitcherDesignerView {
             label_input,
             label_sync: None,
             _label_sub: label_sub,
-            page_input,
-            page_sync: None,
-            _page_sub: page_sub,
             picking: None,
             stage_origin: Rc::new(Cell::new((0.0, 0.0))),
             stage_scale: Rc::new(Cell::new(1.0)),
@@ -1065,7 +1049,6 @@ impl Render for SwitcherDesignerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = theme::palette(cx);
         self.sync_label_input(window, cx);
-        self.sync_page_input(window, cx);
         v_flex()
             .size_full()
             .bg(cx.theme().background)

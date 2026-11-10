@@ -43,10 +43,11 @@ const TILE_SIZES: [(u8, u8); 6] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 2
 
 /// The lock glyph, from the lucide set the asset source bundles.
 const LOCK_ICON: &str = "icons/lock.svg";
-const PLUS_ICON: &str = "icons/plus.svg";
-const MINUS_ICON: &str = "icons/minus.svg";
+pub(super) const PLUS_ICON: &str = "icons/plus.svg";
+pub(super) const MINUS_ICON: &str = "icons/minus.svg";
 
-fn lucide(path: &'static str) -> Icon {
+/// A lucide glyph from the bundled set, by asset path.
+pub(super) fn lucide(path: &'static str) -> Icon {
     Icon::empty().path(path)
 }
 
@@ -1068,13 +1069,31 @@ fn body_hit(
     );
     let (body_top, last_line) = (logical_px(body.y), row.height.saturating_sub(1));
     let track = Rc::clone(&clicked);
+    // The height grip appears while the pointer is over the body, so the drag
+    // edge is discoverable. The handle layer keeps the actual drag.
+    let group = SharedString::from(format!("row-body-group-{row_id}"));
     div()
         .id(gpui::ElementId::Name(format!("row-body-{row_id}").into()))
+        .group(group.clone())
         .absolute()
         .left(px(at(body.x)))
         .top(px(at(body.y)))
         .w(px(at(body.w)))
         .h(px(at(body.h)))
+        .when(!row.locked, |body_div| {
+            body_div.child(
+                div()
+                    .absolute()
+                    .left(px(at(body.w) / 2.0 - 12.0))
+                    .top(px(at(body.h) - 2.0))
+                    .w(px(24.0))
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(theme::accent())
+                    .opacity(0.0)
+                    .group_hover(group, |grip| grip.opacity(0.8)),
+            )
+        })
         .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, _| {
             let y = (f32::from(event.position.y) - origin.get().1) / scale - body_top;
             // Truncation is the point: the line the pointer is in.

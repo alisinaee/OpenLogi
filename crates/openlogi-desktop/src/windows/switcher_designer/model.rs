@@ -99,6 +99,14 @@ impl DesignerModel {
         &self.pages.names
     }
 
+    /// How many tiles page `index` holds, 0 for an unknown page.
+    #[must_use]
+    pub fn tile_count(&self, index: usize) -> usize {
+        self.pages.layouts.get(index).map_or(0, |layout| {
+            layout.rows.iter().map(|row| row.tiles.len()).sum()
+        })
+    }
+
     /// The index of the page being edited.
     #[must_use]
     pub const fn current_page(&self) -> usize {
@@ -161,7 +169,56 @@ impl DesignerModel {
         self.change_pages(|pages| {
             pages.layouts.remove(index);
             pages.names.remove(index);
+            if index < pages.current {
+                pages.current -= 1;
+            }
             pages.current = pages.current.min(pages.layouts.len() - 1);
+        })
+    }
+
+    /// Copy the page at `index` under `name`, right after it, and show the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when there is no such page, or the rule the new page
+    /// list breaks (too many pages, a bad name); nothing changes then.
+    pub fn duplicate_page(&mut self, index: usize, name: String) -> Result<(), LayoutError> {
+        if index >= self.pages.layouts.len() {
+            return Err(LayoutError::UnknownPage);
+        }
+        self.change_pages(|pages| {
+            let copy = pages.layouts[index].clone();
+            pages.layouts.insert(index + 1, copy);
+            pages.names.insert(index + 1, name);
+            pages.current = index + 1;
+        })
+    }
+
+    /// Move the page at `from` to position `to`. The first page stays first, so
+    /// neither index may be 0. The page being shown stays shown.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either index is not a page after the first.
+    pub fn move_page(&mut self, from: usize, to: usize) -> Result<(), LayoutError> {
+        let count = self.pages.layouts.len();
+        if from == 0 || to == 0 || from >= count || to >= count {
+            return Err(LayoutError::UnknownPage);
+        }
+        self.change_pages(|pages| {
+            let layout = pages.layouts.remove(from);
+            let name = pages.names.remove(from);
+            pages.layouts.insert(to, layout);
+            pages.names.insert(to, name);
+            pages.current = if pages.current == from {
+                to
+            } else if from < pages.current && pages.current <= to {
+                pages.current - 1
+            } else if to <= pages.current && pages.current < from {
+                pages.current + 1
+            } else {
+                pages.current
+            };
         })
     }
 
