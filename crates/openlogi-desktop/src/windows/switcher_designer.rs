@@ -91,6 +91,14 @@ pub(crate) fn widget_title(widget: &Widget) -> SharedString {
     }
 }
 
+/// The muted line of an unavailable widget tile, in the designer's language.
+pub(crate) fn widget_note(widget: &Widget) -> SharedString {
+    match widget {
+        Widget::NowPlaying => SharedString::from(tr!("app_switcher.nothing_playing").to_string()),
+        _ => SharedString::from(tr!("app_switcher.unavailable").to_string()),
+    }
+}
+
 /// Which sidebar tab is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarTab {

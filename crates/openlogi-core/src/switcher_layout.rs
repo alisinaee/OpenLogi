@@ -69,6 +69,16 @@ pub const TAB_BAND_H: u32 = TITLE_H + 10;
 /// Gap between two page tabs, in logical px.
 const TAB_GAP: u32 = 6;
 
+/// The Close button of a click-mode card: its inset from the top-right corner
+/// and its side, in logical px. The one owner of its geometry.
+pub const CLOSE_INSET: u32 = 10;
+/// See [`CLOSE_INSET`].
+pub const CLOSE_SIZE: u32 = 26;
+
+/// Width at the right end of the tab band kept free for the Close button, so
+/// no tab sits under it.
+pub const TAB_TRAILING: u32 = CLOSE_INSET + CLOSE_SIZE;
+
 /// The five grid cell sizes the user picks from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -904,7 +914,8 @@ fn tab_rects(body_w: u32, pages: usize) -> Vec<Rect> {
     let Some(count) = u32::try_from(pages).ok().filter(|count| *count > 1) else {
         return Vec::new();
     };
-    let width = (body_w.saturating_sub(TAB_GAP * (count - 1)) / count).max(1);
+    let usable = body_w.saturating_sub(TAB_TRAILING);
+    let width = (usable.saturating_sub(TAB_GAP * (count - 1)) / count).max(1);
     (0..count)
         .map(|index| Rect {
             x: PAD + index * (width + TAB_GAP),

@@ -114,6 +114,9 @@ pub struct Face<'a> {
     pub badge: Option<&'a str>,
     /// The title of a widget tile, in the caller's locale. Unused by other tiles.
     pub title: SharedString,
+    /// The one muted line an unavailable widget tile shows instead of a value,
+    /// in the caller's locale. Empty for every other tile.
+    pub note: SharedString,
 }
 
 /// The fallback letter's hue for `name`: stable for one name, spread across the set.
@@ -406,16 +409,41 @@ fn bar_is_alert(widget: &Widget, percent: u8) -> bool {
     }
 }
 
-/// The primary text a reading draws: its value, `…` while waiting, `—` without one.
+/// The primary text a reading draws: its value, `…` while waiting, and nothing
+/// without one (the tile's note says why).
 fn primary_text(reading: &Reading) -> String {
     match reading.freshness {
         Freshness::Waiting => "…".to_owned(),
-        Freshness::Unavailable => "—".to_owned(),
+        Freshness::Unavailable => String::new(),
         Freshness::Fresh => reading.primary.clone(),
     }
 }
 
 /// A widget tile: title, value, detail and an optional level bar.
+/// The text bands a widget tile has room for, and its primary value's size.
+/// The one decision of what a tile draws at its size; [`widget_face`] only draws it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WidgetParts {
+    /// Whether the title band is drawn.
+    pub(crate) title: bool,
+    /// Whether the secondary line is drawn.
+    pub(crate) secondary: bool,
+    /// The primary value's font size in logical px.
+    pub(crate) primary_px: f32,
+}
+
+/// The height of the title band, in logical px at scale 1.
+const TITLE_LINE: f32 = 14.0;
+
+/// The parts of a widget tile `w × h` logical px at `scale`.
+pub(crate) fn widget_parts(w: f32, h: f32, scale: f32) -> WidgetParts {
+    WidgetParts {
+        title: h >= 44.0 * scale,
+        secondary: h >= 64.0 * scale,
+        primary_px: (h * 0.32).min(w * 0.22).clamp(11.0 * scale, 34.0 * scale),
+    }
+}
+
 fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     let scale = face.scale;
     let fill = if face.selected == Selected::Yes {
@@ -423,12 +451,8 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     } else {
         TILE
     };
-    let dimmed = view.reading.freshness == Freshness::Unavailable;
-    let primary_px = (face.h * 0.32)
-        .min(face.w * 0.22)
-        .clamp(11.0 * scale, 34.0 * scale);
-    let tall = face.h >= 40.0 * scale * 1.5;
-    let pad = 6.0 * scale;
+    let parts = widget_parts(face.w, face.h, scale);
+    let pad = 8.0 * scale;
     let mut root = div()
         .w(px(face.w))
         .h(px(face.h))
@@ -444,25 +468,40 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
             fill
         })
         .bg(fill)
-        .opacity(if dimmed { 0.55 } else { 1.0 })
         .relative()
         .overflow_hidden()
-        .child(
+        .children(parts.title.then(|| {
             div()
+                .flex_none()
+                .h(px(TITLE_LINE * scale))
+                .line_height(px(TITLE_LINE * scale))
                 .truncate()
                 .text_size(px((10.0 * scale).max(4.0)))
                 .text_color(LABEL)
-                .child(SharedString::from(face.title.to_uppercase())),
-        );
+                .child(SharedString::from(face.title.to_uppercase()))
+        }));
     let mut body = div().flex().flex_col().child(
         div()
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(primary_px))
+            .text_size(px(parts.primary_px))
             .text_color(TEXT)
             .child(SharedString::from(primary_text(&view.reading))),
     );
-    if tall && !view.reading.secondary.is_empty() && view.reading.freshness == Freshness::Fresh {
+    if view.reading.freshness == Freshness::Unavailable {
+        if !face.note.is_empty() {
+            body = body.child(
+                div()
+                    .truncate()
+                    .text_size(px((10.0 * scale).max(4.0)))
+                    .text_color(LABEL)
+                    .child(face.note.clone()),
+            );
+        }
+    } else if parts.secondary
+        && !view.reading.secondary.is_empty()
+        && view.reading.freshness == Freshness::Fresh
+    {
         body = body.child(
             div()
                 .truncate()
@@ -553,6 +592,7 @@ pub fn canvas_card(
     scale: f32,
     row_title: &dyn Fn(&ViewRow) -> SharedString,
     widget_title: &dyn Fn(&Widget) -> SharedString,
+    widget_note: &dyn Fn(&Widget) -> SharedString,
     page_title: &dyn Fn(usize, &str) -> SharedString,
 ) -> impl IntoElement + use<> {
     let at = |v: u32| px(logical_px(v) * scale);
@@ -596,6 +636,12 @@ pub fn canvas_card(
                 badge: badge_for(&tile.entry, &view.badges),
                 title: match &tile.entry {
                     ViewEntry::Widget(widget) => widget_title(&widget.widget),
+                    _ => SharedString::default(),
+                },
+                note: match &tile.entry {
+                    ViewEntry::Widget(widget) if widget.reading.freshness == Freshness::Unavailable => {
+                        widget_note(&widget.widget)
+                    }
                     _ => SharedString::default(),
                 },
             };
@@ -668,7 +714,8 @@ mod tests {
         let mut reading = Reading::default();
         assert_eq!(primary_text(&reading), "…");
         reading.freshness = Freshness::Unavailable;
-        assert_eq!(primary_text(&reading), "—");
+        // No dash: the tile's note line says why there is no value.
+        assert_eq!(primary_text(&reading), "");
         reading.freshness = Freshness::Fresh;
         reading.primary = "37%".to_owned();
         assert_eq!(primary_text(&reading), "37%");
@@ -701,6 +748,7 @@ mod render_tests {
                 self.scale,
                 &|row: &ViewRow| SharedString::from(row.name.clone()),
                 &|widget: &Widget| SharedString::from(format!("{widget:?}")),
+                &|_: &Widget| SharedString::from("unavailable"),
                 &|index: usize, name: &str| SharedString::from(format!("{index} {name}")),
             ))
         }
@@ -720,5 +768,31 @@ mod render_tests {
                 cx.run_until_parked();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod widget_parts_tests {
+    use super::*;
+
+    #[test]
+    fn the_title_band_needs_forty_four_scaled_px() {
+        assert!(!widget_parts(100.0, 43.0, 1.0).title);
+        assert!(widget_parts(100.0, 44.0, 1.0).title);
+        assert!(!widget_parts(100.0, 87.0, 2.0).title);
+        assert!(widget_parts(100.0, 88.0, 2.0).title);
+    }
+
+    #[test]
+    fn the_secondary_line_needs_sixty_four_scaled_px() {
+        assert!(!widget_parts(100.0, 63.0, 1.0).secondary);
+        assert!(widget_parts(100.0, 64.0, 1.0).secondary);
+    }
+
+    #[test]
+    fn the_primary_value_never_shrinks_below_its_floor_or_grows_past_its_cap() {
+        assert!((widget_parts(1.0, 1.0, 1.0).primary_px - 11.0).abs() < f32::EPSILON);
+        assert!((widget_parts(1000.0, 1000.0, 1.0).primary_px - 34.0).abs() < f32::EPSILON);
+        assert!((widget_parts(1000.0, 1000.0, 2.0).primary_px - 68.0).abs() < f32::EPSILON);
     }
 }

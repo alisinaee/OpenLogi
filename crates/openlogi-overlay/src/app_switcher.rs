@@ -19,7 +19,8 @@ use gpui::{
     prelude::FluentBuilder as _, px, white,
 };
 use openlogi_core::switcher_layout::{
-    CanvasView, Presentation, RowKind, ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
+    CLOSE_INSET, CLOSE_SIZE, CanvasView, Presentation, RowKind, ViewEntry, ViewRow, Widget, fit,
+    fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius, widget_title_key};
@@ -102,6 +103,7 @@ impl Render for Panel {
                         self.scale,
                         &row_title,
                         &widget_title,
+                        &widget_note,
                         &page_title,
                     ))
                     .children(layers),
@@ -202,9 +204,9 @@ fn close_button(commands: &UnboundedSender<OverlayCommand>) -> AnyElement {
     let commands = commands.clone();
     div()
         .absolute()
-        .top(px(10.0))
-        .right(px(10.0))
-        .size(px(26.0))
+        .top(px(logical_px(CLOSE_INSET)))
+        .right(px(logical_px(CLOSE_INSET)))
+        .size(px(logical_px(CLOSE_SIZE)))
         .flex()
         .items_center()
         .justify_center()
@@ -239,6 +241,15 @@ fn page_title(index: usize, name: &str) -> SharedString {
     } else {
         SharedString::from(name.to_owned())
     }
+}
+
+/// The muted line of an unavailable widget tile, in the overlay's language.
+fn widget_note(widget: &Widget) -> SharedString {
+    let key = match widget {
+        Widget::NowPlaying => "app_switcher.nothing_playing",
+        _ => "app_switcher.unavailable",
+    };
+    SharedString::from(rust_i18n::t!(key).into_owned())
 }
 
 /// The title of a widget tile in the overlay's language; a script widget

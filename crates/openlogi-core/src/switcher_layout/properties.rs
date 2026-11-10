@@ -178,6 +178,22 @@ proptest! {
     }
 
     #[test]
+    fn no_tab_sits_under_the_close_button(layout in arb_layout(), pages in 2usize..=MAX_PAGES) {
+        let names: Vec<String> = (0..pages).map(|i| format!("Page {i}")).collect();
+        let view = layout.view_for_designer_page(&SwitcherSources::default(), &names, 0);
+        let width = view.w;
+        let close = Rect {
+            x: width - CLOSE_INSET - CLOSE_SIZE,
+            y: CLOSE_INSET,
+            w: CLOSE_SIZE,
+            h: CLOSE_SIZE,
+        };
+        for tab in &view.tabs {
+            prop_assert!(!overlaps(*tab, close), "tab {tab:?} under the close button {close:?}");
+        }
+    }
+
+    #[test]
     fn selection_stays_on_a_tile_under_any_motion(
         layout in arb_layout(),
         moves in prop::collection::vec((-400i16..400, -400i16..400), 0..40),

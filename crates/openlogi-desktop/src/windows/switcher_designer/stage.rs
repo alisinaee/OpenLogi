@@ -159,6 +159,7 @@ fn floating_item(
         selected: Selected::Yes,
         badge: None,
         title,
+        note: SharedString::default(),
     });
     Some(
         div()
@@ -295,6 +296,7 @@ pub(super) fn stage(
         scale,
         &context_title,
         &super::widget_title,
+        &super::widget_note,
         &super::page_title,
     );
     // The stage reports where it sits on screen, so a drag from the sidebar knows

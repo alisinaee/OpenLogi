@@ -104,7 +104,7 @@ fn memory(state: &mut SamplerState) -> Reading {
     fresh(
         format!("{percent}%"),
         format!(
-            "{} of {}",
+            "{} / {}",
             scaled(used, 1024).number,
             scaled(total, 1024).text()
         ),
@@ -126,7 +126,7 @@ fn storage(state: &mut SamplerState) -> Reading {
     let (free, total) = (disk.available_space(), disk.total_space());
     fresh(
         format_bytes(free),
-        format!("free of {}", format_bytes(total)),
+        "free".to_owned(),
         Some(share(total.saturating_sub(free), total)),
     )
 }
