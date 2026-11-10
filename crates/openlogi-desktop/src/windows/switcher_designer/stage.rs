@@ -2,7 +2,9 @@
 //! on top. Every rectangle comes from the layout's geometry; this file scales
 //! it and adds the grid guides, handles, row controls and context menus.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
@@ -10,7 +12,7 @@ use gpui::{
     SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Sizable as _,
+    Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -18,9 +20,9 @@ use gpui_component::{
 };
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::switcher_layout::{
-    Fit, Geometry, MAX_ROW_HEIGHT, MAX_TILE_SPAN, Membership, Reading, Rect, Row, RowFilter,
-    RowKind, SwitcherLayout, Tile, TileContent, ViewEntry, ViewRow, Visibility, WidgetView, fit,
-    logical_px,
+    Fit, Geometry, LayoutError, MAX_COLUMNS, MAX_ROW_HEIGHT, MAX_TILE_SPAN, MIN_COLUMNS,
+    Membership, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, Tile, TileContent,
+    ViewEntry, ViewRow, Visibility, WidgetView, fit, logical_px,
 };
 use openlogi_core::switcher_rows::RowApp;
 use openlogi_ui::switcher_card::canvas_card;
@@ -38,6 +40,15 @@ const TOOLBAR_H: f32 = 52.0;
 const SIDEBAR_W: f32 = 320.0;
 /// Sizes offered in a tile's context menu, as `(columns, rows)`.
 const TILE_SIZES: [(u8, u8); 6] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 2)];
+
+/// The lock glyph, from the lucide set the asset source bundles.
+const LOCK_ICON: &str = "icons/lock.svg";
+const PLUS_ICON: &str = "icons/plus.svg";
+const MINUS_ICON: &str = "icons/minus.svg";
+
+fn lucide(path: &'static str) -> Icon {
+    Icon::empty().path(path)
+}
 
 /// The overlay's usable area on the window's display, in logical px.
 pub(super) fn usable(cx: &gpui::App) -> (f32, f32) {
@@ -249,8 +260,11 @@ pub(super) fn stage(
         &geometry,
         view.model.selection(),
         scale,
-        &rects,
-        &apps,
+        &Placed {
+            rects: &rects,
+            apps: &apps,
+            origin: &view.stage_origin,
+        },
         cx,
     );
 
@@ -330,6 +344,9 @@ pub(super) fn stage(
                 .child(tr!("switcher_designer.sample_data").to_string()),
         );
     }
+    if let Some(notice) = &view.notice {
+        root = root.child(notice_line(notice, pal.text_danger));
+    }
     if fit.capped {
         root = root.child(
             div()
@@ -340,6 +357,16 @@ pub(super) fn stage(
         );
     }
     root
+}
+
+/// Why the last edit was refused.
+fn notice_line(notice: &SharedString, color: gpui::Hsla) -> gpui::AnyElement {
+    div()
+        .mt_2()
+        .text_size(px(12.0))
+        .text_color(color)
+        .child(notice.clone())
+        .into_any_element()
 }
 
 /// The Figma-style grid of a row: one outline per cell of its body.
@@ -460,6 +487,9 @@ fn title_layers(
             )
             .context_menu(row_menu(weak.clone(), row_info))
             .child(div().flex_1().child(""))
+            .when(row.locked, |this| {
+                this.child(div().pr_1().child(lucide(LOCK_ICON).size(px(12.0))))
+            })
             .child(
                 div().pr_1().child(
                     Button::new(gpui::ElementId::Name(format!("row-toggle-{row_id}").into()))
@@ -485,6 +515,14 @@ fn title_layers(
     out
 }
 
+/// Where the tiles are drawn now, and where the stage sits in the window.
+#[derive(Clone, Copy)]
+struct Placed<'a> {
+    rects: &'a BTreeMap<(u16, usize), Rect>,
+    apps: &'a BTreeMap<(u16, usize), String>,
+    origin: &'a Rc<Cell<(f32, f32)>>,
+}
+
 /// Everything the editing layer draws, row by row: guides, drop targets, row
 /// controls, tile hit areas and height handles.
 fn row_layers(
@@ -492,10 +530,14 @@ fn row_layers(
     geometry: &Geometry,
     selection: Selection,
     scale: f32,
-    rects: &BTreeMap<(u16, usize), Rect>,
-    apps: &BTreeMap<(u16, usize), String>,
+    placed: &Placed<'_>,
     cx: &mut Context<SwitcherDesignerView>,
 ) -> Vec<gpui::AnyElement> {
+    let Placed {
+        rects,
+        apps,
+        origin: stage_origin,
+    } = *placed;
     let pal = theme::palette(cx);
     let weak = cx.entity().downgrade();
     let at = |v: u32| logical_px(v) * scale;
@@ -527,6 +569,10 @@ fn row_layers(
             );
         }
         layers.extend(title_layers(row, rows.title, selection, &weak, scale, cx));
+        if row.locked {
+            layers.push(locked_border(rows.title, body, scale, pal.border));
+        }
+        layers.push(body_hit(row, body, layout, scale, stage_origin, &weak, cx));
         // Every tile gets a hit area: a row's own tiles edit on drag and have a
         // full menu; slots and items the automatic rows fill get the item menu.
         for (index, geometry_rect) in rows.tiles.iter().enumerate() {
@@ -547,6 +593,7 @@ fn row_layers(
                         tile,
                         max,
                         selected: selection == Selection::Tile(row_id, index),
+                        locked: row.locked || tile.locked,
                     },
                     &weak,
                     cx,
@@ -708,6 +755,8 @@ struct TileHit<'a> {
     /// The largest size the tile can grow to, in cells, from its position.
     max: (u8, u8),
     selected: bool,
+    /// Whether the tile or its row is locked.
+    locked: bool,
 }
 
 /// The bottom-right handle and the size label of a selected tile.
@@ -788,7 +837,13 @@ fn tile_hit(
         .top(px(logical_px(hit.rect.y) * scale))
         .w(px(width))
         .h(px(height))
-        .cursor_pointer()
+        .map(|this| {
+            if hit.locked {
+                this.cursor_default()
+            } else {
+                this.cursor_pointer()
+            }
+        })
         .border_2()
         .rounded(px(10.0 * scale.max(0.5)))
         .border_color(if hit.selected {
@@ -821,49 +876,104 @@ fn tile_hit(
             row_id,
             index,
             hit.tile.content.clone(),
-            hit.max,
+            TileLimits {
+                max: hit.max,
+                size: base,
+                locked: hit.tile.locked,
+            },
         ));
+    if hit.locked {
+        tile = tile.child(lock_badge());
+    }
     if hit.selected {
         tile = tile.children(resize_handle_layers(hit, base, cx));
     }
     tile.into_any_element()
 }
 
-/// The tile menu: sizes that fit from the tile's position, never show for apps,
-/// and remove.
+/// What the tile menu needs to know about its tile.
+#[derive(Clone, Copy)]
+struct TileLimits {
+    /// The largest size the tile can grow to, in cells, from its position.
+    max: (u8, u8),
+    /// The tile's size now, in cells.
+    size: (u8, u8),
+    locked: bool,
+}
+
+/// The tile menu: sizes that fit from the tile's position, a cell wider or
+/// taller, lock, never show for apps, and remove.
 fn tile_menu(
     weak: WeakEntity<SwitcherDesignerView>,
     row_id: u16,
     index: usize,
     content: TileContent,
-    max: (u8, u8),
+    limits: TileLimits,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |mut menu, _window, _cx| {
+        let TileLimits { max, size, locked } = limits;
         for (cols, rows) in TILE_SIZES {
             if cols > max.0 || rows > max.1 {
                 continue;
             }
-            let weak = weak.clone();
-            menu = menu.item(PopupMenuItem::new(format!("{cols}×{rows}")).on_click(
-                move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        let _ =
-                            this.edit(cx, |layout| layout.resize_tile(row_id, index, cols, rows));
-                    });
-                },
-            ));
+            menu = menu.item(
+                PopupMenuItem::new(format!("{cols}×{rows}"))
+                    .on_click(edit_with(&weak, move |layout| {
+                        layout.resize_tile(row_id, index, cols, rows)
+                    })),
+            );
         }
+        menu = menu.separator();
+        let steps = [
+            (
+                "switcher_designer.wider",
+                (size.0 + 1, size.1),
+                size.0 < max.0,
+            ),
+            (
+                "switcher_designer.narrower",
+                (size.0.saturating_sub(1), size.1),
+                size.0 > 1,
+            ),
+            (
+                "switcher_designer.taller",
+                (size.0, size.1 + 1),
+                size.1 < max.1,
+            ),
+            (
+                "switcher_designer.shorter",
+                (size.0, size.1.saturating_sub(1)),
+                size.1 > 1,
+            ),
+        ];
+        for (key, (cols, rows), allowed) in steps {
+            menu = menu.item(
+                PopupMenuItem::new(tr!(key).to_string())
+                    .disabled(!allowed)
+                    .on_click(edit_with(&weak, move |layout| {
+                        layout.resize_tile(row_id, index, cols, rows)
+                    })),
+            );
+        }
+        let (lock_key, lock_to) = if locked {
+            ("switcher_designer.unlock", false)
+        } else {
+            ("switcher_designer.lock", true)
+        };
+        menu = menu.separator().item(
+            PopupMenuItem::new(tr!(lock_key).to_string())
+                .icon(lucide(LOCK_ICON))
+                .on_click(edit_with(&weak, move |layout| {
+                    layout.set_tile_locked(row_id, index, lock_to)
+                })),
+        );
         if let TileContent::App(app) = &content {
-            let weak = weak.clone();
             let app = app.clone();
             menu = menu.item(
                 PopupMenuItem::new(tr!("switcher_designer.never_show").to_string()).on_click(
-                    move |_, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            let _ = this
-                                .edit(cx, |layout| layout.set_never_show(&app, Membership::Listed));
-                        });
-                    },
+                    edit_with(&weak, move |layout| {
+                        layout.set_never_show(&app, Membership::Listed)
+                    }),
                 ),
             );
         }
@@ -872,12 +982,252 @@ fn tile_menu(
             PopupMenuItem::new(tr!("switcher_designer.remove").to_string()).on_click(
                 move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        let _ = this.edit(cx, |layout| layout.remove_tile(row_id, index));
-                        this.select(Selection::None, cx);
+                        if this
+                            .edit(cx, |layout| layout.remove_tile(row_id, index))
+                            .is_ok()
+                        {
+                            this.select(Selection::None, cx);
+                        }
                     });
                 },
             ),
         )
+    }
+}
+
+/// A menu click that applies one layout edit. A refused edit shows its notice.
+fn edit_with(
+    weak: &WeakEntity<SwitcherDesignerView>,
+    edit: impl Fn(&mut SwitcherLayout) -> Result<(), LayoutError> + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let weak = weak.clone();
+    move |_, _, cx| {
+        let _ = weak.update(cx, |this, cx| {
+            let _ = this.edit(cx, &edit);
+        });
+    }
+}
+
+/// The lock mark of a locked tile: a 12px glyph in a 16px circle, 4px in from
+/// the top-right corner.
+fn lock_badge() -> gpui::AnyElement {
+    h_flex()
+        .absolute()
+        .top(px(4.0))
+        .right(px(4.0))
+        .size(px(16.0))
+        .rounded_full()
+        .justify_center()
+        .items_center()
+        .bg(gpui::black().opacity(0.55))
+        .text_color(gpui::white())
+        .child(lucide(LOCK_ICON).size(px(12.0)))
+        .into_any_element()
+}
+
+/// The dashed outline of a locked row, around its title band and body.
+fn locked_border(
+    title: Option<Rect>,
+    body: Rect,
+    scale: f32,
+    color: gpui::Hsla,
+) -> gpui::AnyElement {
+    let at = |v: u32| logical_px(v) * scale;
+    let top = title.map_or(body.y, |title| title.y);
+    div()
+        .absolute()
+        .left(px(at(body.x)))
+        .top(px(at(top)))
+        .w(px(at(body.w)))
+        .h(px(at(body.y + body.h - top)))
+        .border_1()
+        .border_dashed()
+        .border_color(color)
+        .rounded(px(10.0 * scale.max(0.5)))
+        .into_any_element()
+}
+
+/// A row body's hit layer, under the tiles: a right-click anywhere on the body
+/// opens the row menu, even when titles are hidden. It remembers which line was
+/// clicked, for the insert-line items.
+fn body_hit(
+    row: &Row,
+    body: Rect,
+    layout: &SwitcherLayout,
+    scale: f32,
+    stage_origin: &Rc<Cell<(f32, f32)>>,
+    weak: &WeakEntity<SwitcherDesignerView>,
+    cx: &mut Context<SwitcherDesignerView>,
+) -> gpui::AnyElement {
+    let at = |v: u32| logical_px(v) * scale;
+    let row_id = row.id;
+    let clicked = Rc::new(Cell::new(0_u8));
+    let (origin, line_h) = (
+        stage_origin.clone(),
+        logical_px(layout.cell.px() + layout.cell.gap()),
+    );
+    let (body_top, last_line) = (logical_px(body.y), row.height.saturating_sub(1));
+    let track = Rc::clone(&clicked);
+    div()
+        .id(gpui::ElementId::Name(format!("row-body-{row_id}").into()))
+        .absolute()
+        .left(px(at(body.x)))
+        .top(px(at(body.y)))
+        .w(px(at(body.w)))
+        .h(px(at(body.h)))
+        .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, _| {
+            let y = (f32::from(event.position.y) - origin.get().1) / scale - body_top;
+            // Truncation is the point: the line the pointer is in.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "clamped to the row's lines first"
+            )]
+            let line = (y / line_h).floor().clamp(0.0, f32::from(last_line)) as u8;
+            track.set(line);
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| this.select(Selection::Row(row_id), cx)),
+        )
+        .context_menu(row_body_menu(
+            weak.clone(),
+            BodyMenu::of(row, layout.columns),
+            clicked,
+        ))
+        .into_any_element()
+}
+
+/// What the row body menu needs to know about its row.
+#[derive(Clone, Copy)]
+struct BodyMenu {
+    id: u16,
+    /// What the show or hide item switches the row to.
+    next: Visibility,
+    locked: bool,
+    list: bool,
+    height: u8,
+    columns: u8,
+    /// Whether no tile touches the bottom line.
+    bottom_empty: bool,
+}
+
+impl BodyMenu {
+    fn of(row: &Row, columns: u8) -> Self {
+        let bottom = row.height.saturating_sub(1);
+        Self {
+            id: row.id,
+            next: if row.enabled {
+                Visibility::Hidden
+            } else {
+                Visibility::Shown
+            },
+            locked: row.locked,
+            list: row.kind == RowKind::List,
+            height: row.height,
+            columns,
+            bottom_empty: !row
+                .tiles
+                .iter()
+                .any(|tile| tile.line <= bottom && bottom < tile.line + tile.h),
+        }
+    }
+}
+
+/// The menu of a row body: lines, columns, lock, visibility and delete. Items that
+/// do not apply stay in the menu, disabled.
+fn row_body_menu(
+    weak: WeakEntity<SwitcherDesignerView>,
+    row: BodyMenu,
+    clicked: Rc<Cell<u8>>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _window, _cx| {
+        let id = row.id;
+        let can_add = row.list && row.height < MAX_ROW_HEIGHT;
+        let item = |key: &'static str, enabled: bool| {
+            PopupMenuItem::new(tr!(key).to_string()).disabled(!enabled)
+        };
+        let (above, below) = (Rc::clone(&clicked), Rc::clone(&clicked));
+        let height = row.height;
+        let (lock_key, lock_to) = if row.locked {
+            ("switcher_designer.unlock_row", false)
+        } else {
+            ("switcher_designer.lock_row", true)
+        };
+        let next = row.next;
+        let hide_key = if next == Visibility::Hidden {
+            "switcher_designer.hide_row"
+        } else {
+            "switcher_designer.show_row"
+        };
+        let columns = row.columns;
+        menu.item(
+            item("switcher_designer.add_line", can_add)
+                .icon(lucide(PLUS_ICON))
+                .on_click(edit_with(&weak, move |layout| {
+                    layout.insert_line(id, height)
+                })),
+        )
+        .item(
+            item(
+                "switcher_designer.remove_line",
+                row.list && row.height > 1 && row.bottom_empty,
+            )
+            .icon(lucide(MINUS_ICON))
+            .on_click(edit_with(&weak, move |layout| {
+                layout.remove_line(id, height.saturating_sub(1))
+            })),
+        )
+        .item(
+            item("switcher_designer.insert_line_above", can_add)
+                .on_click(edit_with(&weak, move |layout| {
+                    layout.insert_line(id, above.get())
+                })),
+        )
+        .item(
+            item("switcher_designer.insert_line_below", can_add)
+                .on_click(edit_with(&weak, move |layout| {
+                    layout.insert_line(id, below.get().saturating_add(1))
+                })),
+        )
+        .separator()
+        .item(
+            item("switcher_designer.add_column", columns < MAX_COLUMNS)
+                .icon(lucide(PLUS_ICON))
+                .on_click(edit_with(&weak, move |layout| {
+                    layout.set_columns(columns.saturating_add(1))
+                })),
+        )
+        .item(
+            item("switcher_designer.remove_column", columns > MIN_COLUMNS)
+                .icon(lucide(MINUS_ICON))
+                .on_click(edit_with(&weak, move |layout| {
+                    layout.set_columns(columns.saturating_sub(1))
+                })),
+        )
+        .separator()
+        .item(
+            item(lock_key, true)
+                .icon(lucide(LOCK_ICON))
+                .on_click(edit_with(&weak, move |layout| {
+                    layout.set_row_locked(id, lock_to)
+                })),
+        )
+        .item(
+            item(hide_key, true).on_click(edit_with(&weak, move |layout| {
+                layout.set_row_enabled(id, next)
+            })),
+        )
+        .item(item("switcher_designer.delete_list", row.list).on_click({
+            let weak = weak.clone();
+            move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.edit(cx, |layout| layout.remove_row(id)).is_ok() {
+                        this.select(Selection::None, cx);
+                    }
+                });
+            }
+        }))
     }
 }
 

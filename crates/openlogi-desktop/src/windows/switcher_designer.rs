@@ -151,6 +151,11 @@ pub struct SwitcherDesignerView {
     appearance_obs: Option<Subscription>,
     _state_obs: Subscription,
     _poll: Task<()>,
+    /// Why the last edit was refused, shown under the stage until it times out
+    /// or the next edit succeeds.
+    pub(super) notice: Option<SharedString>,
+    /// Clears `notice`; replacing it cancels the previous timer.
+    notice_timer: Option<Task<()>>,
 }
 
 impl SwitcherDesignerView {
@@ -236,6 +241,8 @@ impl SwitcherDesignerView {
             appearance_obs: None,
             _state_obs: state_obs,
             _poll: poll,
+            notice: None,
+            notice_timer: None,
         }
     }
 
@@ -318,13 +325,33 @@ impl SwitcherDesignerView {
         edit: impl FnOnce(&mut SwitcherLayout) -> Result<T, LayoutError>,
     ) -> Result<T, LayoutError> {
         let changed_before = self.model.draft().clone();
-        let out = self.model.apply(edit)?;
+        let out = match self.model.apply(edit) {
+            Ok(out) => out,
+            Err(error) => {
+                self.show_notice(error, cx);
+                return Err(error);
+            }
+        };
+        self.notice = None;
         self.refresh_motion();
         if *self.model.draft() != changed_before {
             self.save(cx);
         }
         cx.notify();
         Ok(out)
+    }
+
+    /// Tell the user why an edit was refused, for a few seconds.
+    pub(super) fn show_notice(&mut self, error: LayoutError, cx: &mut Context<Self>) {
+        self.notice = Some(SharedString::from(error.to_string()));
+        self.notice_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     /// Step the history back or forward, then save.
@@ -557,8 +584,34 @@ impl SwitcherDesignerView {
 
     /// Start a handle drag. The draft changes only when the drag is released.
     pub(super) fn begin_gesture(&mut self, gesture: Gesture, cx: &mut Context<Self>) {
+        // A locked tile, or a tile in a locked row, never moves or resizes. A press
+        // on it only selects it.
+        if let Gesture::Move {
+            from_row: row,
+            index,
+            ..
+        }
+        | Gesture::Tile { row, index, .. } = gesture
+            && self.tile_is_locked(row, index)
+        {
+            if matches!(gesture, Gesture::Tile { .. }) {
+                self.show_notice(LayoutError::Locked, cx);
+            } else {
+                self.select(Selection::Tile(row, index), cx);
+            }
+            return;
+        }
         self.gesture = Some(gesture);
         cx.notify();
+    }
+
+    /// Whether the tile is locked itself or sits in a locked row.
+    fn tile_is_locked(&self, row: u16, index: usize) -> bool {
+        self.draft()
+            .rows
+            .iter()
+            .find(|candidate| candidate.id == row)
+            .is_some_and(|row| row.locked || row.tiles.get(index).is_some_and(|tile| tile.locked))
     }
 
     /// Follow the pointer during a handle drag.
@@ -873,6 +926,9 @@ fn clamp_cells(value: f32, min: u8, max: u8) -> u8 {
 }
 
 /// How long a tile takes to slide to its new place.
+/// How long a refused edit's notice stays under the stage.
+const NOTICE_FOR: Duration = Duration::from_secs(5);
+
 pub(super) const MOTION: Duration = Duration::from_millis(160);
 
 /// One tile sliding from where it was drawn to where it is going.
