@@ -14,7 +14,8 @@
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollDelta,
+    ScrollWheelEvent, SharedString,
     Size, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, hsla,
     prelude::FluentBuilder as _, px, white,
 };
@@ -24,7 +25,7 @@ use openlogi_core::switcher_layout::{
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{SELECTED, canvas_card, tile_radius, widget_title_key};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
@@ -33,6 +34,10 @@ use crate::platform::NoticePlacement;
 
 /// How long the card takes to fade in when its window opens.
 const OPEN_FADE: Duration = Duration::from_millis(120);
+
+/// The least time between two page steps from the wheel, so one flick of the
+/// wheel turns one page.
+const PAGE_STEP: Duration = Duration::from_millis(120);
 
 /// Take the switcher out of the agent's notices. Returns the newest canvas on
 /// show, if any, and the other notices.
@@ -61,6 +66,8 @@ pub(crate) struct Panel {
     commands: UnboundedSender<OverlayCommand>,
     /// The tile under the pointer, by row id and slot, on a click-mode card.
     hovered: Option<(u16, u16)>,
+    /// When the last wheel page step was sent; see [`PAGE_STEP`].
+    page_step_at: Option<Instant>,
 }
 
 impl Render for Panel {
@@ -74,8 +81,10 @@ impl Render for Panel {
         let full = self.frame != size;
         let commands = self.commands.clone();
         let interactive = self.view.interactive;
+        let wheel = cx.listener(|this, event: &ScrollWheelEvent, _, _| this.scroll_page(event));
         div()
             .size_full()
+            .when(interactive, |root| root.on_scroll_wheel(wheel))
             .flex()
             .items_center()
             .justify_center()
@@ -118,6 +127,40 @@ impl Render for Panel {
 }
 
 impl Panel {
+    /// A wheel turn pages the click-mode card: down is the next page, up the
+    /// previous one, at most one step per [`PAGE_STEP`].
+    fn scroll_page(&mut self, event: &ScrollWheelEvent) {
+        let turn = match event.delta {
+            ScrollDelta::Pixels(delta) => f32::from(delta.y),
+            ScrollDelta::Lines(delta) => delta.y,
+        };
+        let count = self.view.tabs.len();
+        if turn == 0.0 || count < 2 {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .page_step_at
+            .is_some_and(|at| now.duration_since(at) < PAGE_STEP)
+        {
+            return;
+        }
+        let current = usize::from(self.view.page);
+        let next = if turn < 0.0 {
+            (current + 1).min(count - 1)
+        } else {
+            current.saturating_sub(1)
+        };
+        if next == current {
+            return;
+        }
+        let Ok(page) = u8::try_from(next) else {
+            return;
+        };
+        self.page_step_at = Some(now);
+        let _ = self.commands.send(OverlayCommand::SwitcherPage { page });
+    }
+
     /// One click target over each tile that shows an entry, sending its row and
     /// slot to the agent. The tile under the pointer is lit and outlined.
     fn pick_targets(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -366,6 +409,7 @@ pub(crate) fn present(
                 frame: wanted,
                 commands: commands.clone(),
                 hovered: None,
+                page_step_at: None,
             })
         })
     });
@@ -385,7 +429,10 @@ pub(crate) fn present(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, Point, TestAppContext, VisualTestContext, point};
+    use gpui::{
+        Modifiers, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext,
+        point,
+    };
     use openlogi_core::switcher_layout::{
         MAX_USABLE_SHARE, Presentation, SwitcherLayout, SwitcherSources,
     };
@@ -438,6 +485,7 @@ mod tests {
             },
             commands,
             hovered: None,
+            page_step_at: None,
         }
     }
 
@@ -512,5 +560,29 @@ mod tests {
             sent.try_recv(),
             Ok(OverlayCommand::SwitcherPage { page: 1 })
         ));
+    }
+
+    #[gpui::test]
+    fn the_wheel_turns_one_page_per_step(cx: &mut TestAppContext) {
+        let view = sample_view(Presentation::Card);
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        let turn = ScrollWheelEvent {
+            position: point(px(50.0), px(50.0)),
+            delta: ScrollDelta::Lines(point(0.0, -1.0)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        };
+        cx.simulate_event(turn.clone());
+        cx.run_until_parked();
+        assert!(matches!(
+            sent.try_recv(),
+            Ok(OverlayCommand::SwitcherPage { page: 1 })
+        ));
+        // A second turn inside the throttle window sends nothing.
+        cx.simulate_event(turn);
+        cx.run_until_parked();
+        assert!(sent.try_recv().is_err(), "one flick is one page");
     }
 }
