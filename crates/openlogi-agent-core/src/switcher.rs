@@ -440,3 +440,137 @@ fn activate_widget(observable: &ObservableState, widget: &Widget) {
         | Widget::DeviceBattery => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use openlogi_core::app::ForegroundApp;
+    use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
+    use openlogi_core::switcher_layout::{
+        CanvasView, SwitcherLayout, SwitcherSources, ViewEntry, Widget, WidgetView,
+    };
+    use openlogi_core::switcher_rows::{RowApp, SwitcherWindow};
+
+    use super::*;
+    use crate::observable::ObservableState;
+
+    fn observable() -> Arc<ObservableState> {
+        Arc::new(ObservableState::new("test".to_owned()))
+    }
+
+    fn app_entry(id: &str, open: bool) -> ViewEntry {
+        ViewEntry::App(RowApp {
+            app: ForegroundApp::unnamed(id.to_owned()),
+            open,
+        })
+    }
+
+    #[test]
+    fn a_window_targets_its_process_and_window() {
+        let entry = ViewEntry::Window(SwitcherWindow {
+            id: 9,
+            pid: 42,
+            app: ForegroundApp::unnamed("a.app".to_owned()),
+            title: String::new(),
+        });
+        assert_eq!(
+            SwitcherTarget::of(&entry),
+            Some(SwitcherTarget::Window { pid: 42, id: 9 })
+        );
+    }
+
+    #[test]
+    fn a_running_app_focuses_and_a_closed_one_launches() {
+        assert_eq!(
+            SwitcherTarget::of(&app_entry("a.app", true)),
+            Some(SwitcherTarget::App {
+                id: "a.app".to_owned(),
+                activation: Activation::Focus,
+            })
+        );
+        assert_eq!(
+            SwitcherTarget::of(&app_entry("a.app", false)),
+            Some(SwitcherTarget::App {
+                id: "a.app".to_owned(),
+                activation: Activation::Launch,
+            })
+        );
+    }
+
+    #[test]
+    fn an_action_tile_targets_its_action() {
+        let entry = ActionRingEntry::new(RingAction::new(Action::Paste).expect("ring action"));
+        let target = SwitcherTarget::of(&ViewEntry::Action(entry)).expect("an action has a target");
+        assert_eq!(target.action(), Some(&Action::Paste));
+    }
+
+    #[test]
+    fn a_widget_tile_targets_its_widget() {
+        let entry = ViewEntry::Widget(WidgetView {
+            widget: Widget::Cpu,
+            reading: openlogi_core::switcher_layout::Reading::default(),
+        });
+        assert_eq!(
+            SwitcherTarget::of(&entry),
+            Some(SwitcherTarget::Widget(Widget::Cpu))
+        );
+    }
+
+    #[test]
+    fn an_empty_slot_has_no_target() {
+        assert_eq!(SwitcherTarget::of(&ViewEntry::EmptySlot), None);
+    }
+
+    #[test]
+    fn pick_without_a_pinned_canvas_is_none() {
+        let port = ObservableSwitcher::new(observable());
+        assert_eq!(port.pick(1, 0), None);
+    }
+
+    /// A pinned canvas with one window tile in row 1 (the windows row).
+    fn pinned_with_one_window(observable: &ObservableState) {
+        let sources = SwitcherSources {
+            windows: vec![SwitcherWindow {
+                id: 9,
+                pid: 42,
+                app: ForegroundApp::unnamed("a.app".to_owned()),
+                title: String::new(),
+            }],
+            ..SwitcherSources::default()
+        };
+        let view: CanvasView = SwitcherLayout::default_layout().view(&sources);
+        *observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(view);
+    }
+
+    #[test]
+    fn pick_of_an_unknown_row_is_none() {
+        let observable = observable();
+        pinned_with_one_window(&observable);
+        let port = ObservableSwitcher::new(observable);
+        assert_eq!(port.pick(999, 0), None);
+    }
+
+    #[test]
+    fn pick_of_an_out_of_range_slot_is_none() {
+        let observable = observable();
+        pinned_with_one_window(&observable);
+        let port = ObservableSwitcher::new(observable);
+        assert_eq!(port.pick(1, 99), None);
+    }
+
+    #[test]
+    fn pick_of_a_real_tile_returns_its_target_once() {
+        let observable = observable();
+        pinned_with_one_window(&observable);
+        let port = ObservableSwitcher::new(observable);
+        assert_eq!(
+            port.pick(1, 0),
+            Some(SwitcherTarget::Window { pid: 42, id: 9 })
+        );
+        assert_eq!(port.pick(1, 0), None, "the canvas is gone after a pick");
+    }
+}
