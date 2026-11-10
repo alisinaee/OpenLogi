@@ -899,3 +899,253 @@ fn an_echoed_press_keeps_its_release_after_the_session_ends() {
     );
     assert!(owner.shutdown());
 }
+
+fn generic_mouse_source() -> EventDevice {
+    EventDevice {
+        vendor_id: Some(0x1234),
+        product_name: Some("Acme Mouse".into()),
+        ..EventDevice::default()
+    }
+}
+
+fn apple_source() -> EventDevice {
+    EventDevice {
+        vendor_id: Some(0x05AC),
+        product_name: Some("Apple Magic Mouse".into()),
+        ..EventDevice::default()
+    }
+}
+
+/// Maps where MiddleClick is bound in the device table, the generic table, or
+/// both, with the generic switch set as given.
+fn middle_maps(
+    selected_device: Option<&str>,
+    generic_enabled: bool,
+    device_bound: bool,
+    generic_bound: bool,
+) -> HookMaps {
+    let action: Binding = Action::PreviousDesktop.into();
+    HookMaps {
+        bindings: if device_bound {
+            BTreeMap::from([(ButtonId::MiddleClick, action.clone())])
+        } else {
+            BTreeMap::new()
+        },
+        selected_device: selected_device.map(str::to_owned),
+        generic_enabled,
+        generic_bindings: if generic_bound {
+            BTreeMap::from([(ButtonId::MiddleClick, action)])
+        } else {
+            BTreeMap::new()
+        },
+        ..HookMaps::default()
+    }
+}
+
+/// One row of the source-policy table: a source, what is bound, and the
+/// expected press disposition with the generic switch off and on.
+struct SourceRow {
+    name: &'static str,
+    device: Option<EventDevice>,
+    selected_device: Option<&'static str>,
+    device_bound: bool,
+    generic_bound: bool,
+    off: EventDisposition,
+    on: EventDisposition,
+}
+
+fn source_rows() -> Vec<SourceRow> {
+    use EventDisposition::{PassThrough, Suppress};
+    let logitech = EventDevice {
+        vendor_id: Some(0x046d),
+        product_name: Some("Logitech MX Master 3".into()),
+        ..EventDevice::default()
+    };
+    let trackpad = EventDevice {
+        product_name: Some("Apple Internal Keyboard / Trackpad".into()),
+        ..EventDevice::default()
+    };
+    // Without device info, macOS fails closed; elsewhere the Logitech path runs.
+    let (no_device_off, no_device_on) = if cfg!(target_os = "macos") {
+        (PassThrough, PassThrough)
+    } else {
+        (Suppress, Suppress)
+    };
+    vec![
+        SourceRow {
+            name: "logitech with a selected device",
+            device: Some(logitech.clone()),
+            selected_device: Some("dev"),
+            device_bound: true,
+            generic_bound: false,
+            off: Suppress,
+            on: Suppress,
+        },
+        SourceRow {
+            name: "logitech with no selected device",
+            device: Some(logitech),
+            selected_device: None,
+            device_bound: true,
+            generic_bound: false,
+            off: Suppress,
+            on: PassThrough,
+        },
+        SourceRow {
+            name: "other brand",
+            device: Some(generic_mouse_source()),
+            selected_device: None,
+            device_bound: false,
+            generic_bound: true,
+            off: PassThrough,
+            on: Suppress,
+        },
+        SourceRow {
+            name: "apple pointing device",
+            device: Some(apple_source()),
+            selected_device: None,
+            device_bound: false,
+            generic_bound: true,
+            off: PassThrough,
+            on: PassThrough,
+        },
+        SourceRow {
+            name: "trackpad",
+            device: Some(trackpad),
+            selected_device: None,
+            device_bound: false,
+            generic_bound: true,
+            off: PassThrough,
+            on: PassThrough,
+        },
+        SourceRow {
+            name: "no device info",
+            device: None,
+            selected_device: None,
+            device_bound: true,
+            generic_bound: true,
+            off: no_device_off,
+            on: no_device_on,
+        },
+    ]
+}
+
+/// Every row of the source-policy table, for the switch off and on.
+#[test]
+fn generic_source_decision_table() {
+    for row in source_rows() {
+        for (enabled, expected) in [(false, row.off), (true, row.on)] {
+            let (dispatcher, _owner, _events) = test_dispatcher();
+            let hooks = Arc::new(RwLock::new(middle_maps(
+                row.selected_device,
+                enabled,
+                row.device_bound,
+                row.generic_bound,
+            )));
+            let device = row.device.as_ref();
+            let disposition = handle_button(
+                ButtonId::MiddleClick,
+                true,
+                device,
+                &hooks,
+                &dispatcher,
+                || None,
+            );
+            assert_eq!(
+                disposition, expected,
+                "{}, generic switch {enabled}",
+                row.name
+            );
+            // Release the press so the next row starts from a clean pair.
+            handle_button(
+                ButtonId::MiddleClick,
+                false,
+                device,
+                &hooks,
+                &dispatcher,
+                || None,
+            );
+        }
+    }
+}
+
+#[test]
+fn generic_middle_single_press_is_suppressed_and_its_release_follows() {
+    use super::super::button::ButtonRuntimeEvent;
+
+    let (dispatcher, _owner, events) = test_dispatcher();
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        generic_enabled: true,
+        generic_bindings: BTreeMap::from([(ButtonId::MiddleClick, Action::PreviousDesktop.into())]),
+        ..HookMaps::default()
+    }));
+    let other = generic_mouse_source();
+    assert_eq!(
+        handle_button(
+            ButtonId::MiddleClick,
+            true,
+            Some(&other),
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        EventDisposition::Suppress
+    );
+    assert!(matches!(
+        events.recv_timeout(Duration::from_secs(1)).expect("down"),
+        ButtonRuntimeEvent::Started(_)
+    ));
+    assert_eq!(
+        handle_button(
+            ButtonId::MiddleClick,
+            false,
+            Some(&other),
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        EventDisposition::Suppress,
+        "the release of a suppressed press is suppressed too"
+    );
+}
+
+#[test]
+fn generic_long_press_on_back_is_never_a_native_click() {
+    use openlogi_core::binding::LongPressBinding;
+
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        generic_enabled: true,
+        generic_bindings: BTreeMap::from([(
+            ButtonId::Back,
+            Binding::LongPress(LongPressBinding::new(
+                Action::PreviousDesktop,
+                Action::NextDesktop,
+            )),
+        )]),
+        ..HookMaps::default()
+    }));
+    let other = generic_mouse_source();
+    assert_eq!(
+        handle_button(
+            ButtonId::Back,
+            true,
+            Some(&other),
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        EventDisposition::Suppress,
+        "a long press needs the runtime to time it, so it is never passed through"
+    );
+    assert_eq!(
+        handle_button(
+            ButtonId::Back,
+            false,
+            Some(&other),
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        EventDisposition::Suppress
+    );
+}

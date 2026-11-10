@@ -13,12 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use openlogi_core::binding::{
-    Action, Binding, ButtonId, GestureDirection, SwipeAccumulator, default_binding,
+    Action, Binding, ButtonId, GestureDirection, SourceClass, SwipeAccumulator, UnattributedPolicy,
+    classify_source, default_binding,
 };
 use openlogi_core::config::KeyTrigger;
-use openlogi_hook::{
-    EventDevice, EventDisposition, Hook, HookEvent, KeyEvent, MouseEvent, source_is_remappable,
-};
+use openlogi_hook::{EventDevice, EventDisposition, Hook, HookEvent, KeyEvent, MouseEvent};
 use tracing::{debug, info, warn};
 
 use super::button::PressControl;
@@ -58,6 +57,12 @@ pub struct HookMaps {
     /// Devices with a G-Shift button held, set by HID++ capture. Survives map
     /// rebuilds like `diverted_buttons`.
     pub(crate) shift_held: BTreeSet<String>,
+    /// The generic-mouse switch. `false` means no non-Logitech source is ever
+    /// remapped, whatever `generic_bindings` holds.
+    pub(crate) generic_enabled: bool,
+    /// Generic-mouse bindings for the application in front, already resolved
+    /// with its per-application overlay. Empty when the switch is off.
+    pub(crate) generic_bindings: BTreeMap<ButtonId, Binding>,
 }
 
 impl HookMaps {
@@ -235,12 +240,20 @@ thread_local! {
 /// of weakening this policy. Linux/Windows restrict hook attachment upstream,
 /// so an unavailable source remains eligible there.
 fn button_source_may_remap(device: Option<&EventDevice>) -> bool {
-    match device {
-        Some(d) => source_is_remappable(Some(d)),
-        // Linux/Windows restrict which devices the hook attaches to upstream.
-        // macOS uses one global tap, so an unattributed event must fail closed.
-        None => !cfg!(target_os = "macos"),
-    }
+    button_source_class(device) == SourceClass::Logitech
+}
+
+/// The binding set a button event's source uses. The core owner decides; this
+/// only supplies the platform's policy for an unattributed event.
+fn button_source_class(device: Option<&EventDevice>) -> SourceClass {
+    // Linux/Windows restrict which devices the hook attaches to upstream.
+    // macOS uses one global tap, so an unattributed event must fail closed.
+    let policy = if cfg!(target_os = "macos") {
+        UnattributedPolicy::FailClosed
+    } else {
+        UnattributedPolicy::Legacy
+    };
+    classify_source(device.map(EventDevice::source_facts), policy)
 }
 
 /// Whether a wheel event may be replaced by host-side smooth output.
@@ -286,6 +299,61 @@ fn try_queue_action(
     }
 }
 
+/// What a button press reads from the shared maps. Taken under a `try_read`
+/// and returned by value, so the guard is gone before any queueing.
+struct PressLookup {
+    generic_enabled: bool,
+    binding: Option<Binding>,
+    is_gesture: bool,
+    pointer: Option<PointerPress>,
+    diverted: bool,
+}
+
+/// Reads the press lookup for `id` from the maps. Fails open when the maps are
+/// busy: a blocking read on the tap thread freezes every pointer event while a
+/// config rebuild holds the write lock.
+fn read_press_lookup(
+    id: ButtonId,
+    class: SourceClass,
+    device: Option<&EventDevice>,
+    hooks: &SharedHookMaps,
+) -> PressLookup {
+    let unavailable = PressLookup {
+        generic_enabled: false,
+        binding: None,
+        is_gesture: false,
+        pointer: None,
+        diverted: false,
+    };
+    hooks.try_read().map_or(unavailable, |maps| {
+        let generic_enabled = maps.generic_enabled;
+        // An unidentified Logitech source (no selected device) uses the generic
+        // bindings when the switch is on; a selected device keeps its own
+        // bindings exactly as before.
+        let use_generic = class == SourceClass::Generic
+            || (class == SourceClass::Logitech
+                && maps.selected_device.is_none()
+                && generic_enabled);
+        if use_generic {
+            return PressLookup {
+                generic_enabled,
+                binding: maps.generic_bindings.get(&id).cloned(),
+                is_gesture: false,
+                pointer: None,
+                diverted: false,
+            };
+        }
+        let (binding, is_gesture) = maps.press_binding(id);
+        PressLookup {
+            generic_enabled,
+            binding,
+            is_gesture,
+            pointer: maps.pointer_press(id),
+            diverted: device.is_some_and(|source| maps.diverted_buttons.owns(source, id)),
+        }
+    })
+}
+
 /// Remap path for Middle/Back/Forward. Must stay lock-light and non-blocking.
 fn handle_button(
     id: ButtonId,
@@ -296,21 +364,26 @@ fn handle_button(
     capture_safari_pid: impl FnOnce() -> Option<i32>,
 ) -> EventDisposition {
     // Primary L/R always pass through (suppressing them would brick the mouse).
-    if !id.is_os_hook_button() || !button_source_may_remap(device) {
+    if !id.is_os_hook_button() {
         return EventDisposition::PassThrough;
     }
-    // `try_read` only: a blocking read on the tap thread freezes every pointer
-    // event while a config rebuild holds the write lock. Fail open if unavailable.
-    let (binding, is_gesture, pointer, diverted) =
-        hooks.try_read().map_or((None, false, None, false), |maps| {
-            let (binding, is_gesture) = maps.press_binding(id);
-            (
-                binding,
-                is_gesture,
-                maps.pointer_press(id),
-                device.is_some_and(|source| maps.diverted_buttons.owns(source, id)),
-            )
-        });
+    let class = button_source_class(device);
+    if class == SourceClass::Untouchable {
+        return EventDisposition::PassThrough;
+    }
+    let generic_source = class == SourceClass::Generic;
+    let PressLookup {
+        generic_enabled,
+        binding,
+        is_gesture,
+        pointer,
+        diverted,
+    } = read_press_lookup(id, class, device, hooks);
+    // A generic source is remapped only while its switch is on. A release is
+    // not gated here: it follows its press through `SUPPRESSED_PRESSES`.
+    if generic_source && pressed && !generic_enabled {
+        return EventDisposition::PassThrough;
+    }
     let echoed = ECHOED_PRESSES.with_borrow_mut(|echoes| {
         if pressed {
             echoed_press(id, diverted, echoes)

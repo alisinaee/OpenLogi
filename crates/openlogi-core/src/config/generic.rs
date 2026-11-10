@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::app::overlay_for;
 use crate::binding::{Action, Binding, ButtonId, PerAppBinding};
+
+use super::Config;
 
 /// Bindings for pointing devices OpenLogi cannot identify.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -189,5 +192,75 @@ mod serde_tests {
         let text = format!("schema_version = {}\n", crate::config::SCHEMA_VERSION);
         let config: Config = toml::from_str(&text).expect("old config parses");
         assert!(config.generic_mouse.is_default());
+    }
+}
+
+impl Config {
+    /// The generic-mouse bindings that apply to a press while `app` is in
+    /// front: the global bindings with the matching per-application overlay on
+    /// top. Empty when the switch is off, so an off table never remaps anything.
+    #[must_use]
+    pub fn generic_mouse_bindings_for(&self, app: Option<&str>) -> BTreeMap<ButtonId, Binding> {
+        let table = &self.generic_mouse;
+        if !table.enabled {
+            return BTreeMap::new();
+        }
+        let mut bindings = table.bindings.clone();
+        if let Some(overlays) =
+            app.and_then(|app| overlay_for(&table.per_app_bindings, &self.apps, app))
+        {
+            for (button, binding) in overlays {
+                let binding = match binding {
+                    PerAppBinding::Single(action) => Binding::Single(action.clone()),
+                    PerAppBinding::LongPress(long) => Binding::LongPress(long.clone()),
+                };
+                bindings.insert(*button, binding);
+            }
+        }
+        bindings
+    }
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn config(enabled: bool) -> Config {
+        Config {
+            generic_mouse: GenericMouseConfig {
+                enabled,
+                bindings: BTreeMap::from([(ButtonId::MiddleClick, Action::PreviousDesktop.into())]),
+                per_app_bindings: BTreeMap::from([(
+                    "com.example.App".to_string(),
+                    BTreeMap::from([(
+                        ButtonId::MiddleClick,
+                        PerAppBinding::Single(Action::NextDesktop),
+                    )]),
+                )]),
+                ..GenericMouseConfig::default()
+            },
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn switch_off_resolves_to_nothing() {
+        assert!(config(false).generic_mouse_bindings_for(None).is_empty());
+    }
+
+    #[test]
+    fn per_app_overlay_wins_over_the_global_binding_for_that_app() {
+        let config = config(true);
+        let in_app = config.generic_mouse_bindings_for(Some("com.example.App"));
+        assert_eq!(
+            in_app.get(&ButtonId::MiddleClick),
+            Some(&Binding::Single(Action::NextDesktop))
+        );
+        let elsewhere = config.generic_mouse_bindings_for(Some("com.other.App"));
+        assert_eq!(
+            elsewhere.get(&ButtonId::MiddleClick),
+            Some(&Binding::Single(Action::PreviousDesktop))
+        );
     }
 }
