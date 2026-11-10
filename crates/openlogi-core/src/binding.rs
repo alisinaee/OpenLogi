@@ -21,6 +21,7 @@ mod effect;
 mod gaming;
 mod gesture;
 mod key_combo;
+pub mod recipe;
 mod swipe;
 mod value;
 

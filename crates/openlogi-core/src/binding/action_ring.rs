@@ -172,6 +172,13 @@ impl ActionRingEntry {
         self
     }
 
+    /// The same slot drawn with `icon`, instead of the action's own icon.
+    #[must_use]
+    pub const fn with_icon(mut self, icon: ActionRingIcon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
     /// Create a slot with its action-derived icon and label.
     #[must_use]
     pub const fn new(action: RingAction) -> Self {

@@ -7,6 +7,7 @@
 //! through [`AppState::commit_switcher_layout`], so the real overlay follows.
 
 mod model;
+mod recipes;
 mod sidebar;
 mod sources;
 mod stage;
@@ -99,6 +100,13 @@ pub struct SwitcherDesignerView {
     _app_search_sub: Subscription,
     /// The custom command box in the Actions tab.
     pub(super) command_input: Entity<InputState>,
+    /// The Recipes inputs and the Apple Shortcut list.
+    recipes: recipes::Recipes,
+    /// The inspector's label box for an action tile.
+    pub(super) label_input: Entity<InputState>,
+    /// The tile and label the label box was last filled from.
+    label_sync: Option<(u16, usize, Option<String>)>,
+    _label_sub: Subscription,
     /// The native picker in progress, if any.
     picking: Option<Task<()>>,
     /// Where the stage's top-left corner is, in window px, and its scale. The stage sets both while drawing.
@@ -128,6 +136,15 @@ impl SwitcherDesignerView {
         let command_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("switcher_designer.command_placeholder"))
         });
+        let recipes = recipes::Recipes::new(window, cx);
+        let label_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("switcher_designer.label_placeholder"))
+        });
+        let label_sub = cx.subscribe(&label_input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.commit_label(cx);
+            }
+        });
         let layout = AppState::try_read(cx).map_or_else(SwitcherLayout::default, |state| {
             let settings = state.app_settings();
             SwitcherLayout::resolve(
@@ -156,6 +173,10 @@ impl SwitcherDesignerView {
             app_search,
             _app_search_sub: app_search_sub,
             command_input,
+            recipes,
+            label_input,
+            label_sync: None,
+            _label_sub: label_sub,
             picking: None,
             stage_origin: Rc::new(Cell::new((0.0, 0.0))),
             stage_scale: Rc::new(Cell::new(1.0)),
@@ -180,6 +201,61 @@ impl SwitcherDesignerView {
     }
 
     /// The layout the designer edits.
+    /// The selected action tile, as `(row id, index, entry)`.
+    fn selected_action_tile(&self) -> Option<(u16, usize, ActionRingEntry)> {
+        let Selection::Tile(row, index) = self.model.selection() else {
+            return None;
+        };
+        let tile = self
+            .draft()
+            .rows
+            .iter()
+            .find(|candidate| candidate.id == row)?
+            .tiles
+            .get(index)?;
+        match &tile.content {
+            TileContent::Action(entry) => Some((row, index, entry.clone())),
+            TileContent::Slot | TileContent::App(_) => None,
+        }
+    }
+
+    /// Fill the inspector's label box from the selected action tile, once per
+    /// tile and label, so typing is never overwritten.
+    fn sync_label_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self
+            .selected_action_tile()
+            .map(|(row, index, entry)| (row, index, entry.custom_label().map(str::to_owned)));
+        if key == self.label_sync {
+            return;
+        }
+        let text = key
+            .as_ref()
+            .and_then(|(_, _, label)| label.clone())
+            .unwrap_or_default();
+        self.label_input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.label_sync = key;
+    }
+
+    /// Save the label box into the tile it was filled from. A blank box restores
+    /// the action's own name.
+    fn commit_label(&mut self, cx: &mut Context<Self>) {
+        let Some((row, index, _)) = self.label_sync.clone() else {
+            return;
+        };
+        if self.selected_action_tile().map(|(r, i, _)| (r, i)) != Some((row, index)) {
+            return;
+        }
+        let text = self.label_input.read(cx).value().trim().to_owned();
+        let label = (!text.is_empty()).then_some(text);
+        self.restyle_tile(
+            row,
+            index,
+            |entry| recipes::restyled(entry, entry.custom_icon(), label),
+            cx,
+        );
+    }
+
     pub(super) fn draft(&self) -> &SwitcherLayout {
         self.model.draft()
     }
@@ -882,6 +958,7 @@ impl Focusable for SwitcherDesignerView {
 impl Render for SwitcherDesignerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = theme::palette(cx);
+        self.sync_label_input(window, cx);
         v_flex()
             .size_full()
             .bg(cx.theme().background)

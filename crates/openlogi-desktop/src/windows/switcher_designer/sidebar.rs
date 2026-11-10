@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, div, img, px,
 };
 use gpui_component::{
-    Selectable as _, Sizable as _,
+    Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
@@ -19,7 +19,7 @@ use openlogi_core::switcher_layout::{
     Fill, Membership, Presentation, RowKind, TileContent, Visibility,
 };
 
-use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
+use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
 
 use super::model::Selection;
 use super::{PathChoice, SidebarTab, SwitcherDesignerView};
@@ -67,6 +67,7 @@ pub(super) fn sidebar(
                         .selected(view.tab == SidebarTab::Actions)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.tab = SidebarTab::Actions;
+                            this.ensure_shortcuts(cx);
                             cx.notify();
                         })),
                 )
@@ -174,6 +175,7 @@ fn custom_actions(
                         .on_click(cx.listener(|this, _, _, cx| this.add_command(cx))),
                 ),
         )
+        .child(super::recipes::section(view, pal, cx))
         .into_any_element()
 }
 
@@ -211,7 +213,7 @@ fn action_row(
 }
 
 /// A small section heading in the sidebar.
-fn heading(pal: Palette, text: SharedString) -> impl IntoElement {
+pub(super) fn heading(pal: Palette, text: SharedString) -> impl IntoElement {
     div()
         .pb_1()
         .text_size(px(12.0))
@@ -435,6 +437,9 @@ fn tile_inspector(
                 })),
         );
     }
+    if let TileContent::Action(entry) = &tile.content {
+        column = action_style_editor(view, pal, cx, row_id, index, entry, column);
+    }
     column
         .child(
             Button::new("tile-remove")
@@ -447,6 +452,57 @@ fn tile_inspector(
                 })),
         )
         .into_any_element()
+}
+
+/// The Label box and the Icon grid of an action tile. Both rewrite the tile
+/// through `set_tile_content`, so undo works.
+fn action_style_editor(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+    row_id: u16,
+    index: usize,
+    entry: &ActionRingEntry,
+    column: gpui::Div,
+) -> gpui::Div {
+    let current = entry.custom_icon();
+    let mut grid = h_flex().flex_wrap().gap_1();
+    for (position, icon) in ActionRingIcon::ALL.into_iter().enumerate() {
+        grid = grid.child(
+            Button::new(("tile-icon", position))
+                .size(px(32.0))
+                .rounded(px(16.0))
+                .selected(current == Some(icon))
+                .icon(
+                    Icon::empty()
+                        .path(icon.asset_path())
+                        .text_color(pal.text_muted),
+                )
+                .tooltip(rust_i18n::t!(icon.translation_key()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.restyle_tile(
+                        row_id,
+                        index,
+                        |entry| {
+                            let label = entry.custom_label().map(str::to_owned);
+                            super::recipes::restyled(entry, Some(icon), label)
+                        },
+                        cx,
+                    );
+                })),
+        );
+    }
+    column
+        .child(heading(
+            pal,
+            tr!("switcher_designer.label").to_string().into(),
+        ))
+        .child(control_input(&view.label_input))
+        .child(heading(
+            pal,
+            tr!("switcher_designer.icon").to_string().into(),
+        ))
+        .child(grid)
 }
 
 fn row_inspector(
