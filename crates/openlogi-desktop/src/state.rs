@@ -107,6 +107,7 @@ mod settings;
 mod sidetone;
 mod smartshift;
 mod switcher_pages;
+mod switcher_profiles;
 
 #[cfg(test)]
 pub(crate) mod tests;

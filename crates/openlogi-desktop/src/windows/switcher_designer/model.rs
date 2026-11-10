@@ -222,6 +222,29 @@ impl DesignerModel {
         })
     }
 
+    /// Replace every page with `first` and the pages after it, as one undo
+    /// step, and show the first page.
+    ///
+    /// # Errors
+    ///
+    /// Returns the rule `first` or `extra` breaks; nothing changes then.
+    pub fn load_pages(
+        &mut self,
+        first: SwitcherLayout,
+        extra: Vec<SwitcherPage>,
+    ) -> Result<(), LayoutError> {
+        first.validate()?;
+        self.change_pages(|pages| {
+            pages.layouts = vec![first];
+            pages.names = vec![String::new()];
+            for page in extra {
+                pages.names.push(page.name);
+                pages.layouts.push(page.layout);
+            }
+            pages.current = 0;
+        })
+    }
+
     /// Run a change of the page list as one undo step, keeping it only when
     /// the result is valid.
     fn change_pages(&mut self, change: impl FnOnce(&mut PageSet)) -> Result<(), LayoutError> {

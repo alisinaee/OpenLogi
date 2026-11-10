@@ -82,7 +82,11 @@ impl SwitcherDesignerView {
     }
 
     /// Save and redraw after a change of the page list, or say why it was refused.
-    fn finish_page_change(&mut self, done: Result<(), LayoutError>, cx: &mut Context<Self>) {
+    pub(super) fn finish_page_change(
+        &mut self,
+        done: Result<(), LayoutError>,
+        cx: &mut Context<Self>,
+    ) {
         match done {
             Ok(()) => {
                 self.notice = None;

@@ -63,6 +63,7 @@ pub(super) fn toolbar(
                 .gap_3()
                 .items_center()
                 .child(templates_menu(narrow, cx))
+                .child(super::profiles::profiles_menu(narrow, cx))
                 .child(separator(pal.border))
                 .child(width_stepper(&layout, narrow, cx))
                 .child(row_group(view, &layout, narrow, cx))

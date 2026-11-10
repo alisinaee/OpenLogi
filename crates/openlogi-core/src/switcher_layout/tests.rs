@@ -972,3 +972,47 @@ fn the_pointer_reaches_a_tab_and_opens_on_one() {
     assert_eq!(opened.selected_tab(), Some(1));
     assert!(opened.selection().is_none());
 }
+
+fn profile(name: &str) -> SwitcherProfile {
+    SwitcherProfile {
+        name: name.to_owned(),
+        layout: SwitcherLayout::default_layout(),
+        pages: Vec::new(),
+    }
+}
+
+#[test]
+fn profiles_are_limited_named_and_unique_ignoring_case() {
+    assert_eq!(validate_profiles(&[]), Ok(()));
+    let full: Vec<SwitcherProfile> = (0..MAX_PROFILES)
+        .map(|n| profile(&format!("p{n}")))
+        .collect();
+    assert_eq!(validate_profiles(&full), Ok(()));
+    let over: Vec<SwitcherProfile> = (0..=MAX_PROFILES)
+        .map(|n| profile(&format!("p{n}")))
+        .collect();
+    assert_eq!(validate_profiles(&over), Err(LayoutError::TooManyProfiles));
+    assert_eq!(
+        validate_profiles(&[profile("")]),
+        Err(LayoutError::ProfileNameLength)
+    );
+    let long = "x".repeat(MAX_PROFILE_NAME_CHARS + 1);
+    assert_eq!(
+        validate_profiles(&[profile(&long)]),
+        Err(LayoutError::ProfileNameLength)
+    );
+    assert_eq!(
+        validate_profiles(&[profile("Work"), profile("wORK")]),
+        Err(LayoutError::DuplicateProfileName)
+    );
+}
+
+#[test]
+fn a_profile_with_an_invalid_layout_or_page_is_refused() {
+    let mut bad = profile("Bad");
+    bad.layout.columns = 3;
+    assert_eq!(validate_profiles(&[bad]), Err(LayoutError::Columns));
+    let mut nameless = profile("Pages");
+    nameless.pages = vec![page("")];
+    assert_eq!(validate_profiles(&[nameless]), Err(LayoutError::NameLength));
+}

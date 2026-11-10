@@ -46,6 +46,10 @@ pub const MAX_NAME_CHARS: usize = 32;
 /// Most pages a switcher holds: the layout in `app_switcher_layout` plus at
 /// most five more.
 pub const MAX_PAGES: usize = 6;
+/// Most saved profiles a switcher keeps.
+pub const MAX_PROFILES: usize = 12;
+/// Longest a profile's name may be, in characters.
+pub const MAX_PROFILE_NAME_CHARS: usize = 40;
 /// The share of the display's usable area the overlay may use, per axis.
 pub const MAX_USABLE_SHARE: f32 = 0.8;
 
@@ -423,6 +427,15 @@ pub enum LayoutError {
     /// The page index names no page, or the edit does not apply to the first page.
     #[error("no such page")]
     UnknownPage,
+    /// More profiles than [`MAX_PROFILES`] allows.
+    #[error("too many profiles")]
+    TooManyProfiles,
+    /// A profile name is empty or longer than [`MAX_PROFILE_NAME_CHARS`].
+    #[error("profile name must have 1 to 40 characters")]
+    ProfileNameLength,
+    /// Two profiles share a name, ignoring case.
+    #[error("a profile with that name already exists")]
+    DuplicateProfileName,
 }
 
 /// A page of the switcher after the first: a name for its tab and its layout.
@@ -450,6 +463,61 @@ pub fn validate_pages(pages: &[SwitcherPage]) -> Result<(), LayoutError> {
             return Err(LayoutError::NameLength);
         }
         page.layout.validate()?;
+    }
+    Ok(())
+}
+
+/// A saved switcher setup: a named copy of the first page's layout and the
+/// pages after it. Loading one replaces the live layout and pages; the profile
+/// itself stays as saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SwitcherProfile {
+    /// The profile's name, `1..=MAX_PROFILE_NAME_CHARS` characters, unique
+    /// among profiles ignoring case.
+    pub name: String,
+    /// The first page's layout.
+    pub layout: SwitcherLayout,
+    /// The pages after the first.
+    #[serde(default)]
+    pub pages: Vec<SwitcherPage>,
+}
+
+/// Whether `name` is an acceptable profile name on its own: 1 to
+/// [`MAX_PROFILE_NAME_CHARS`] characters.
+///
+/// # Errors
+///
+/// Returns [`LayoutError::ProfileNameLength`] otherwise.
+pub fn validate_profile_name(name: &str) -> Result<(), LayoutError> {
+    let chars = name.chars().count();
+    if chars == 0 || chars > MAX_PROFILE_NAME_CHARS {
+        return Err(LayoutError::ProfileNameLength);
+    }
+    Ok(())
+}
+
+/// Check the saved profiles: at most [`MAX_PROFILES`], names valid and unique
+/// ignoring case, layouts and pages valid.
+///
+/// # Errors
+///
+/// Returns the first rule a profile breaks.
+pub fn validate_profiles(profiles: &[SwitcherProfile]) -> Result<(), LayoutError> {
+    if profiles.len() > MAX_PROFILES {
+        return Err(LayoutError::TooManyProfiles);
+    }
+    for (index, profile) in profiles.iter().enumerate() {
+        validate_profile_name(&profile.name)?;
+        let lower = profile.name.to_lowercase();
+        if profiles[..index]
+            .iter()
+            .any(|other| other.name.to_lowercase() == lower)
+        {
+            return Err(LayoutError::DuplicateProfileName);
+        }
+        profile.layout.validate()?;
+        validate_pages(&profile.pages)?;
     }
     Ok(())
 }

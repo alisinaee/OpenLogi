@@ -352,3 +352,59 @@ fn a_page_with_an_unknown_field_is_rejected() {
     );
     assert!(error.is_err(), "unknown page keys must not load silently");
 }
+
+#[test]
+fn app_switcher_profiles_default_empty_and_stay_out_of_the_file() {
+    let parsed: Config =
+        toml::from_str("schema_version = 9\n[app_settings]\nlaunch_at_login = false\n")
+            .expect("config predating switcher profiles");
+    assert!(parsed.app_settings.app_switcher_profiles.is_empty());
+    let body = toml::to_string_pretty(&Config::default()).expect("serialize");
+    assert!(!body.contains("app_switcher_profiles"), "{body}");
+}
+
+#[test]
+fn app_switcher_profiles_roundtrip_in_order() {
+    use crate::switcher_layout::{SwitcherLayout, SwitcherPage, SwitcherProfile};
+    let mut cfg = Config::default();
+    cfg.app_settings.app_switcher_profiles = vec![
+        SwitcherProfile {
+            name: "Work".to_owned(),
+            layout: SwitcherLayout::default_layout(),
+            pages: vec![SwitcherPage {
+                name: "Media".to_owned(),
+                layout: SwitcherLayout::default_layout(),
+            }],
+        },
+        SwitcherProfile {
+            name: "Play".to_owned(),
+            layout: SwitcherLayout {
+                columns: 6,
+                ..SwitcherLayout::default_layout()
+            },
+            pages: Vec::new(),
+        },
+    ];
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("app_switcher_profiles"), "{body}");
+    let back = write_and_read(&cfg).app_settings.app_switcher_profiles;
+    assert_eq!(back, cfg.app_settings.app_switcher_profiles);
+}
+
+#[test]
+fn unknown_keys_are_rejected_in_settings_and_profiles() {
+    let in_settings = toml::from_str::<Config>(
+        "schema_version = 9\n[app_settings]\napp_switcher_profile_typo = []\n",
+    );
+    assert!(in_settings.is_err(), "unknown settings keys must not load");
+    let in_profile = toml::from_str::<Config>(
+        r#"
+            schema_version = 9
+            [[app_settings.app_switcher_profiles]]
+            name = "Work"
+            colour = "red"
+            [app_settings.app_switcher_profiles.layout]
+        "#,
+    );
+    assert!(in_profile.is_err(), "unknown profile keys must not load");
+}

@@ -325,3 +325,50 @@ fn a_moved_page_is_one_undo_step_and_the_first_page_stays_put() {
     assert_eq!(model.move_page(1, 3), Err(LayoutError::UnknownPage));
     assert_eq!(model.page_names(), ["", "A", "B"]);
 }
+
+#[test]
+fn loading_a_profile_is_one_undo_step() {
+    use openlogi_core::switcher_layout::SwitcherPage;
+    let mut model = model();
+    model.add_page("Work".to_owned()).expect("page");
+    let before = model.stored();
+    let before_names = model.page_names().to_vec();
+    let first = SwitcherLayout {
+        columns: 12,
+        ..SwitcherLayout::default_layout()
+    };
+    let extra = vec![
+        SwitcherPage {
+            name: "Media".to_owned(),
+            layout: SwitcherLayout::default_layout(),
+        },
+        SwitcherPage {
+            name: "Play".to_owned(),
+            layout: SwitcherLayout::default_layout(),
+        },
+    ];
+    model
+        .load_pages(first.clone(), extra)
+        .expect("valid profile");
+    assert_eq!(model.page_names(), ["", "Media", "Play"]);
+    assert_eq!(model.current_page(), 0);
+    assert_eq!(model.draft(), &first);
+    assert!(model.undo());
+    assert_eq!(model.stored(), before, "undo restores the previous draft");
+    assert_eq!(model.page_names(), before_names);
+    assert!(model.redo());
+    assert_eq!(model.draft(), &first);
+}
+
+#[test]
+fn loading_an_invalid_profile_changes_nothing() {
+    let mut model = model();
+    let before = model.stored();
+    let bad = SwitcherLayout {
+        columns: 3,
+        ..SwitcherLayout::default_layout()
+    };
+    assert_eq!(model.load_pages(bad, Vec::new()), Err(LayoutError::Columns));
+    assert_eq!(model.stored(), before);
+    assert!(!model.can_undo());
+}

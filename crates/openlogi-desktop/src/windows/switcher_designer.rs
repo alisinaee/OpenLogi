@@ -8,6 +8,7 @@
 
 mod model;
 mod pages;
+mod profiles;
 mod recipes;
 mod script_form;
 mod sidebar;
