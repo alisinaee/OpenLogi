@@ -18,6 +18,8 @@ mod view;
 mod widget;
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;
 
 pub use templates::Template;

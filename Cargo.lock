@@ -5935,6 +5935,7 @@ dependencies = [
  "nutype",
  "openlogi-device-registry",
  "plist",
+ "proptest",
  "rust-i18n",
  "serde",
  "sha2 0.10.9",
