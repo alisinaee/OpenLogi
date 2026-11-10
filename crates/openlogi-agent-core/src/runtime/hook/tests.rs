@@ -29,6 +29,98 @@ fn attributed_sources_still_follow_the_device_policy() {
     assert!(button_source_may_remap(Some(&logitech_mouse)));
 }
 
+#[test]
+fn non_logitech_and_apple_sources_are_never_remapped_today() {
+    let other_brand = EventDevice {
+        vendor_id: Some(0x1234),
+        product_name: Some("Acme Mouse".into()),
+        ..EventDevice::default()
+    };
+    let apple = EventDevice {
+        vendor_id: Some(0x05AC),
+        product_name: Some("Apple Magic Mouse".into()),
+        ..EventDevice::default()
+    };
+    assert!(!button_source_may_remap(Some(&other_brand)));
+    assert!(!button_source_may_remap(Some(&apple)));
+}
+
+#[test]
+fn primary_buttons_pass_through_from_any_source() {
+    let logitech = EventDevice {
+        vendor_id: Some(0x046d),
+        product_name: Some("Logitech MX Master 3".into()),
+        ..EventDevice::default()
+    };
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        bindings: BTreeMap::from([
+            (ButtonId::LeftClick, Action::PreviousDesktop.into()),
+            (ButtonId::RightClick, Action::PreviousDesktop.into()),
+        ]),
+        ..HookMaps::default()
+    }));
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    for id in [ButtonId::LeftClick, ButtonId::RightClick] {
+        for device in [Some(&logitech), None] {
+            assert_eq!(
+                handle_button(id, true, device, &hooks, &dispatcher, || None),
+                EventDisposition::PassThrough,
+                "{id:?} must never be suppressed"
+            );
+        }
+    }
+}
+
+#[test]
+fn bound_middle_from_other_brand_passes_through_today() {
+    let other_brand = EventDevice {
+        vendor_id: Some(0x1234),
+        product_name: Some("Acme Mouse".into()),
+        ..EventDevice::default()
+    };
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        bindings: BTreeMap::from([(ButtonId::MiddleClick, Action::PreviousDesktop.into())]),
+        ..HookMaps::default()
+    }));
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    assert_eq!(
+        handle_button(
+            ButtonId::MiddleClick,
+            true,
+            Some(&other_brand),
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        EventDisposition::PassThrough
+    );
+}
+
+#[test]
+fn bound_middle_from_logitech_is_suppressed_today() {
+    let logitech = EventDevice {
+        vendor_id: Some(0x046d),
+        product_name: Some("Logitech MX Master 3".into()),
+        ..EventDevice::default()
+    };
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        bindings: BTreeMap::from([(ButtonId::MiddleClick, Action::PreviousDesktop.into())]),
+        ..HookMaps::default()
+    }));
+    let (dispatcher, _owner, _events) = test_dispatcher();
+    assert_eq!(
+        handle_button(
+            ButtonId::MiddleClick,
+            true,
+            Some(&logitech),
+            &hooks,
+            &dispatcher,
+            || None
+        ),
+        EventDisposition::Suppress
+    );
+}
+
 fn test_dispatcher() -> (
     ActionDispatcher,
     super::super::button::ButtonRuntimeOwner,
