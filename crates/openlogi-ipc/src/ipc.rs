@@ -205,6 +205,8 @@ pub use succession::Identity;
 ///      in front, which context rows are matched against.
 ///      `Row` gains `when`, appended last and skipped while empty: the app
 ///      ids a list row is tied to.
+///      `CanvasView` and `SwitcherSources` gain `badges`, appended last: the
+///      Dock's badge label per app display name.
 ///      `GestureDirection::Hold` appended after `Click`: a gesture press
 ///      held past the long-press threshold without a swipe.
 pub const PROTOCOL_VERSION: u32 = 45;

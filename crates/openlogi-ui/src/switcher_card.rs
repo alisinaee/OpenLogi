@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    img, prelude::FluentBuilder as _, px, svg,
+    hsla, img, prelude::FluentBuilder as _, px, svg,
 };
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{CanvasView, ViewEntry, ViewRow, Visibility, logical_px};
@@ -108,6 +108,8 @@ pub struct Face<'a> {
     pub wide: bool,
     /// Whether the pointer is on this tile.
     pub selected: Selected,
+    /// The Dock badge label for this tile's app, if it has one.
+    pub badge: Option<&'a str>,
 }
 
 /// The fallback letter's hue for `name`: stable for one name, spread across the set.
@@ -223,6 +225,48 @@ fn icon_element(
     }
 }
 
+/// The Dock badge label of the app a tile shows, looked up by display name.
+fn badge_for<'a>(entry: &ViewEntry, badges: &'a BTreeMap<String, String>) -> Option<&'a str> {
+    let name = match entry {
+        ViewEntry::Window(window) => &window.app.display_name,
+        ViewEntry::App(app) => &app.app.display_name,
+        ViewEntry::Action(_) | ViewEntry::EmptySlot => return None,
+    };
+    badges.get(name).map(String::as_str)
+}
+
+/// `label` cut to 3 characters, then an ellipsis.
+fn badge_text(label: &str) -> String {
+    let mut chars = label.chars();
+    let head: String = chars.by_ref().take(3).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// A red pill at the top-right corner of its (relative) parent, the icon.
+fn badge_pill(label: &str, scale: f32) -> AnyElement {
+    let height = (14.0 * scale).max(4.0);
+    div()
+        .absolute()
+        .top(px(-4.0 * scale))
+        .right(px(-6.0 * scale))
+        .min_w(px(height))
+        .h(px(height))
+        .px(px(3.0 * scale))
+        .rounded_full()
+        .bg(hsla(0.0, 0.78, 0.52, 1.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px((10.0 * scale).max(4.0)))
+        .text_color(gpui::white())
+        .child(SharedString::from(badge_text(label)))
+        .into_any_element()
+}
+
 /// One tile's face: its icon, or the first letter of its name without one, and
 /// its name under it. The selected tile is outlined in the accent colour.
 #[must_use]
@@ -248,6 +292,14 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     } = describe(face.entry, face.icons);
     let icon_px = (side * 0.55).clamp(4.0, 64.0 * face.scale);
     let icon_el = icon_element(glyph, icon, &name, icon_px);
+    let icon_el = match face.badge {
+        Some(label) => div()
+            .relative()
+            .child(icon_el)
+            .child(badge_pill(label, face.scale))
+            .into_any_element(),
+        None => icon_el,
+    };
     let fill = match face.entry {
         ViewEntry::Action(_) => ACTION,
         ViewEntry::Window(_) | ViewEntry::App(_) | ViewEntry::EmptySlot => TILE,
@@ -355,6 +407,7 @@ pub fn canvas_card(
                 labels,
                 wide: logical_px(tile.rect.w) >= 2.0 * tile_stride(view),
                 selected,
+                badge: badge_for(&tile.entry, &view.badges),
             };
             children.push(
                 div()
@@ -403,6 +456,13 @@ fn tile_stride(view: &CanvasView) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn badge_text_keeps_three_characters_then_an_ellipsis() {
+        assert_eq!(badge_text("51"), "51");
+        assert_eq!(badge_text("999"), "999");
+        assert_eq!(badge_text("1234"), "123…");
+    }
 
     #[test]
     fn the_same_name_always_gets_the_same_letter_tint() {

@@ -45,6 +45,7 @@ files; **keep this table in sync when you add or move one**:
 | `openlogi-inject/src/inject/macos/scroll.rs` | CGEvent scroll synthesis, including the continuous-scroll phase fields |
 | `openlogi-inject/src/inject/macos/ax.rs` | the shared `AXUIElement` attribute reads (`CFRetained` adoption of the Copy-rule out-pointer) and `AXChildren` iteration |
 | `openlogi-inject/src/inject/macos/app_focus.rs` | the app switcher's release: `NSRunningApplication` activation, and the AX raise of one window matched to its id through the private `_AXUIElementGetWindow` (`dlsym`'d) |
+| `openlogi-inject/src/inject/macos/dock_badges.rs` | the Dock's per-app badge labels (`AXStatusLabel`) read over `ax.rs` from the Dock process found through `NSRunningApplication` |
 | `openlogi-inject/src/inject/macos/browser.rs` | Safari's toolbar-button navigation over `ax.rs`, and the off-thread `NSWorkspace` Safari validation |
 | `openlogi-inject/src/inject/macos/menu_shortcut.rs` | the hidden probe `NSMenu` AppKit remaps for the keyboard layout, and pressing the frontmost app's matching menu item through AX |
 | `openlogi-inject/src/inject/macos/{app_services,dock,symbolic_hotkey}.rs` | the `dlopen`'d private SPIs: `CoreDockSendNotification` and the CGS symbolic-hotkey trio |
@@ -280,6 +281,8 @@ under a `SAFETY` comment. Where it currently lives on macOS:
   Flow's pointer probe is safe `objc2-core-graphics`.
 - `inject/macos/ax.rs` — AX attribute-copy out-pointers and the unchecked
   `AXChildren` element type; each child is downcast before use.
+- `inject/macos/dock_badges.rs` — typed AX creation for the Dock process;
+  the reads go through `ax.rs`.
 - `inject/macos/browser.rs` — typed AX creation, `AXPress`, and
   `NSString::to_str(pool)` for Safari validation.
 - `inject/macos/menu_shortcut.rs` — AX application creation and `AXPress` on the

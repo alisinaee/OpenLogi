@@ -136,6 +136,7 @@ fn floating_item(
         labels: true,
         wide: false,
         selected: Selected::Yes,
+        badge: None,
     });
     Some(
         div()

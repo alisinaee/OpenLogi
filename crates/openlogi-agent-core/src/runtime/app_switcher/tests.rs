@@ -27,6 +27,7 @@ fn window_view(ids: &[u32]) -> CanvasView {
         rows: SwitcherRows::default(),
         icons: BTreeMap::new(),
         frontmost: None,
+        badges: BTreeMap::new(),
     };
     SwitcherLayout::default_layout().view(&sources)
 }

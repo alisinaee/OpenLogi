@@ -131,6 +131,7 @@ impl SwitcherPort for NoSwitcherOverlay {
             cursor: None,
             interactive: false,
             presentation: openlogi_core::switcher_layout::Presentation::Card,
+            badges: std::collections::BTreeMap::new(),
         }
     }
 
@@ -216,6 +217,7 @@ impl ObservableSwitcher {
             rows,
             icons,
             frontmost,
+            badges: openlogi_inject::dock_badges(),
         }
     }
 }

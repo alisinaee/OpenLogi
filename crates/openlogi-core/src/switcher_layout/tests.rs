@@ -596,3 +596,13 @@ fn the_overlay_view_hides_context_rows_but_the_designer_shows_them() {
     assert_eq!(layout.view(&sources).rows.len(), 4);
     assert_eq!(layout.view_for_designer(&sources).rows.len(), 5);
 }
+
+#[test]
+fn view_copies_the_dock_badges() {
+    let mut sources = sources_with_windows(&["a"]);
+    sources
+        .badges
+        .insert("Telegram".to_owned(), "51".to_owned());
+    let view = SwitcherLayout::default_layout().view(&sources);
+    assert_eq!(view.badges, sources.badges);
+}

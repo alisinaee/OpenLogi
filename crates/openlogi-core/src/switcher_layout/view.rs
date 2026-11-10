@@ -29,6 +29,8 @@ pub struct SwitcherSources {
     pub icons: BTreeMap<String, String>,
     /// Id of the app in front when the view was sampled, when known.
     pub frontmost: Option<String>,
+    /// The Dock's badge label per app display name.
+    pub badges: BTreeMap<String, String>,
 }
 
 impl SwitcherSources {
@@ -69,6 +71,7 @@ impl SwitcherSources {
             },
             icons: BTreeMap::new(),
             frontmost: None,
+            badges: BTreeMap::new(),
         }
     }
 }
@@ -136,6 +139,8 @@ pub struct CanvasView {
     pub interactive: bool,
     /// How the overlay sits on the screen.
     pub presentation: Presentation,
+    /// The Dock's badge label per app display name.
+    pub badges: BTreeMap<String, String>,
 }
 
 impl CanvasView {
@@ -265,6 +270,7 @@ impl SwitcherLayout {
             cursor: None,
             interactive: false,
             presentation: self.presentation,
+            badges: sources.badges.clone(),
         }
     }
 

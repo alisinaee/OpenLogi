@@ -51,6 +51,11 @@ mod browser;
 mod dock;
 #[expect(
     unsafe_code,
+    reason = "Accessibility element creation for the Dock process is an unsafe FFI call"
+)]
+mod dock_badges;
+#[expect(
+    unsafe_code,
     reason = "Text Input Source Services and UCKeyTranslate have no objc2 bindings"
 )]
 mod keyboard_layout;
@@ -90,6 +95,7 @@ pub(super) use app_focus::{activate_app, focus_window};
 use app_services::symbol as app_services_symbol;
 pub(super) use browser::ax_browser_navigate;
 use dock::{app_expose, launchpad, mission_control, show_desktop};
+pub(super) use dock_badges::dock_badges;
 use keyboard_layout::layout_key;
 use keycode::hid_usage_to_macos;
 pub(super) use keycode::pressed_usage;

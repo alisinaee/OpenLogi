@@ -494,6 +494,21 @@ pub fn open_windows() -> (
     }
 }
 
+/// The unread count the Dock shows on each app, keyed by the Dock item's
+/// title (the app's display name). Only macOS has a Dock to read; elsewhere
+/// the map is empty.
+#[must_use]
+pub fn dock_badges() -> BTreeMap<String, String> {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::dock_badges()
+        }
+        _ => {
+            BTreeMap::new()
+        }
+    }
+}
+
 /// The icon file of each installed app in `ids`, keyed by app id. Apps that
 /// are not installed, or whose icon could not be drawn in time, are left out.
 /// Only macOS draws app icons; elsewhere the map is empty.
