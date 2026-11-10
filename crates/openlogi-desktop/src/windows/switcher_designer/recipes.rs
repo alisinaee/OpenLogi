@@ -14,7 +14,8 @@ use gpui_component::{
     input::{InputEvent, InputState},
     v_flex,
 };
-use openlogi_core::binding::recipe::{apple_shortcut, terminal_command};
+use openlogi_core::binding::KeyCombo;
+use openlogi_core::binding::recipe::{apple_shortcut, shortcut_in_app, terminal_command};
 use openlogi_core::binding::{
     Action, ActionRingEntry, ActionRingIcon, ApplicationTarget, RingAction,
 };
@@ -26,6 +27,9 @@ use crate::ui::theme::Palette;
 
 /// Longest tile label a recipe derives from typed text.
 const LABEL_CHARS: usize = 24;
+
+/// How many apps the chord row's picker lists at once; the search narrows the rest.
+const CHORD_APP_ROWS: usize = 5;
 
 /// How many Apple Shortcuts the list shows at once; the search narrows the rest.
 const SHORTCUT_ROWS: usize = 30;
@@ -46,6 +50,10 @@ pub(super) struct Recipes {
     pub(super) terminal: gpui::Entity<InputState>,
     pub(super) url: gpui::Entity<InputState>,
     pub(super) shortcut_search: gpui::Entity<InputState>,
+    pub(super) chord_app_search: gpui::Entity<InputState>,
+    pub(super) chord: gpui::Entity<InputState>,
+    /// The app the chord row targets: `(bundle id, name)`.
+    chord_app: Option<(String, String)>,
     pub(super) shortcuts: Shortcuts,
     task: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -62,7 +70,13 @@ impl Recipes {
         let shortcut_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("switcher_designer.recipe_shortcut_hint"))
         });
-        let subs = [&terminal, &url, &shortcut_search]
+        let chord_app_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("switcher_designer.recipe_chord_app_hint"))
+        });
+        let chord = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("switcher_designer.recipe_chord_hint"))
+        });
+        let subs = [&terminal, &url, &shortcut_search, &chord_app_search, &chord]
             .into_iter()
             .map(|input| {
                 cx.subscribe(input, |_, _, event: &InputEvent, cx| {
@@ -76,6 +90,9 @@ impl Recipes {
             terminal,
             url,
             shortcut_search,
+            chord_app_search,
+            chord,
+            chord_app: None,
             shortcuts: Shortcuts::Idle,
             task: None,
             _subs: subs,
@@ -113,6 +130,16 @@ impl SwitcherDesignerView {
     fn add_url(&mut self, cx: &mut Context<Self>) {
         let text = self.recipes.url.read(cx).value().to_string();
         if let Some(content) = url_content(&text) {
+            self.place_picked(content, cx);
+        }
+    }
+
+    fn add_chord(&mut self, cx: &mut Context<Self>) {
+        let text = self.recipes.chord.read(cx).value().to_string();
+        let Some((id, name)) = self.recipes.chord_app.clone() else {
+            return;
+        };
+        if let Some(content) = chord_content(&id, &name, &text) {
             self.place_picked(content, cx);
         }
     }
@@ -155,6 +182,13 @@ pub(super) fn section(
 ) -> AnyElement {
     let terminal_ok = terminal_content(view.recipes.terminal.read(cx).value().as_ref()).is_some();
     let url_ok = url_content(view.recipes.url.read(cx).value().as_ref()).is_some();
+    let chord_text = view.recipes.chord.read(cx).value().to_string();
+    let chord_blank = chord_text.trim().is_empty();
+    let chord_ok = view
+        .recipes
+        .chord_app
+        .as_ref()
+        .is_some_and(|(id, name)| chord_content(id, name, &chord_text).is_some());
     let mut column = v_flex()
         .gap_2()
         .pt_4()
@@ -179,6 +213,28 @@ pub(super) fn section(
     if cfg!(target_os = "macos") {
         column = column.child(shortcuts_row(view, pal, cx));
     }
+    column = column.child(chord_app_picker(view, pal, cx));
+    column = column.child(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(div().flex_1().child(control_input(&view.recipes.chord)))
+            .child(
+                Button::new("add-recipe-chord")
+                    .small()
+                    .disabled(!chord_ok)
+                    .label(tr!("switcher_designer.add").to_string())
+                    .on_click(cx.listener(|this, _, _, cx| this.add_chord(cx))),
+            ),
+    );
+    if !chord_blank && chord_text.parse::<KeyCombo>().is_err() {
+        column = column.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(pal.text_muted)
+                .child(tr!("switcher_designer.recipe_chord_invalid").to_string()),
+        );
+    }
     column
         .child(label(pal, tr!("switcher_designer.recipe_url")))
         .child(
@@ -202,6 +258,55 @@ fn label(pal: Palette, text: gpui::SharedString) -> impl gpui::IntoElement {
         .text_size(px(12.0))
         .text_color(pal.text_muted)
         .child(text)
+}
+
+/// The chord row's app picker: the chosen app, or a search over the installed apps.
+fn chord_app_picker(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let mut column = v_flex()
+        .gap_1()
+        .child(label(pal, tr!("switcher_designer.recipe_chord")));
+    if let Some((_, name)) = &view.recipes.chord_app {
+        return column
+            .child(
+                Button::new("recipe-chord-app-clear")
+                    .small()
+                    .label(name.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.recipes.chord_app = None;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element();
+    }
+    column = column.child(control_input(&view.recipes.chord_app_search));
+    let query = view.recipes.chord_app_search.read(cx).value().to_string();
+    let shown: Vec<(String, String)> = view
+        .installed
+        .iter()
+        .filter(|app| super::sidebar::app_matches(&query, &app.id, &app.name))
+        .take(CHORD_APP_ROWS)
+        .map(|app| (app.id.clone(), app.name.clone()))
+        .collect();
+    if shown.is_empty() {
+        column = column.child(label(pal, tr!("switcher_designer.recipe_chord_pick")));
+    }
+    for (index, (id, name)) in shown.into_iter().enumerate() {
+        column = column.child(
+            Button::new(ElementId::Name(format!("recipe-chord-app-{index}").into()))
+                .small()
+                .ghost()
+                .label(name.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.recipes.chord_app = Some((id.clone(), name.clone()));
+                    cx.notify();
+                })),
+        );
+    }
+    column.into_any_element()
 }
 
 /// The Apple Shortcut row: a search box over the matching names.
@@ -317,6 +422,22 @@ fn shortcut_content(name: &str) -> Option<TileContent> {
     )
 }
 
+/// The shortcut-in-an-app recipe, labelled `<app name>: <chord>`. `None` when the
+/// chord does not parse or the app id is blank.
+fn chord_content(app_id: &str, app_name: &str, chord: &str) -> Option<TileContent> {
+    let app_id = app_id.trim();
+    if app_id.is_empty() {
+        return None;
+    }
+    let combo: KeyCombo = chord.trim().parse().ok()?;
+    let label = format!("{app_name}: {}", combo.rendered_label());
+    recipe_tile(
+        shortcut_in_app(app_id, combo),
+        label.chars().take(LABEL_CHARS).collect(),
+        ActionRingIcon::Keyboard,
+    )
+}
+
 /// The Open URL recipe. `None` unless the text is one `http://` or `https://`
 /// URL with a host.
 fn url_content(text: &str) -> Option<TileContent> {
@@ -388,6 +509,21 @@ mod tests {
         assert!(url_content("ftp://example.com").is_none());
         assert!(url_content("https://a b.com").is_none());
         assert!(url_content("HTTP://Example.com").is_some());
+    }
+
+    #[test]
+    fn chord_recipe_needs_an_app_and_a_valid_chord() {
+        let built = entry(chord_content("com.apple.Safari", "Safari", "Cmd+T"));
+        assert_eq!(built.custom_icon(), Some(ActionRingIcon::Keyboard));
+        assert!(
+            built
+                .custom_label()
+                .is_some_and(|l| l.starts_with("Safari: "))
+        );
+        assert!(matches!(built.action(), Action::Workflow(_)));
+        assert!(chord_content("com.apple.Safari", "Safari", "Cmd+").is_none());
+        assert!(chord_content("com.apple.Safari", "Safari", "").is_none());
+        assert!(chord_content(" ", "Safari", "Cmd+T").is_none());
     }
 
     #[test]

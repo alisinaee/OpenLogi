@@ -213,3 +213,16 @@ fn a_blank_command_is_refused_and_a_long_one_gets_a_short_label() {
     };
     assert_eq!(entry.custom_label().map(str::len), Some(24));
 }
+
+#[test]
+fn undo_restores_the_previous_presentation() {
+    use openlogi_core::switcher_layout::Presentation;
+    let mut model = model();
+    let before = model.draft().presentation;
+    model
+        .apply(|layout| layout.set_presentation(Presentation::FullScreen))
+        .expect("always fits");
+    assert_eq!(model.draft().presentation, Presentation::FullScreen);
+    assert!(model.undo());
+    assert_eq!(model.draft().presentation, before);
+}

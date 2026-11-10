@@ -517,3 +517,33 @@ fn a_resize_leaves_tiles_it_does_not_touch_in_place() {
         "a far tile does not move"
     );
 }
+
+#[test]
+fn fit_fill_fills_the_share_of_the_tighter_axis_and_may_exceed_one() {
+    // A 400 x 200 layout on a 1000 x 1000 area: width is the tighter axis.
+    let fill = view::fit_fill(400, 200, 1000.0, 1000.0);
+    let expected = MAX_USABLE_SHARE * 1000.0 / logical_px(400);
+    assert!(fill.scale > 1.0, "fill grows past the layout's own size");
+    assert!((fill.scale - expected).abs() < 1.0e-6);
+    assert!(fill.capped);
+    // A tall layout is limited by height instead.
+    let tall = view::fit_fill(200, 400, 1000.0, 1000.0);
+    assert!((tall.scale - expected).abs() < 1.0e-6);
+    // fit() on the same input still never exceeds 1.0.
+    let plain = view::fit(400, 200, 1000.0, 1000.0);
+    assert!((plain.scale - 1.0).abs() < f32::EPSILON);
+    assert!(!plain.capped);
+}
+
+#[test]
+fn set_presentation_changes_it_and_setting_back_restores_it() {
+    let mut layout = SwitcherLayout::default_layout();
+    let before = layout.presentation;
+    assert_eq!(before, Presentation::Card);
+    layout
+        .set_presentation(Presentation::FullScreen)
+        .expect("always fits");
+    assert_eq!(layout.presentation, Presentation::FullScreen);
+    layout.set_presentation(before).expect("always fits");
+    assert_eq!(layout.presentation, before);
+}
