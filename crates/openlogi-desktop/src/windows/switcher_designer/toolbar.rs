@@ -128,8 +128,9 @@ fn width_stepper(
             )
         })
         .child(
-            ButtonGroup::new("columns-stepper")
-                .outline()
+            h_flex()
+                .gap_1()
+                .items_center()
                 .child(
                     icon_button("columns-down", MINUS_ICON, &narrower)
                         .disabled(columns <= MIN_COLUMNS)
@@ -139,9 +140,14 @@ fn width_stepper(
                         })),
                 )
                 .child(
-                    control_button("columns-value")
+                    // Plain text: the count is set with the buttons, not by clicking it.
+                    div()
                         .min_w(px(40.0))
-                        .label(columns.to_string()),
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(pal.text_primary)
+                        .child(columns.to_string()),
                 )
                 .child(
                     icon_button("columns-up", PLUS_ICON, &wider)
@@ -165,25 +171,66 @@ fn row_group(
         Selection::Row(id) | Selection::Tile(id, _) => layout.rows.iter().find(|row| row.id == id),
         Selection::None => None,
     };
-    let (row_id, height, min) =
-        selected.map_or((0, 0, 1), |row| (row.id, row.height, row.min_height()));
-    let none = selected.is_none();
-    let hint = SharedString::from(tr!("switcher_designer.select_row").to_string());
-    let shorter = if none {
-        hint.clone()
-    } else {
-        SharedString::from(tr!("switcher_designer.shorter").to_string())
+    let Some(row) = selected else {
+        // No row, no height to set: the group is left out instead of showing a dash.
+        return add_row_button(narrow, cx).into_any_element();
     };
-    let taller = if none {
-        hint.clone()
-    } else {
-        SharedString::from(tr!("switcher_designer.taller").to_string())
-    };
+    let (row_id, height, min) = (row.id, row.height, row.min_height());
+    let pal = theme::palette(cx);
+    let shorter = SharedString::from(tr!("switcher_designer.shorter").to_string());
+    let taller = SharedString::from(tr!("switcher_designer.taller").to_string());
     let value: SharedString = match height {
-        0 => "—".into(),
         1 => tr!("switcher_designer.row_line"),
         n => tr!("switcher_designer.row_lines", count => n),
     };
+    h_flex()
+        .flex_none()
+        .gap_2()
+        .items_center()
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(pal.text_muted)
+                .child(tr!("switcher_designer.row_height").to_string()),
+        )
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(
+                    icon_button("row-height-down", MINUS_ICON, &shorter)
+                        .disabled(height <= min)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let _ = this.edit(cx, |layout| {
+                                layout.set_row_height(row_id, height.saturating_sub(1).max(1))
+                            });
+                        })),
+                )
+                .child(
+                    div()
+                        .min_w(px(64.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(pal.text_primary)
+                        .child(value),
+                )
+                .child(
+                    icon_button("row-height-up", PLUS_ICON, &taller)
+                        .disabled(height >= MAX_ROW_HEIGHT)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let _ = this.edit(cx, |layout| {
+                                layout.set_row_height(row_id, height.saturating_add(1))
+                            });
+                        })),
+                ),
+        )
+        .child(add_row_button(narrow, cx))
+        .into_any_element()
+}
+
+/// The Add row button: a list row is always addable, selected row or not.
+fn add_row_button(narrow: bool, cx: &mut Context<SwitcherDesignerView>) -> impl IntoElement {
     let add = SharedString::from(tr!("switcher_designer.add_row").to_string());
     let add_button = control_button("row-add")
         .icon(lucide(PLUS_ICON))
@@ -195,43 +242,11 @@ fn row_group(
                 cx.notify();
             }
         }));
-    let add_button = if narrow {
+    if narrow {
         add_button.w(px(theme::CONTROL_H))
     } else {
         add_button.label(add)
-    };
-    h_flex()
-        .flex_none()
-        .gap_2()
-        .items_center()
-        .child(
-            ButtonGroup::new("row-stepper")
-                .outline()
-                .child(
-                    icon_button("row-height-down", MINUS_ICON, &shorter)
-                        .disabled(none || height <= min)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let _ = this.edit(cx, |layout| {
-                                layout.set_row_height(row_id, height.saturating_sub(1).max(1))
-                            });
-                        })),
-                )
-                .child(
-                    control_button("row-height-value")
-                        .min_w(px(64.0))
-                        .label(value),
-                )
-                .child(
-                    icon_button("row-height-up", PLUS_ICON, &taller)
-                        .disabled(none || height >= MAX_ROW_HEIGHT)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let _ = this.edit(cx, |layout| {
-                                layout.set_row_height(row_id, height.saturating_add(1))
-                            });
-                        })),
-                ),
-        )
-        .child(add_button)
+    }
 }
 
 /// The View popover: the cell size, and the label and title switches.
