@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9fcc5b98ac0ab7caeed6c44b867b2dcca64336b7d8ff2649fd15eb88bebb19e4 # shrinks to layout = SwitcherLayout { cell: M, columns: 4, labels: Shown, titles: Shown, never_show: [], rows: [Row { id: 1, kind: Windows, name: "", enabled: true, height: 1, fill: true, block: [], tiles: [], when: [], locked: false, windows: PerApp, align: Centre }, Row { id: 2, kind: List, name: "Pinned", enabled: true, height: 1, fill: false, block: [], tiles: [], when: [], locked: false, windows: PerApp, align: Centre }, Row { id: 3, kind: Recent, name: "", enabled: true, height: 1, fill: true, block: [], tiles: [], when: [], locked: false, windows: PerApp, align: Centre }, Row { id: 4, kind: MostUsed, name: "", enabled: true, height: 1, fill: true, block: [], tiles: [], when: [], locked: false, windows: PerApp, align: Centre }], presentation: Card, start: Previous, density: Compact, full_scale: Natural }, pages = 4
