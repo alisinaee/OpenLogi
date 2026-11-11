@@ -58,6 +58,13 @@ impl DesignerModel {
             names.push(page.name);
             layouts.push(page.layout);
         }
+        // A name saved with the raw template text (an old bug) is replaced by
+        // the first free "Page N".
+        for index in 1..names.len() {
+            if names[index].contains("{number}") || names[index].contains("%{number}") {
+                names[index] = first_free_page_name(&names, default_page_name);
+            }
+        }
         Self {
             pages: PageSet {
                 layouts,
@@ -355,5 +362,76 @@ impl DesignerModel {
             }
             _ => Selection::None,
         };
+    }
+}
+
+/// The name a page gets when it has none: "Page N".
+#[must_use]
+pub fn default_page_name(number: usize) -> String {
+    tr!("switcher_designer.page_default_name", number => number).to_string()
+}
+
+/// The first "Page N" (N from 1) that no name in `names` already uses.
+/// Compared without case, as page names are.
+#[must_use]
+pub fn first_free_page_name(names: &[String], page_name: impl Fn(usize) -> String) -> String {
+    (1_usize..)
+        .map(page_name)
+        .find(|candidate| !is_taken(candidate, names))
+        .unwrap_or_default()
+}
+
+/// A copy's name: "X copy", then "X copy 2", "X copy 3", … The first one no
+/// page in `names` already has.
+#[must_use]
+pub fn unique_copy_name(base: &str, names: &[String], copy: impl Fn(&str) -> String) -> String {
+    let first = copy(base);
+    if !is_taken(&first, names) {
+        return first;
+    }
+    (2_usize..)
+        .map(|index| format!("{first} {index}"))
+        .find(|candidate| !is_taken(candidate, names))
+        .unwrap_or_default()
+}
+
+fn is_taken(candidate: &str, names: &[String]) -> bool {
+    names.iter().any(|name| name.eq_ignore_ascii_case(candidate))
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_first_free_page_name_skips_the_numbers_in_use() {
+        let taken = names(&["", "Page 1", "page 2", "Work"]);
+        let free = first_free_page_name(&taken, |n| format!("Page {n}"));
+        assert_eq!(free, "Page 3", "case does not matter");
+    }
+
+    #[test]
+    fn a_copy_is_x_copy_then_x_copy_2() {
+        let copy = |base: &str| format!("{base} copy");
+        assert_eq!(unique_copy_name("Work", &names(&["Work"]), copy), "Work copy");
+        let with_one = names(&["Work", "Work copy"]);
+        assert_eq!(unique_copy_name("Work", &with_one, copy), "Work copy 2");
+        let with_two = names(&["Work", "Work copy", "work copy 2"]);
+        assert_eq!(unique_copy_name("Work", &with_two, copy), "Work copy 3");
+    }
+
+    #[test]
+    fn a_page_saved_with_the_raw_template_gets_a_real_name() {
+        use openlogi_core::switcher_layout::{SwitcherLayout, SwitcherPage};
+        let extra = vec![SwitcherPage {
+            name: "Page {number}".to_owned(),
+            layout: SwitcherLayout::default_layout(),
+        }];
+        let model = DesignerModel::with_pages(SwitcherLayout::default_layout(), extra);
+        assert_eq!(model.page_names()[1], "Page 1");
     }
 }

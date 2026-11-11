@@ -20,6 +20,7 @@ use gpui_component::{
 use openlogi_core::switcher_layout::{LayoutError, MAX_NAME_CHARS, MAX_PAGES};
 
 use super::SwitcherDesignerView;
+use super::model::{default_page_name, first_free_page_name, unique_copy_name};
 use super::stage::{PLUS_ICON, lucide};
 use crate::ui::components::{control_button, control_input, save_cancel_footer};
 use crate::ui::theme;
@@ -39,8 +40,7 @@ impl SwitcherDesignerView {
 
     /// Add a page after the others and show it.
     pub(super) fn add_page(&mut self, cx: &mut Context<Self>) {
-        let number = self.model.page_names().len() + 1;
-        let name = tr!("switcher_designer.page_default_name", number => number).to_string();
+        let name = first_free_page_name(self.model.page_names(), default_page_name);
         let added = self.model.add_page(name);
         self.finish_page_change(added, cx);
     }
@@ -48,10 +48,12 @@ impl SwitcherDesignerView {
     /// Copy page `index` right after itself and show the copy.
     fn duplicate_page(&mut self, index: usize, cx: &mut Context<Self>) {
         let title = page_name(index, self.model.page_names());
-        let name: String = tr!("switcher_designer.page_copy_name", name => title)
-            .chars()
-            .take(MAX_NAME_CHARS)
-            .collect();
+        let name: String = unique_copy_name(&title, self.model.page_names(), |base| {
+            tr!("switcher_designer.page_copy_name", name => base).to_string()
+        })
+        .chars()
+        .take(MAX_NAME_CHARS)
+        .collect();
         let done = self.model.duplicate_page(index, name);
         self.finish_page_change(done, cx);
     }
