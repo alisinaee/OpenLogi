@@ -114,6 +114,13 @@ impl DesignerModel {
         })
     }
 
+    /// The layout of every page, the first page first. The page being edited
+    /// is the stored draft, not a preview.
+    #[must_use]
+    pub fn layouts(&self) -> &[SwitcherLayout] {
+        &self.pages.layouts
+    }
+
     /// The index of the page being edited.
     #[must_use]
     pub const fn current_page(&self) -> usize {

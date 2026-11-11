@@ -3,7 +3,8 @@
 //! the size readout, the save state, undo, redo and reset.
 
 use gpui::{
-    Anchor, App, Context, ElementId, Hsla, IntoElement, ParentElement as _, SharedString,
+    Anchor, App, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -47,6 +48,7 @@ pub(super) fn toolbar(
     let fit = overlay_fit(&layout, view.model.page_names().len(), cx);
     let chip = size_chip(geometry.w, geometry.h, narrow, cx);
     h_flex()
+        .debug_selector(|| "designer-toolbar".into())
         .w_full()
         .h(px(52.0))
         .px_4()
@@ -430,6 +432,7 @@ fn history_controls(
     let redo = SharedString::from(tr!("switcher_designer.redo").to_string());
     let reset = SharedString::from(tr!("switcher_designer.reset").to_string());
     h_flex()
+        .debug_selector(|| "designer-history".into())
         .gap_1()
         .items_center()
         .child(

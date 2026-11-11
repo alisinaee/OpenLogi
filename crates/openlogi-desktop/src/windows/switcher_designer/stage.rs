@@ -16,17 +16,19 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement as _,
     v_flex,
 };
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::switcher_layout::{
-    Fit, Geometry, LayoutError, MAX_COLUMNS, MAX_ROW_HEIGHT, MAX_TILE_SPAN, MIN_COLUMNS,
+    CanvasView, Fit, Geometry, LayoutError, common_frame, MAX_COLUMNS, MAX_ROW_HEIGHT, MAX_TILE_SPAN, MIN_COLUMNS,
     Membership, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, Tile, TileContent,
     ViewEntry, ViewRow, Visibility, WidgetView, fit, logical_px,
 };
 use openlogi_core::switcher_rows::RowApp;
 use openlogi_ui::switcher_card::canvas_card;
 use openlogi_ui::switcher_card::{Face, Selected, tile_face};
+use openlogi_ui::switcher_palette::TileState;
 
 use super::model::Selection;
 use super::{Gesture, SwitcherDesignerView, row_title, tile_key};
@@ -36,10 +38,9 @@ use crate::ui::theme;
 const MARGIN: f32 = 60.0;
 /// Height of the window's toolbar, which the stage fits under.
 const TOOLBAR_H: f32 = 52.0;
-/// Width of the sidebar, which the stage fits beside.
-const SIDEBAR_W: f32 = 320.0;
-/// Sizes offered in a tile's context menu, as `(columns, rows)`.
-const TILE_SIZES: [(u8, u8); 6] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 2)];
+/// The tile sizes the designer offers, as `(columns, rows)`: the tile's context
+/// menu and the inspector's size buttons both read this list.
+pub(super) const TILE_SIZES: [(u8, u8); 7] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (3, 2), (4, 2)];
 
 /// The row visibility icons, from the lucide set the asset source bundles.
 const EYE_ICON: &str = "icons/eye.svg";
@@ -160,6 +161,7 @@ fn floating_item(
         labels: true,
         wide: false,
         selected: Selected::Yes,
+        state: TileState::Rest,
         badge: None,
         title,
         note: SharedString::default(),
@@ -226,12 +228,15 @@ pub(super) fn stage(
     let layout = &shown;
     let names = view.model.page_names();
     let geometry = layout.geometry_paged(RowFilter::All, names.len());
+    let current = view.model.current_page();
     let mut overlay = layout.view_for_designer_page(
         &view.sources,
         names,
-        u8::try_from(view.model.current_page()).unwrap_or_default(),
+        u8::try_from(current).unwrap_or_default(),
     );
     overlay.appearance = view.appearance.clone();
+    // Every page is drawn in the one frame, so the canvas does not jump between pages.
+    let (frame_w, frame_h) = frame_of(view, layout, current);
     let now = Instant::now();
     let rects = drawn_by_position(view, layout, &geometry, now);
     let mut apps: BTreeMap<(u16, usize), String> = BTreeMap::new();
@@ -255,11 +260,11 @@ pub(super) fn stage(
         window.request_animation_frame();
     }
     let viewport = window.viewport_size();
-    let avail_w = (f32::from(viewport.width) - SIDEBAR_W - 2.0 * MARGIN).max(120.0);
+    let avail_w = (f32::from(viewport.width) - view.sidebar_w - 2.0 * MARGIN).max(120.0);
     let avail_h =
         (f32::from(viewport.height) - TOOLBAR_H - super::pages::STRIP_H - 2.0 * MARGIN).max(120.0);
-    let scale = (avail_w / logical_px(geometry.w))
-        .min(avail_h / logical_px(geometry.h))
+    let scale = (avail_w / logical_px(frame_w))
+        .min(avail_h / logical_px(frame_h))
         .min(1.0);
     let at = |v: u32| logical_px(v) * scale;
     let layers = row_layers(
@@ -296,9 +301,14 @@ pub(super) fn stage(
             SharedString::from(format!("{title} · {only}"))
         }
     };
+    overlay.fit_into(frame_w, frame_h);
+    // The page's own rows are laid out in `geometry`, which sits centred in the frame,
+    // as `fit_into` centres the card: the layers below share that offset.
+    let offset = frame_w.saturating_sub(geometry.w) / 2;
     let card = canvas_card(
         &overlay,
         scale,
+        None,
         &context_title,
         &super::widget_title,
         &super::widget_note,
@@ -308,8 +318,11 @@ pub(super) fn stage(
     // which cell the pointer is over.
     view.stage_scale.set(scale);
     let origin = view.stage_origin.clone();
-    let mut stage = div()
-        .relative()
+    // The frame holds the card; the page's layers sit over it at the page's offset.
+    let mut page = div()
+        .absolute()
+        .left(px(at(offset)))
+        .top_0()
         .w(px(at(geometry.w)))
         .h(px(at(geometry.h)))
         .child(
@@ -321,26 +334,26 @@ pub(super) fn stage(
             )
             .absolute()
             .size_full(),
-        )
-        .child(card);
+        );
     for layer in layers {
-        stage = stage.child(layer);
+        page = page.child(layer);
     }
     for ghost in ghost_layer(view, layout, &geometry, scale) {
-        stage = stage.child(ghost);
+        page = page.child(ghost);
     }
+    let stage = div()
+        .relative()
+        .w(px(at(frame_w)))
+        .h(px(at(frame_h)))
+        .child(card)
+        .child(page);
 
     let fit = overlay_fit(layout, view.model.page_names().len(), cx);
-    let mut root = v_flex()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .justify_center()
-        .bg(pal.muted)
-        .child(super::pages::page_strip(view, cx))
-        .child(stage);
+    // The stage scrolls both ways when the frame is larger than its area. Auto
+    // margins centre it when it fits and never push its start out of reach.
+    let mut column = v_flex().m_auto().items_center().child(stage);
     if !view.live {
-        root = root.child(
+        column = column.child(
             div()
                 .mt_2()
                 .px_2()
@@ -353,10 +366,10 @@ pub(super) fn stage(
         );
     }
     if let Some(notice) = &view.notice {
-        root = root.child(notice_line(notice, pal.text_danger));
+        column = column.child(notice_line(notice, pal.text_danger));
     }
     if fit.capped {
-        root = root.child(
+        column = column.child(
             div()
                 .mt_2()
                 .text_size(px(11.0))
@@ -364,7 +377,43 @@ pub(super) fn stage(
                 .child(tr!("switcher_designer.too_big").to_string()),
         );
     }
-    root
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .bg(pal.muted)
+        .child(super::pages::page_strip(view, cx))
+        .child(
+            div()
+                .id("designer-stage")
+                .debug_selector(|| "designer-stage".into())
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_scrollbar()
+                .child(column),
+        )
+}
+
+/// The frame every page of the switcher is drawn in: the largest page over all
+/// pages, with the page being edited as previewed.
+fn frame_of(view: &SwitcherDesignerView, shown: &SwitcherLayout, current: usize) -> (u32, u32) {
+    let names = view.model.page_names();
+    let views: Vec<CanvasView> = view
+        .model
+        .layouts()
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let layout = if index == current { shown } else { page };
+            layout.view_for_designer_page(
+                &view.sources,
+                names,
+                u8::try_from(index).unwrap_or_default(),
+            )
+        })
+        .collect();
+    common_frame(&views)
 }
 
 /// Why the last edit was refused.

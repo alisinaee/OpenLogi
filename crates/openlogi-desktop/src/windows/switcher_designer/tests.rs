@@ -502,3 +502,89 @@ mod render {
         );
     }
 }
+
+/// Layout tests: the designer drawn in a window at its floor size.
+mod layout {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+    use gpui_component::Root;
+
+    use super::super::sidebar::tab_tag;
+    use super::super::{SIDEBAR_DEFAULT_W, SIDEBAR_MAX_W, SIDEBAR_MIN_W, SidebarTab, SwitcherDesignerView};
+    use crate::services::assets::AssetResolver;
+    use crate::state::{AgentLink, AppState, Sources};
+    use crate::test_support::assert_inside;
+
+    /// The designer drawn at `width` by `height`, with its sidebar `sidebar_w` wide.
+    fn drawn(
+        cx: &mut TestAppContext,
+        width: f32,
+        height: f32,
+        sidebar_w: f32,
+    ) -> (Entity<SwitcherDesignerView>, VisualTestContext) {
+        rust_i18n::set_locale("en");
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let resolver = AssetResolver::new();
+            let state = cx.new(|_| {
+                let mut state = AppState::new(Sources::in_memory(
+                    openlogi_core::config::Config::ephemeral(),
+                    &resolver,
+                    commands,
+                ));
+                let _ = state.set_agent_link(AgentLink::Connecting);
+                state
+            });
+            AppState::set_global(state, cx);
+        });
+        let hosted = Rc::new(RefCell::new(None));
+        let slot = Rc::clone(&hosted);
+        let (_, mut cx) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| SwitcherDesignerView::new(window, cx));
+            *slot.borrow_mut() = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let view = hosted.borrow_mut().take().expect("the window hosts the designer");
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                this.sidebar_w = sidebar_w;
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (view, cx.clone())
+    }
+
+    #[gpui::test]
+    fn the_history_controls_stay_inside_the_toolbar_at_the_floor(cx: &mut TestAppContext) {
+        let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
+        assert_inside(&mut cx, "designer-toolbar", &["designer-history"]);
+    }
+
+    #[gpui::test]
+    fn the_stage_and_sidebar_stay_inside_the_window_at_the_floor(cx: &mut TestAppContext) {
+        let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_MAX_W);
+        assert_inside(&mut cx, "designer-toolbar", &["designer-history"]);
+        assert_inside(&mut cx, "designer-sidebar", &["sidebar-tab-look"]);
+        assert!(cx.debug_bounds("designer-stage").is_some());
+    }
+
+    #[gpui::test]
+    fn every_sidebar_tab_stays_inside_the_sidebar_at_the_narrowest_width(cx: &mut TestAppContext) {
+        let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_MIN_W);
+        let tabs: Vec<&'static str> = [
+            SidebarTab::Apps,
+            SidebarTab::Actions,
+            SidebarTab::Widgets,
+            SidebarTab::Inspector,
+            SidebarTab::Look,
+        ]
+        .map(tab_tag)
+        .to_vec();
+        assert_inside(&mut cx, "designer-sidebar", &tabs);
+    }
+}

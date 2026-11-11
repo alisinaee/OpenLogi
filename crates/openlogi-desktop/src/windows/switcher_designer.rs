@@ -34,7 +34,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
     LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
-    TileContent, ViewRow, Widget, logical_px,
+    TileContent, ViewRow, Widget, logical_px, validate_pages,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -47,7 +47,8 @@ pub fn open(cx: &mut App) {
     windows::open_or_focus(
         |reg| &mut reg.switcher_designer,
         window_title(),
-        Size::new(px(1240.), px(780.)),
+        // The window's floor: the toolbar, stage and sidebar are laid out to fit it.
+        Size::new(px(1000.), px(640.)),
         SwitcherDesignerView::new,
         cx,
     );
@@ -102,6 +103,12 @@ pub(crate) fn widget_note(widget: &Widget) -> SharedString {
 /// How many Look changes Undo can step back through.
 const APPEARANCE_HISTORY_CAP: usize = 50;
 
+/// The sidebar's starting width, in px.
+pub(super) const SIDEBAR_DEFAULT_W: f32 = 320.0;
+/// The narrowest and widest the sidebar can be dragged to, in px.
+pub(super) const SIDEBAR_MIN_W: f32 = 280.0;
+pub(super) const SIDEBAR_MAX_W: f32 = 420.0;
+
 /// Which sidebar tab is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarTab {
@@ -132,6 +139,10 @@ pub struct SwitcherDesignerView {
     /// The installed apps, from the system's app catalogue.
     pub(super) installed: Vec<crate::windows::settings::pinned_apps::Installed>,
     pub(super) tab: SidebarTab,
+    /// The sidebar's width, in px, between `SIDEBAR_MIN_W` and `SIDEBAR_MAX_W`.
+    pub(super) sidebar_w: f32,
+    /// The pointer's x and the sidebar's width when its left edge is being dragged.
+    pub(super) sidebar_resize: Option<(f32, f32)>,
     /// The drag in progress on the stage, if any.
     pub(super) gesture: Option<Gesture>,
     /// The content of an item being dragged in from the sidebar.
@@ -230,6 +241,8 @@ impl SwitcherDesignerView {
             }),
             appearance_history: Vec::new(),
             tab: SidebarTab::Apps,
+            sidebar_w: SIDEBAR_DEFAULT_W,
+            sidebar_resize: None,
             gesture: None,
             dragged_item: None,
             dragged_name: String::new(),
@@ -457,9 +470,17 @@ pub(super) fn preview_overlay(&self, cx: &App) {
         AppState::apply(cx, |state| state.commit_switcher_appearance(appearance));
     }
 
-    /// Save the draft: the agent reloads, so the real overlay changes at once.
-    fn save(&self, cx: &mut Context<Self>) {
+    /// Save the draft: the agent reloads, so the real overlay changes at once. A
+    /// draft the store would refuse is not saved, and the notice says why.
+    fn save(&mut self, cx: &mut Context<Self>) {
         let (first, extra) = self.model.stored();
+        if let Err(error) = first
+            .validate()
+            .and_then(|()| validate_pages(&extra))
+        {
+            self.show_notice(error, cx);
+            return;
+        }
         AppState::apply(cx, |state| state.commit_switcher_pages(first, extra));
     }
 
@@ -836,6 +857,16 @@ pub(super) fn preview_overlay(&self, cx: &App) {
     }
 
     /// Drop the drag in progress, changing nothing.
+    /// Set the sidebar's width from a drag of its left edge that began at `start_x`
+    /// with the sidebar `start_w` wide. Dragging left widens it, within the bounds.
+    pub(super) fn resize_sidebar(&mut self, start_x: f32, start_w: f32, x: f32, cx: &mut Context<Self>) {
+        let next = (start_w + start_x - x).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+        if (next - self.sidebar_w).abs() > f32::EPSILON {
+            self.sidebar_w = next;
+            cx.notify();
+        }
+    }
+
     pub(super) fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
         self.gesture = None;
         self.dragged_item = None;
@@ -1182,11 +1213,22 @@ impl Render for SwitcherDesignerView {
             .text_color(pal.text_primary)
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                this.drag_to(f32::from(event.position.x), f32::from(event.position.y), cx);
+                let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
+                if let Some((start_x, start_w)) = this.sidebar_resize {
+                    this.resize_sidebar(start_x, start_w, x, cx);
+                } else if this.gesture.is_some() && event.pressed_button != Some(MouseButton::Left) {
+                    // The button came up outside the window, where no release reached us.
+                    this.cancel_gesture(cx);
+                } else {
+                    this.drag_to(x, y, cx);
+                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.finish_gesture(cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.sidebar_resize = None;
+                    this.finish_gesture(cx);
+                }),
             )
             .on_key_down(cx.listener(Self::on_key))
             .child(toolbar::toolbar(self, window, cx))

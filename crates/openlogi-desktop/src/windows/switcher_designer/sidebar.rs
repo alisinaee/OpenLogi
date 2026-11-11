@@ -10,11 +10,10 @@ use gpui::{
     img, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+    button::ButtonVariants as _,
     h_flex,
     scroll::ScrollableElement as _,
-    tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
 };
@@ -28,10 +27,11 @@ use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction
 use super::model::Selection;
 use super::stage::{PLUS_ICON, lucide};
 use super::{PathChoice, SidebarTab, SwitcherDesignerView};
-use crate::ui::components::control_input;
+use crate::ui::components::{control_button, control_input};
 use crate::ui::theme::{self, Palette};
 
-/// The sidebar element: its tabs, then the open tab's body.
+/// The sidebar element: its icon tabs, the open tab's title and body, and a handle
+/// on its left edge that resizes it.
 pub(super) fn sidebar(
     view: &SwitcherDesignerView,
     cx: &mut gpui::Context<SwitcherDesignerView>,
@@ -44,55 +44,24 @@ pub(super) fn sidebar(
         SidebarTab::Inspector => inspector_body(view, pal, cx),
         SidebarTab::Look => look_body(view, pal, cx),
     };
-    let weak = cx.entity().downgrade();
-    let selected_tab = match view.tab {
-        SidebarTab::Apps => 0,
-        SidebarTab::Actions => 1,
-        SidebarTab::Widgets => 2,
-        SidebarTab::Inspector => 3,
-        SidebarTab::Look => 4,
-    };
-    // Each tab shares the bar equally and cuts a long translation short.
-    let tab = |label: String| Tab::new().label(label).flex_1().min_w_0().overflow_hidden();
-    let tabs = TabBar::new("sidebar-tabs")
-        .underline()
-        .w_full()
-        .last_empty_space(div())
-        .selected_index(selected_tab)
-        .child(tab(tr!("switcher_designer.tab_apps").to_string()))
-        .child(tab(tr!("switcher_designer.tab_actions").to_string()))
-        .child(tab(tr!("switcher_designer.tab_widgets").to_string()))
-        .child(tab(tr!("switcher_designer.tab_inspector").to_string()))
-        .child(tab(tr!("switcher_designer.tab_look").to_string()))
-        .on_click(move |index: &usize, _, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                this.tab = match index {
-                    0 => SidebarTab::Apps,
-                    1 => SidebarTab::Actions,
-                    2 => SidebarTab::Widgets,
-                    3 => SidebarTab::Inspector,
-                    _ => SidebarTab::Look,
-                };
-                if this.tab == SidebarTab::Actions {
-                    this.ensure_shortcuts(cx);
-                }
-                cx.notify();
-            });
-        });
+    let title = SharedString::from(tr!(tab_key(view.tab)).to_string());
     v_flex()
-        .w(px(320.0))
+        .relative()
+        .debug_selector(|| "designer-sidebar".into())
+        .w(px(view.sidebar_w))
         .h_full()
         .flex_none()
         .border_l_1()
         .border_color(pal.border)
         .bg(pal.panel)
+        .child(tab_strip(view, cx))
         .child(
             div()
                 .px_4()
                 .pt_3()
-                .border_b_1()
-                .border_color(pal.border)
-                .child(tabs),
+                .text_size(px(14.0))
+                .text_color(pal.text_primary)
+                .child(title),
         )
         .child(
             div()
@@ -101,6 +70,98 @@ pub(super) fn sidebar(
                 .overflow_y_scrollbar()
                 .p_4()
                 .child(body),
+        )
+        .child(resize_handle(view, cx))
+}
+
+/// The sidebar's tabs in strip order: the tab, its glyph and its name's key.
+const SIDEBAR_TABS: [(SidebarTab, &str, &str); 5] = [
+    (SidebarTab::Apps, "action-icons/layout-grid.svg", "switcher_designer.tab_apps"),
+    (SidebarTab::Actions, "action-icons/keyboard.svg", "switcher_designer.tab_actions"),
+    (SidebarTab::Widgets, "action-icons/gauge.svg", "switcher_designer.tab_widgets"),
+    (SidebarTab::Inspector, "action-icons/sliders-horizontal.svg", "switcher_designer.tab_inspector"),
+    (SidebarTab::Look, "action-icons/palette.svg", "switcher_designer.tab_look"),
+];
+
+/// The tag a tab carries for layout tests: `sidebar-tab-<name>`.
+pub(super) fn tab_tag(tab: SidebarTab) -> &'static str {
+    match tab {
+        SidebarTab::Apps => "sidebar-tab-apps",
+        SidebarTab::Actions => "sidebar-tab-actions",
+        SidebarTab::Widgets => "sidebar-tab-widgets",
+        SidebarTab::Inspector => "sidebar-tab-inspector",
+        SidebarTab::Look => "sidebar-tab-look",
+    }
+}
+
+/// The translation key of a tab's name.
+fn tab_key(tab: SidebarTab) -> &'static str {
+    SIDEBAR_TABS
+        .iter()
+        .find(|(candidate, _, _)| *candidate == tab)
+        .map_or("switcher_designer.tab_apps", |(_, _, key)| key)
+}
+
+/// The strip of icon tabs: five equal cells, the open one underlined in the accent.
+/// Each cell names itself in a tooltip.
+fn tab_strip(
+    view: &SwitcherDesignerView,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> impl IntoElement {
+    let pal = theme::palette(cx);
+    let accent = cx.theme().accent;
+    h_flex()
+        .w_full()
+        .px_2()
+        .pt_2()
+        .border_b_1()
+        .border_color(pal.border)
+        .children(SIDEBAR_TABS.into_iter().map(|(tab, icon, key)| {
+            let selected = view.tab == tab;
+            let name = SharedString::from(tr!(key).to_string());
+            div()
+                .id(tab_tag(tab))
+                .debug_selector(move || tab_tag(tab).into())
+                .flex_1()
+                .min_w_0()
+                .h(px(theme::CONTROL_H))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .border_b_2()
+                .border_color(if selected { accent } else { gpui::transparent_black() })
+                .text_color(if selected { pal.text_primary } else { pal.text_muted })
+                .child(gpui::svg().path(icon).size(px(16.0)))
+                .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = tab;
+                    if tab == SidebarTab::Actions {
+                        this.ensure_shortcuts(cx);
+                    }
+                    cx.notify();
+                }))
+        }))
+}
+
+/// The handle on the sidebar's left edge: drag it to resize the sidebar.
+fn resize_handle(
+    _view: &SwitcherDesignerView,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> impl IntoElement {
+    div()
+        .id("sidebar-resize")
+        .absolute()
+        .left(px(-3.0))
+        .top_0()
+        .h_full()
+        .w(px(6.0))
+        .cursor_col_resize()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.sidebar_resize = Some((f32::from(event.position.x), this.sidebar_w));
+            }),
         )
 }
 
@@ -163,7 +224,7 @@ fn custom_actions(
             h_flex()
                 .gap_2()
                 .child(
-                    Button::new("pick-folder")
+                    control_button("pick-folder")
                         .small()
                         .label(tr!("switcher_designer.add_folder").to_string())
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -171,7 +232,7 @@ fn custom_actions(
                         })),
                 )
                 .child(
-                    Button::new("pick-file")
+                    control_button("pick-file")
                         .small()
                         .label(tr!("switcher_designer.add_file").to_string())
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -190,7 +251,7 @@ fn custom_actions(
                         .child(control_input(&view.command_input)),
                 )
                 .child(
-                    Button::new("add-command")
+                    control_button("add-command")
                         .small()
                         .label(tr!("switcher_designer.add").to_string())
                         .on_click(cx.listener(|this, _, _, cx| this.add_command(cx))),
@@ -250,7 +311,7 @@ fn add_button(
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let tip = tr!("switcher_designer.add_item").to_string();
-    Button::new(ElementId::Name(id.into()))
+    control_button(ElementId::Name(id.into()))
         .ghost()
         .small()
         .w(px(24.0))
@@ -449,7 +510,7 @@ fn apps_body(
         ));
     }
     body.child(
-        Button::new("choose-app")
+        control_button("choose-app")
             .small()
             .label(tr!("switcher_designer.choose_app").to_string())
             .on_click(cx.listener(|this, _, _, cx| this.choose_path(PathChoice::App, cx))),
@@ -643,24 +704,27 @@ fn look_body(
         let lower = current.clone();
         let higher = current.clone();
         let opacity_title = tr!("switcher_designer.look_opacity", value => current.opacity.to_string());
+        let opacity_tip = opacity_title.to_string();
         column = column.child(field(
             pal,
             opacity_title.to_string(),
             h_flex()
                 .gap_2()
                 .child(
-                    Button::new("look-opacity-down")
+                    control_button("look-opacity-down")
                         .small()
                         .label("−10")
+                        .tooltip(opacity_tip.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let opacity = lower.opacity.saturating_sub(10).max(MIN_OPACITY);
                             this.change_appearance(Appearance { opacity, ..lower.clone() }, cx);
                         })),
                 )
                 .child(
-                    Button::new("look-opacity-up")
+                    control_button("look-opacity-up")
                         .small()
                         .label("+10")
+                        .tooltip(opacity_tip.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let opacity = higher.opacity.saturating_add(10).min(MAX_OPACITY);
                             this.change_appearance(Appearance { opacity, ..higher.clone() }, cx);
@@ -680,7 +744,7 @@ fn look_body(
 
     let mut actions = h_flex().gap_2();
     actions = actions.child(
-        Button::new("look-undo")
+        control_button("look-undo")
             .small()
             .label(tr!("switcher_designer.look_undo"))
             .disabled(view.appearance_history.is_empty())
@@ -689,7 +753,7 @@ fn look_body(
             })),
     );
     actions = actions.child(
-        Button::new("look-reset")
+        control_button("look-reset")
             .small()
             .label(tr!("switcher_designer.look_reset"))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -716,9 +780,10 @@ fn choice_buttons<T: Copy + PartialEq + 'static>(
         let mut next = current.clone();
         set(&mut next, value);
         row = row.child(
-            Button::new(ElementId::Name(format!("{prefix}-{index}").into()))
+            control_button(ElementId::Name(format!("{prefix}-{index}").into()))
                 .small()
                 .label(tr!(*key))
+                .tooltip(tr!(*key).to_string())
                 .selected(value_of(current) == value)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.change_appearance(next.clone(), cx);
@@ -767,7 +832,7 @@ fn tile_look_fields(
     ];
     let inherit = tr!("switcher_designer.look_inherit").to_string();
     let mut colours = h_flex().gap_2().flex_wrap().child(
-        Button::new("tile-tint-inherit")
+        control_button("tile-tint-inherit")
             .small()
             .label(inherit.clone())
             .tooltip(inherit.clone())
@@ -779,7 +844,7 @@ fn tile_look_fields(
     );
     for (slot, (accent, key)) in accents.into_iter().enumerate() {
         colours = colours.child(
-            Button::new(ElementId::Name(format!("tile-tint-{slot}").into()))
+            control_button(ElementId::Name(format!("tile-tint-{slot}").into()))
                 .small()
                 .label(tr!(key).to_string())
                 .tooltip(tr!(key).to_string())
@@ -791,7 +856,7 @@ fn tile_look_fields(
         );
     }
     let mut style_row = h_flex().gap_2().flex_wrap().child(
-        Button::new("tile-style-inherit")
+        control_button("tile-style-inherit")
             .small()
             .label(inherit.clone())
             .tooltip(inherit)
@@ -803,7 +868,7 @@ fn tile_look_fields(
     );
     for (slot, (style, key)) in styles.into_iter().enumerate() {
         style_row = style_row.child(
-            Button::new(ElementId::Name(format!("tile-style-{slot}").into()))
+            control_button(ElementId::Name(format!("tile-style-{slot}").into()))
                 .small()
                 .label(tr!(key).to_string())
                 .selected(look.style == Some(style))
@@ -841,13 +906,13 @@ fn tile_inspector(
         TileContent::Slot => tr!("switcher_designer.slot").to_string(),
     };
     let mut column = v_flex().gap_4().child(title_line("tile-title", name));
-    let sizes = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (3, 2), (4, 2)];
     let mut size_row = h_flex().gap_2().flex_wrap();
-    for (w, h) in sizes {
+    for (w, h) in super::stage::TILE_SIZES {
         size_row = size_row.child(
-            Button::new(ElementId::Name(format!("tile-size-{w}x{h}").into()))
+            control_button(ElementId::Name(format!("tile-size-{w}x{h}").into()))
                 .small()
                 .label(format!("{w}×{h}"))
+                .tooltip(format!("{w} × {h}"))
                 .selected(tile.w == w && tile.h == h)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let _ = this.edit(cx, |layout| layout.resize_tile(row_id, index, w, h));
@@ -863,7 +928,7 @@ fn tile_inspector(
     if let TileContent::App(id) = &tile.content {
         let id = id.clone();
         column = column.child(
-            Button::new("tile-never-show")
+            control_button("tile-never-show")
                 .small()
                 .label(tr!("switcher_designer.never_show").to_string())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -887,7 +952,7 @@ fn tile_inspector(
             ),
         ] {
             toggle = toggle.child(
-                Button::new(id)
+                control_button(id)
                     .small()
                     .label(label.to_string())
                     .selected(current == choice)
@@ -909,7 +974,7 @@ fn tile_inspector(
     }
     column
         .child(
-            Button::new("tile-remove")
+            control_button("tile-remove")
                 .small()
                 .danger()
                 .label(tr!("switcher_designer.remove").to_string())
@@ -936,7 +1001,7 @@ fn action_style_editor(
     let mut grid = h_flex().flex_wrap().gap_2();
     for (position, icon) in ActionRingIcon::ALL.into_iter().enumerate() {
         grid = grid.child(
-            Button::new(("tile-icon", position))
+            control_button(("tile-icon", position))
                 .size(px(32.0))
                 .rounded(px(16.0))
                 .selected(current == Some(icon))
@@ -1000,7 +1065,7 @@ fn row_inspector(
                 .gap_2()
                 .items_center()
                 .child(
-                    Button::new("row-height-down")
+                    control_button("row-height-down")
                         .small()
                         .icon(super::stage::lucide(super::stage::MINUS_ICON))
                         .tooltip(tr!("switcher_designer.shorter").to_string())
@@ -1012,7 +1077,7 @@ fn row_inspector(
                 )
                 .child(div().text_size(px(12.0)).child(height.to_string()))
                 .child(
-                    Button::new("row-height-up")
+                    control_button("row-height-up")
                         .small()
                         .icon(super::stage::lucide(super::stage::PLUS_ICON))
                         .tooltip(tr!("switcher_designer.taller").to_string())
@@ -1024,7 +1089,7 @@ fn row_inspector(
                 ),
         ))
         .child(
-            Button::new("row-visible")
+            control_button("row-visible")
                 .small()
                 .label(if enabled {
                     tr!("switcher_designer.hide_row").to_string()
@@ -1042,7 +1107,7 @@ fn row_inspector(
         );
     if row.kind.is_automatic() {
         column = column.child(
-            Button::new("row-fill")
+            control_button("row-fill")
                 .small()
                 .label(tr!("switcher_designer.fill_rest").to_string())
                 .selected(filled)
@@ -1056,7 +1121,7 @@ fn row_inspector(
         let hides = row.when_empty == WhenEmpty::Hide;
         column = column
             .child(
-                Button::new("row-hide-empty")
+                control_button("row-hide-empty")
                     .small()
                     .label(tr!("switcher_designer.hide_when_empty").to_string())
                     .selected(hides)
@@ -1067,7 +1132,7 @@ fn row_inspector(
             )
             .child(when_section(view, pal, cx, row_id, &row.when));
     }
-    let delete = Button::new("row-delete")
+    let delete = control_button("row-delete")
         .small()
         .danger()
         .label(tr!("switcher_designer.delete_row").to_string())
@@ -1124,7 +1189,7 @@ fn when_section(
         let apps = chosen.to_vec();
         let removed = id.clone();
         chips = chips.child(
-            Button::new(ElementId::Name(format!("when-chip-{row_id}-{id}").into()))
+            control_button(ElementId::Name(format!("when-chip-{row_id}-{id}").into()))
                 .small()
                 .label(format!("{} ×", app_name(view, id)))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1207,7 +1272,7 @@ fn overlay_inspector(
         ),
     ] {
         modes = modes.child(
-            Button::new(id)
+            control_button(id)
                 .small()
                 .label(label)
                 .selected(presentation == mode)
@@ -1244,7 +1309,7 @@ fn overlay_inspector(
                     .flex_1(),
                 )
                 .child(
-                    Button::new(ElementId::Name(format!("unban-{id}").into()))
+                    control_button(ElementId::Name(format!("unban-{id}").into()))
                         .small()
                         .ghost()
                         .icon(super::stage::lucide("action-icons/x.svg"))
