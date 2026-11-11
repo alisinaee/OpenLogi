@@ -850,6 +850,8 @@ mod tests {
             .find(|row| row.kind == RowKind::List)
             .expect("default layout has a list row");
         row.when = vec!["com.example.edit".to_owned()];
+        // Kept on screen when empty, so only the app-in-front rule decides.
+        row.when_empty = WhenEmpty::Keep;
         let mut src = sources(&[]);
         src.frontmost = Some("com.example.other".to_owned());
         let hidden = layout.view(&src);

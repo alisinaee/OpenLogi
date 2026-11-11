@@ -616,7 +616,11 @@ fn set_row_when_rejects_a_non_list_row() {
 
 #[test]
 fn the_overlay_view_hides_context_rows_but_the_designer_shows_them() {
-    let layout = context_layout();
+    // Rows kept on screen even when empty, so the count is the rows' own.
+    let mut layout = context_layout();
+    for row in &mut layout.rows {
+        row.when_empty = WhenEmpty::Keep;
+    }
     let sources = SwitcherSources::default();
     assert_eq!(layout.view(&sources).rows.len(), 4);
     assert_eq!(layout.view_for_designer(&sources).rows.len(), 5);
@@ -662,15 +666,27 @@ fn a_widget_tile_shows_its_reading_or_waits() {
     let layout = clock_layout();
     let mut sources = SwitcherSources::default();
     let view = layout.view(&sources);
-    let ViewEntry::Widget(waiting) = &view.rows[1].tiles[1].entry else {
-        panic!("a widget tile");
-    };
+    let waiting = view
+        .rows
+        .iter()
+        .flat_map(|row| &row.tiles)
+        .find_map(|tile| match &tile.entry {
+            ViewEntry::Widget(widget) => Some(widget),
+            _ => None,
+        })
+        .expect("a widget tile");
     assert_eq!(waiting.reading.freshness, Freshness::Waiting);
     sources.readings.insert(Widget::Cpu, fresh("37%"));
     let view = layout.view(&sources);
-    let ViewEntry::Widget(shown) = &view.rows[1].tiles[1].entry else {
-        panic!("a widget tile");
-    };
+    let shown = view
+        .rows
+        .iter()
+        .flat_map(|row| &row.tiles)
+        .find_map(|tile| match &tile.entry {
+            ViewEntry::Widget(widget) if widget.widget == Widget::Cpu => Some(widget),
+            _ => None,
+        })
+        .expect("the CPU widget tile");
     assert_eq!(shown.reading.primary, "37%");
 }
 
