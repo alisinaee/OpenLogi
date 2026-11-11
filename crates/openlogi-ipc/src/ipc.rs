@@ -221,6 +221,8 @@ pub use succession::Identity;
 ///      `CanvasView` gains `full_scale`, appended last: how a full-screen card
 ///      is scaled, `Fill` or `Natural`. `CanvasView` gains `appearance`, appended
 ///      last: the card's theme, accent, material, corners, tiles and density.
+///      `switcher_preview` is appended after `switcher_page`: open the
+///      click-mode canvas on a page without a mouse button.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1308,4 +1310,8 @@ pub trait Agent {
     /// the page tab was clicked. Ignored when no canvas is open. Appended
     /// after `switcher_close`.
     async fn switcher_page(page: u8);
+    /// Open the click-mode switcher on page `page` without a mouse button, for
+    /// previewing the canvas from the CLI and the designer. Appended after
+    /// `switcher_page`.
+    async fn switcher_preview(page: u32);
 }

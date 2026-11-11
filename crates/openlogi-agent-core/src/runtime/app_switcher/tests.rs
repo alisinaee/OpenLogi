@@ -91,6 +91,8 @@ impl SwitcherPort for RecordingPort {
     }
 
     fn close_pinned(&self) {}
+
+    fn preview(&self, _page: u8) {}
 }
 
 fn recorder() -> Arc<RecordingPort> {

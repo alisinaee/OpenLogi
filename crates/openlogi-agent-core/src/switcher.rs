@@ -79,6 +79,11 @@ pub trait SwitcherPort: Send + Sync {
     /// Close the pinned canvas without choosing a tile, if one is open.
     fn close_pinned(&self);
 
+    /// Open a click-mode switcher on page `page` without a mouse button: the
+    /// same canvas `pin` shows, kept open. Called while one is open, it moves
+    /// that canvas to `page` instead of closing it.
+    fn preview(&self, page: u8);
+
     /// Where the pointer starts when a switcher opens. The first tile unless
     /// the layout says otherwise.
     fn start_on(&self) -> StartOn {
@@ -185,6 +190,8 @@ impl SwitcherPort for NoSwitcherOverlay {
     }
 
     fn close_pinned(&self) {}
+
+    fn preview(&self, _page: u8) {}
 }
 
 /// The agent's own port: the windows the OS lists, the canvas from
@@ -396,6 +403,19 @@ impl SwitcherPort for ObservableSwitcher {
         if pinned.is_none() {
             return;
         }
+        let mut view = self.snapshot_page(page);
+        view.interactive = true;
+        *pinned = Some(view.clone());
+        drop(pinned);
+        self.show(&view);
+    }
+
+    fn preview(&self, page: u8) {
+        let mut pinned = self
+            .observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut view = self.snapshot_page(page);
         view.interactive = true;
         *pinned = Some(view.clone());
@@ -632,6 +652,29 @@ mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_none(),
             "a second tap takes the canvas down"
+        );
+    }
+
+    #[test]
+    fn preview_opens_the_pinned_canvas_and_does_not_toggle_it_closed() {
+        let observable = observable();
+        let port = ObservableSwitcher::new(Arc::clone(&observable));
+        port.preview(0);
+        let open = |observable: &ObservableState| {
+            observable
+                .pinned_canvas()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        };
+        assert!(
+            open(&observable).is_some_and(|view| view.interactive),
+            "a preview leaves an interactive canvas open"
+        );
+        port.preview(0);
+        assert!(
+            open(&observable).is_some(),
+            "a second preview keeps the canvas open, unlike a second pin"
         );
     }
 

@@ -676,6 +676,16 @@ impl Agent for AgentServer {
         })
         .await;
     }
+
+    async fn switcher_preview(self, _: Context, page: u32) {
+        // A page past u8 does not exist; `snapshot_page` shows the first page then.
+        let page = u8::try_from(page).unwrap_or(u8::MAX);
+        let observable = self.observable.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            ObservableSwitcher::new(observable).preview(page);
+        })
+        .await;
+    }
 }
 
 /// Coalescing Actions Ring haptic player: at most one waveform is in flight,
