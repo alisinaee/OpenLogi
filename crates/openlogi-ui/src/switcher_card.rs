@@ -129,7 +129,7 @@ fn describe(entry: &ViewEntry, icons: &BTreeMap<String, String>) -> Described {
 /// The icon of a tile `icon_px` wide: an action's glyph, an app's icon file, or
 /// the first letter of `name` on a tinted square without either.
 fn icon_element(
-    p: Palette,
+    p: &Palette,
     glyph: Option<&'static str>,
     icon: Option<String>,
     name: &str,
@@ -196,7 +196,7 @@ fn badge_text(label: &str) -> String {
 }
 
 /// A red pill at the top-right corner of its (relative) parent, the icon.
-fn badge_pill(p: Palette, label: &str, scale: f32) -> AnyElement {
+fn badge_pill(p: &Palette, label: &str, scale: f32) -> AnyElement {
     let height = (14.0 * scale).max(4.0);
     div()
         .absolute()
@@ -245,12 +245,12 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     } = describe(face.entry, face.icons);
     let label_shown = face.labels && face.h >= 64.0 * face.scale;
     let icon_px = tile_icon_px(side, label_shown, face.scale);
-    let icon_el = icon_element(p, glyph, icon, &name, icon_px);
+    let icon_el = icon_element(&p, glyph, icon, &name, icon_px);
     let icon_el = match face.badge {
         Some(label) => div()
             .relative()
             .child(icon_el)
-            .child(badge_pill(p, label, face.scale))
+            .child(badge_pill(&p, label, face.scale))
             .into_any_element(),
         None => icon_el,
     };
@@ -266,7 +266,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         fill
     };
     let label_px = (if face.wide { 13.0 } else { 11.0 } * face.scale).max(4.0);
-    let (bg, border) = tile_surface(p, face.selected == Selected::Yes, fill);
+    let (bg, border) = tile_surface(&p, face.selected == Selected::Yes, fill);
     let mut root = div()
         .w(px(face.w))
         .h(px(face.h))
@@ -407,6 +407,22 @@ pub(crate) fn widget_parts(w: f32, h: f32, scale: f32) -> WidgetParts {
     }
 }
 
+/// The one dimmed note of a tile with nothing to show (Now Playing with no
+/// player), centred in the tile rather than a dash in a corner.
+fn idle_note(root: gpui::Div, p: &Palette, note: SharedString) -> gpui::Div {
+    root.child(
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(p.label)
+            .opacity(0.7)
+            .truncate()
+            .child(note),
+    )
+}
+
 fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     let p = face.palette;
     let scale = face.scale;
@@ -444,22 +460,9 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
                 .text_color(p.label)
                 .child(SharedString::from(face.title.to_uppercase()))
         }));
-    // Nothing playing: one dimmed note, centred in the tile, not a dash in the corner.
     if matches!(view.widget, Widget::NowPlaying) && view.reading.freshness == Freshness::Unavailable
     {
-        return root
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(p.label)
-                    .opacity(0.7)
-                    .truncate()
-                    .child(face.note.clone()),
-            )
-            .into_any_element();
+        return idle_note(root, &p, face.note.clone()).into_any_element();
     }
     let mut body = div().flex().flex_col().child(
         div()
@@ -519,7 +522,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
 
 /// The fill and outline of a tile in `style`. A selected tile always shows the
 /// accent outline; a bare selected tile also gets a faint accent fill.
-fn tile_surface(p: Palette, selected: bool, fill: Hsla) -> (Hsla, Hsla) {
+fn tile_surface(p: &Palette, selected: bool, fill: Hsla) -> (Hsla, Hsla) {
     let clear = gpui::transparent_black();
     match (p.tile_style, selected) {
         (TileStyle::Bare, true) => (
@@ -539,7 +542,7 @@ fn tile_surface(p: Palette, selected: bool, fill: Hsla) -> (Hsla, Hsla) {
 /// One small tile per page, at its tab rectangle: the shown page lit, the one
 /// under the pointer outlined.
 fn page_tabs(
-    p: Palette,
+    p: &Palette,
     view: &CanvasView,
     scale: f32,
     page_title: &dyn Fn(usize, &str) -> SharedString,
@@ -596,7 +599,7 @@ pub fn canvas_card(
     let labels = view.labels == Visibility::Shown;
     let mut children: Vec<AnyElement> = Vec::new();
     let p = Palette::of(&view.appearance);
-    children.extend(page_tabs(p, view, scale, page_title));
+    children.extend(page_tabs(&p, view, scale, page_title));
     for row in &view.rows {
         if let Some(title) = row.title {
             children.push(

@@ -55,8 +55,6 @@ pub(crate) fn split(notices: Vec<Notice>) -> (Option<CanvasView>, Vec<Notice>) {
     (shown, rest)
 }
 
-/// The backdrop of a full-screen card.
-
 /// The switcher window's view: the canvas, the scale it is drawn at, the
 /// window it sits in, and the channel a click on it is sent to the agent through.
 pub(crate) struct Panel {
@@ -414,11 +412,10 @@ fn window_background(view: &CanvasView) -> WindowBackgroundAppearance {
     match (view.appearance.material, view.presentation) {
         // The card paints its own fill, and its corners and shadow sit on the
         // window: an opaque window would show a black edge around them.
-        (Material::Solid | Material::Translucent, _) => WindowBackgroundAppearance::Transparent,
         (Material::Frosted, Presentation::FullScreen) if cfg!(target_os = "macos") => {
             WindowBackgroundAppearance::Blurred
         }
-        (Material::Frosted, _) => WindowBackgroundAppearance::Transparent,
+        _ => WindowBackgroundAppearance::Transparent,
     }
 }
 

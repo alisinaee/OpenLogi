@@ -375,7 +375,8 @@ pub fn default_page_name(number: usize) -> String {
 /// Compared without case, as page names are.
 #[must_use]
 pub fn first_free_page_name(names: &[String], page_name: impl Fn(usize) -> String) -> String {
-    (1_usize..)
+    // With N names in use, one of the N + 1 candidates is always free.
+    (1..=names.len() + 1)
         .map(page_name)
         .find(|candidate| !is_taken(candidate, names))
         .unwrap_or_default()
@@ -389,7 +390,7 @@ pub fn unique_copy_name(base: &str, names: &[String], copy: impl Fn(&str) -> Str
     if !is_taken(&first, names) {
         return first;
     }
-    (2_usize..)
+    (2..=names.len() + 2)
         .map(|index| format!("{first} {index}"))
         .find(|candidate| !is_taken(candidate, names))
         .unwrap_or_default()

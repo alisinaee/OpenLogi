@@ -3,7 +3,7 @@
 
 use gpui::{Hsla, Rgba};
 use openlogi_core::switcher_layout::{
-    Accent, Appearance, Corners, Material, Rgb, Theme, TileLook, TileStyle,
+    Accent, Appearance, Corners, Material, Rgb, Theme, TileLook, TileStyle, logical_px,
 };
 
 /// The colours and shapes a card is drawn with.
@@ -230,8 +230,7 @@ impl Palette {
             radius_scale: radius_scale(appearance.corners),
             corners: appearance.corners,
             tile_style: appearance.tiles,
-            tile_pad: openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad
-                as f32,
+            tile_pad: logical_px(openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad),
         }
     }
 }
