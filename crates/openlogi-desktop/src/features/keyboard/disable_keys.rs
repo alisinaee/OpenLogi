@@ -179,7 +179,17 @@ fn load_content(
 ) -> gpui::AnyElement {
     match load {
         DisableKeysLoad::Unknown | DisableKeysLoad::Loading if !online => {
-            status_line(tr!("device.offline"), pal)
+            // "Offline" alone does not say what to do; the reason says the list
+            // reads once the keyboard is connected (V36).
+            v_flex()
+                .gap_1()
+                .child(status_line(tr!("device.offline"), pal))
+                .child(
+                    div()
+                        .text_caption()
+                        .text_color(pal.text_muted)
+                        .child(tr!("keyboard.disable_keys_offline_reason")),
+                )
                 .debug_selector(|| "disable-keys-offline-unknown".into())
                 .into_any_element()
         }

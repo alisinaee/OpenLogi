@@ -202,7 +202,11 @@ impl SmartShiftPanel {
             },
         )
         .value(display.to_string(), [THRESHOLD_MAX.to_string()])
-        .description(tr!("pointer.smartshift_sensitivity_description"))
+        .description(if sensitivity_enabled {
+            tr!("pointer.smartshift_sensitivity_description")
+        } else {
+            tr!("pointer.sensitivity_needs_ratchet")
+        })
         .disabled(!sensitivity_enabled);
 
         let torque_row = self.torque_row(status, ratchet, window, cx);
