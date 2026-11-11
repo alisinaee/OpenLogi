@@ -861,7 +861,7 @@ fn a_crowded_side_keeps_every_card_on_the_canvas() {
     let room = size(416., 526.);
     let g502 = GamingLayout::for_model_key("0407f");
     for widest in [80., 400.] {
-        let layout = model_layout(None, g502, room, 960., false, values(widest));
+        let layout = model_layout(None, g502, room, false, values(widest));
         assert_eq!(layout.labels.len(), 9);
         assert_eq!(layout.card.value_lines, 1);
         assert!(layout.mouse_h < 9. * LABEL_H, "model {}", layout.mouse_h);
@@ -879,7 +879,6 @@ fn a_shrunk_fallback_model_keeps_its_cards_apart() {
         None,
         None,
         size(MODEL_CONTENT_MAX_W, target_h),
-        1200.,
         false,
         values(80.),
     );
@@ -903,7 +902,6 @@ fn english_values_fit_on_one_line_beside_a_model_that_fits_the_room() {
         None,
         None,
         DEFAULT_ROOM,
-        1256.,
         true,
         values(WIDEST_ENGLISH_VALUE),
     );
@@ -934,7 +932,7 @@ fn english_values_fit_on_one_line_beside_a_model_that_fits_the_room() {
 /// the room allows, and the taller cards still fit beside the model.
 #[test]
 fn a_value_too_long_for_the_widest_card_wraps_to_two_lines() {
-    let layout = model_layout(None, None, DEFAULT_ROOM, 1256., true, values(267.));
+    let layout = model_layout(None, None, DEFAULT_ROOM, true, values(267.));
     let two_sided_w = (DEFAULT_ROOM.width - MODEL_MIN_IMAGE_W) / 2. - SIDE_GAP;
     assert!(
         (layout.card.w - two_sided_w).abs() < 0.01,

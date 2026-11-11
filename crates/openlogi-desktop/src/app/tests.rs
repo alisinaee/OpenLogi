@@ -2037,3 +2037,35 @@ fn a_gaming_keyboard_gets_no_keys_or_mouse_tabs() {
     assert!(!tabs.contains(&DetailTab::Buttons) && !tabs.contains(&DetailTab::ActionsRing));
     assert!(tabs.contains(&DetailTab::Lighting));
 }
+
+/// At the 720 px minimum width the Buttons tab keeps its binding labels: the
+/// canvas room holds one card beside the render, so each card stays inside the
+/// room with its value text inside the card (V20).
+#[gpui::test]
+fn the_buttons_tab_keeps_card_labels_at_the_minimum_width(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, px, size};
+
+    use crate::services::i18n::LOCALE_LOCK;
+    use crate::test_support::assert_inside;
+    use crate::state::tests::direct_inventory;
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    let (_view, cx) = open_device_detail(
+        cx,
+        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
+        openlogi_core::config::Config::ephemeral(),
+    );
+    cx.simulate_resize(size(px(720.), px(800.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let buttons = cx
+        .debug_bounds("detail-navigation-Buttons")
+        .expect("the rail lists the Buttons tab");
+    cx.simulate_click(buttons.center(), Modifiers::none());
+    // A second frame lays the cards out against the room the first one measured.
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let card = "label-card-Button(Forward)";
+    assert_inside(cx, "mouse-canvas-room", &[card]);
+    assert_inside(cx, card, &["label-value-text-Button(Forward)"]);
+}

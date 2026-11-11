@@ -42,6 +42,9 @@ use crate::ui::theme::{self, ACCENT_BLUE};
 const SIDE_GAP: f32 = 24.;
 /// The narrowest a label card gets, however short its values.
 const LABEL_MIN_W: f32 = 156.;
+/// The narrowest room that holds one label card beside the model at its
+/// narrowest content width.
+const LABEL_ROOM_MIN_W: f32 = LABEL_MIN_W + SIDE_GAP + MODEL_MIN_CONTENT_W;
 /// Below this content width the labels all go on the left: two columns of
 /// cards would squeeze the render.
 const TWO_SIDED_LABEL_MIN_W: f32 = 700.;
@@ -454,7 +457,6 @@ impl MouseModelView {
             asset,
             layout,
             size(f32::from(room.width), f32::from(room.height)),
-            f32::from(viewport.width),
             thumbwheel,
             values,
         )
@@ -833,7 +835,6 @@ fn model_layout(
     asset: Option<&ResolvedAsset>,
     layout: Option<&GamingLayout>,
     room: Size<f32>,
-    viewport_w: f32,
     thumbwheel: bool,
     values: ValueMetrics,
 ) -> ModelLayout {
@@ -841,8 +842,10 @@ fn model_layout(
     // The cards may use the room's whole height, not just the model's: a
     // narrow window shrinks the model by its width and leaves room beside it.
     let room_h = room.height.max(MODEL_MIN_H);
-    let has_labels =
-        asset.is_none_or(|asset| asset_has_button_labels(asset, layout)) && viewport_w >= 960.;
+    // Cards drop only when the room cannot hold one card beside the model at
+    // its narrowest; a narrow window keeps its labels (V20).
+    let has_labels = asset.is_none_or(|asset| asset_has_button_labels(asset, layout))
+        && room.width >= LABEL_ROOM_MIN_W;
     let content_w = room.width.clamp(MODEL_MIN_CONTENT_W, MODEL_CONTENT_MAX_W);
     let (label_distribution, card_w) = label_columns(content_w, values.widest + values.chrome_w);
     let gutter = card_w + SIDE_GAP;
