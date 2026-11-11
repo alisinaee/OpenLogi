@@ -639,7 +639,7 @@ pub fn canvas_card(
                     ViewEntry::Widget(widget) => widget_title(&widget.widget),
                     _ => SharedString::default(),
                 },
-                palette: p,
+                palette: p.with_tile_look(&tile.look),
                 note: match &tile.entry {
                     ViewEntry::Widget(widget) if widget.reading.freshness == Freshness::Unavailable => {
                         widget_note(&widget.widget)

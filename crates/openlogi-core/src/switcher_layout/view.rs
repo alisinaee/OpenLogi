@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Appearance, CellSize, FullScale, Header, Metrics, Presentation, Reading, Rect, Row, RowFilter,
-    RowKind, StartOn, SwitcherLayout, TileContent, WhenEmpty, tab_layout, Visibility, Widget, WidgetView, WindowsMode, logical_px,
+    RowKind, StartOn, SwitcherLayout, TileContent, TileLook, WhenEmpty, tab_layout, Visibility, Widget, WidgetView, WindowsMode, logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -102,6 +102,9 @@ pub struct ViewTile {
     pub rect: Rect,
     /// What the tile shows.
     pub entry: ViewEntry,
+    /// The tile's own colour and style over the switcher's look. Appended last.
+    #[serde(default, skip_serializing_if = "TileLook::is_default")]
+    pub look: TileLook,
 }
 
 /// One row in the view.
@@ -435,7 +438,14 @@ impl SwitcherLayout {
                 let tiles = entries
                     .into_iter()
                     .zip(rows.tiles.iter())
-                    .filter_map(|(entry, rect)| entry.map(|entry| ViewTile { rect: *rect, entry }))
+                    .zip(effective.iter())
+                    .filter_map(|((entry, rect), tile)| {
+                        entry.map(|entry| ViewTile {
+                            rect: *rect,
+                            entry,
+                            look: tile.look,
+                        })
+                    })
                     .collect();
                 debug_assert_eq!(effective.len(), rows.tiles.len());
                 ViewRow {
@@ -1092,5 +1102,25 @@ mod empty_row_tests {
         let layout = with_empty_list(WhenEmpty::Hide);
         let view = layout.view_for_designer(&SwitcherSources::default());
         assert!(shows_row(&view, 900));
+    }
+
+    #[test]
+    fn a_view_tile_carries_its_own_look() {
+        let mut layout = SwitcherLayout::default_layout();
+        let app = TileContent::App("com.example.look".to_owned());
+        layout.place(2, (0, 0), (2, 1), app).expect("fits");
+        let look = TileLook {
+            tint: None,
+            style: Some(super::super::TileStyle::Outlined),
+        };
+        layout.set_tile_look(2, 0, look).expect("the tile exists");
+        let view = layout.view(&SwitcherSources::default());
+        let tile = view
+            .rows
+            .iter()
+            .find(|row| row.id == 2)
+            .and_then(|row| row.tiles.first())
+            .expect("the placed tile shows");
+        assert_eq!(tile.look, look);
     }
 }
