@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    hsla, img, prelude::FluentBuilder as _, px, svg,
+    img, prelude::FluentBuilder as _, px, svg,
 };
 use crate::switcher_palette::Palette;
 use openlogi_core::binding::ActionRingIcon;
@@ -196,7 +196,7 @@ fn badge_text(label: &str) -> String {
 }
 
 /// A red pill at the top-right corner of its (relative) parent, the icon.
-fn badge_pill(label: &str, scale: f32) -> AnyElement {
+fn badge_pill(p: Palette, label: &str, scale: f32) -> AnyElement {
     let height = (14.0 * scale).max(4.0);
     div()
         .absolute()
@@ -206,12 +206,12 @@ fn badge_pill(label: &str, scale: f32) -> AnyElement {
         .h(px(height))
         .px(px(3.0 * scale))
         .rounded_full()
-        .bg(hsla(0.0, 0.78, 0.52, 1.0))
+        .bg(p.alert)
         .flex()
         .items_center()
         .justify_center()
         .text_size(px((10.0 * scale).max(4.0)))
-        .text_color(gpui::white())
+        .text_color(p.on_fill)
         .child(SharedString::from(badge_text(label)))
         .into_any_element()
 }
@@ -228,9 +228,9 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
             .w(px(face.w))
             .h(px(face.h))
             .rounded(tile_radius(face.w, face.h, face.scale))
-            .bg(gpui::white().opacity(0.03))
+            .bg(p.widget_fill)
             .border_1()
-            .border_color(gpui::white().opacity(0.08))
+            .border_color(p.widget_outline)
             .into_any_element();
     }
     if let ViewEntry::Widget(view) = face.entry {
@@ -249,7 +249,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         Some(label) => div()
             .relative()
             .child(icon_el)
-            .child(badge_pill(label, face.scale))
+            .child(badge_pill(p, label, face.scale))
             .into_any_element(),
         None => icon_el,
     };
@@ -481,7 +481,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
                     .w(px(bar_w))
                     .h(px((3.0 * scale).max(1.0)))
                     .rounded_full()
-                    .bg(gpui::white().opacity(0.08))
+                    .bg(p.widget_outline)
                     .child(
                         div()
                             .w(px(bar_w * f32::from(percent) / 100.0))
@@ -547,7 +547,7 @@ fn page_tabs(
                 } else {
                     gpui::transparent_black()
                 })
-                .bg(gpui::white().opacity(if current { 0.16 } else { 0.06 }))
+                .bg(if current { p.tab_current } else { p.tab_fill })
                 .overflow_hidden()
                 .text_size(px((11.0 * scale).max(4.0)))
                 .font_weight(FontWeight::MEDIUM)
@@ -650,7 +650,7 @@ pub fn canvas_card(
                 .left(px(18.0 * scale))
                 .right(px(18.0 * scale))
                 .h(px(1.0))
-                .bg(gpui::white().opacity(0.06)),
+                .bg(p.tab_fill),
         )
         .children(children)
 }

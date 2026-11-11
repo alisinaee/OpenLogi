@@ -37,6 +37,22 @@ pub struct Palette {
     pub control_pressed: Hsla,
     /// The Close button's glyph.
     pub control_icon: Hsla,
+    /// The glyph a badge or a control draws on its fill.
+    pub on_fill: Hsla,
+    /// A widget's faint fill and its outline.
+    pub widget_fill: Hsla,
+    /// See [`widget_fill`](Self::widget_fill).
+    pub widget_outline: Hsla,
+    /// A tile or row lit by the pointer.
+    pub hover: Hsla,
+    /// A selected page tab's fill, and an unselected one's.
+    pub tab_current: Hsla,
+    /// See [`tab_current`](Self::tab_current).
+    pub tab_fill: Hsla,
+    /// The dimming behind a full-screen card.
+    pub backdrop: Hsla,
+    /// A selected widget's fill.
+    pub widget_selected: Hsla,
     /// How round the card's corners are, relative to the default corners.
     pub radius_scale: f32,
     /// How a tile is drawn.
@@ -78,7 +94,7 @@ fn base(theme: Theme) -> Base {
             card: hsl(0.58, 0.10, 0.16, 1.0),
             tile: hsl(0.58, 0.08, 0.25, 1.0),
             text: hsl(0.58, 0.05, 0.93, 1.0),
-            label: hsl(0.58, 0.05, 0.62, 1.0),
+            label: hsl(0.58, 0.05, 0.68, 1.0),
             light: false,
         },
         Theme::Paper => Base {
@@ -173,13 +189,22 @@ impl Palette {
             accent: accent_colour(appearance.accent),
             label: base.label,
             text,
-            glyph: text,
+            // An action tile is dark in every theme, so its glyph is light.
+            glyph: if base.light { hsl(0.0, 0.0, 1.0, 1.0) } else { text },
             alert: ALERT,
             warning: WARNING,
-            control: hsl(0.0, 0.0, 0.0, 0.35),
-            control_hover: hsl(0.0, 0.0, 0.0, 0.5),
-            control_pressed: hsl(0.0, 0.0, 0.0, 0.65),
-            control_icon: hsl(0.0, 0.0, 1.0, 1.0),
+            control: if base.light { hsl(0.0, 0.0, 0.0, 0.12) } else { hsl(0.0, 0.0, 0.0, 0.35) },
+            control_hover: if base.light { hsl(0.0, 0.0, 0.0, 0.20) } else { hsl(0.0, 0.0, 0.0, 0.5) },
+            control_pressed: if base.light { hsl(0.0, 0.0, 0.0, 0.30) } else { hsl(0.0, 0.0, 0.0, 0.65) },
+            control_icon: if base.light { hsl(0.0, 0.0, 0.12, 1.0) } else { hsl(0.0, 0.0, 1.0, 1.0) },
+            on_fill: hsl(0.0, 0.0, 1.0, 1.0),
+            widget_fill: hsl(0.0, 0.0, 1.0, 0.03),
+            widget_outline: hsl(0.0, 0.0, 1.0, 0.08),
+            hover: hsl(0.0, 0.0, 1.0, 0.08),
+            tab_current: hsl(0.0, 0.0, 1.0, 0.16),
+            tab_fill: hsl(0.0, 0.0, 1.0, 0.06),
+            backdrop: hsl(0.0, 0.0, 0.0, 0.45),
+            widget_selected: hsl(0.0, 0.0, 1.0, 0.08),
             radius_scale: radius_scale(appearance.corners),
             tile_style: appearance.tiles,
             tile_pad: openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad
@@ -256,7 +281,35 @@ mod tests {
                 contrast(opaque(palette.label), card) >= 4.5,
                 "{theme:?}: label on card"
             );
+            let checks = [
+                (opaque(palette.text), opaque(palette.tile_selected), "text on selected tile"),
+                (opaque(palette.glyph), opaque(palette.action), "glyph on action tile"),
+                (opaque(palette.label), over(palette.widget_fill, card), "label on widget"),
+                (opaque(palette.label), over(palette.widget_selected, card), "label on selected widget"),
+                (opaque(palette.label), over(palette.tab_fill, card), "label on tab"),
+                (opaque(palette.text), over(palette.tab_current, card), "text on current tab"),
+                (opaque(palette.control_icon), over(palette.control, card), "close glyph on its disc"),
+            ];
+            let failing: Vec<String> = checks
+                .into_iter()
+                .filter(|(fore, back, _)| contrast(*fore, *back) < 4.5)
+                .map(|(fore, back, what)| format!("{what}: {:.2}", contrast(fore, back)))
+                .collect();
+            assert!(failing.is_empty(), "{theme:?}: {failing:?}");
         }
+    }
+
+    /// `top` painted over `bottom`, as an opaque colour.
+    fn over(top: Hsla, bottom: Hsla) -> Hsla {
+        let (t, b) = (top.to_rgb(), opaque(bottom).to_rgb());
+        let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
+        gpui::Rgba {
+            r: mix(t.r, b.r),
+            g: mix(t.g, b.g),
+            b: mix(t.b, b.b),
+            a: 1.0,
+        }
+        .into()
     }
 
     #[test]

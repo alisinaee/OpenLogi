@@ -16,7 +16,7 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollDelta,
     ScrollWheelEvent, SharedString, Size, StatefulInteractiveElement as _, Styled, Window,
-    WindowBackgroundAppearance, WindowHandle, div, hsla, svg,
+    WindowBackgroundAppearance, WindowHandle, div, svg,
     prelude::FluentBuilder as _, px,
 };
 use openlogi_core::switcher_layout::{
@@ -56,7 +56,6 @@ pub(crate) fn split(notices: Vec<Notice>) -> (Option<CanvasView>, Vec<Notice>) {
 }
 
 /// The backdrop of a full-screen card.
-const BACKDROP: f32 = 0.45;
 
 /// The switcher window's view: the canvas, the scale it is drawn at, the
 /// window it sits in, and the channel a click on it is sent to the agent through.
@@ -91,7 +90,7 @@ impl Render for Panel {
             .items_center()
             .justify_center()
             .when(full, |backdrop| {
-                backdrop.bg(hsla(0.0, 0.0, 0.0, BACKDROP)).when(
+                backdrop.bg(Palette::of(&self.view.appearance).backdrop).when(
                     interactive,
                     |backdrop| {
                         backdrop.on_mouse_down(MouseButton::Left, move |_, _, _| {
@@ -220,7 +219,7 @@ impl Panel {
                         } else {
                             gpui::transparent_black()
                         })
-                        .when(lit, |target| target.bg(hsla(0.0, 0.0, 1.0, 0.08)))
+                        .when(lit, |target| target.bg(Palette::of(&self.view.appearance).hover))
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             if *hovered && this.hovered != Some(key) {
