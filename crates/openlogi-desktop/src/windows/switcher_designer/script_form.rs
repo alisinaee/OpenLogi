@@ -8,7 +8,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Sizable as _,
-    button::Button,
     h_flex,
     input::{InputEvent, InputState},
     v_flex,
@@ -16,7 +15,7 @@ use gpui_component::{
 use openlogi_core::switcher_layout::{MAX_NAME_CHARS, ScriptWidget, TileContent, Widget};
 
 use super::SwitcherDesignerView;
-use crate::ui::components::control_input;
+use crate::ui::components::{control_button, control_input};
 use crate::ui::theme::Palette;
 
 /// Seconds between runs when the field is blank or not a number.
@@ -171,7 +170,7 @@ pub(super) fn section(
     let mut examples = h_flex().gap_1().flex_wrap();
     for (index, (key, title, command)) in EXAMPLES.into_iter().enumerate() {
         examples = examples.child(
-            Button::new(ElementId::Name(format!("script-example-{index}").into()))
+            control_button(ElementId::Name(format!("script-example-{index}").into()))
                 .small()
                 .label(tr!(key).to_string())
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -197,7 +196,7 @@ pub(super) fn section(
         .child(label(pal, tr!("switcher_designer.script_choose")))
         .child(control_input(&form.on_choose))
         .child(
-            Button::new("add-script-widget")
+            control_button("add-script-widget")
                 .small()
                 .disabled(!ready)
                 .label(tr!("switcher_designer.add").to_string())

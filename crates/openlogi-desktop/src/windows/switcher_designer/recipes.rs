@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{InputEvent, InputState},
     v_flex,
@@ -22,7 +22,7 @@ use openlogi_core::binding::{
 use openlogi_core::switcher_layout::TileContent;
 
 use super::SwitcherDesignerView;
-use crate::ui::components::control_input;
+use crate::ui::components::{control_button, control_input};
 use crate::ui::theme::Palette;
 
 /// Longest tile label a recipe derives from typed text.
@@ -203,7 +203,7 @@ pub(super) fn section(
                 .items_center()
                 .child(div().flex_1().child(control_input(&view.recipes.terminal)))
                 .child(
-                    Button::new("add-recipe-terminal")
+                    control_button("add-recipe-terminal")
                         .small()
                         .disabled(!terminal_ok)
                         .label(tr!("switcher_designer.add").to_string())
@@ -220,7 +220,7 @@ pub(super) fn section(
             .items_center()
             .child(div().flex_1().child(control_input(&view.recipes.chord)))
             .child(
-                Button::new("add-recipe-chord")
+                control_button("add-recipe-chord")
                     .small()
                     .disabled(!chord_ok)
                     .label(tr!("switcher_designer.add").to_string())
@@ -243,7 +243,7 @@ pub(super) fn section(
                 .items_center()
                 .child(div().flex_1().child(control_input(&view.recipes.url)))
                 .child(
-                    Button::new("add-recipe-url")
+                    control_button("add-recipe-url")
                         .small()
                         .disabled(!url_ok)
                         .label(tr!("switcher_designer.add").to_string())
@@ -272,7 +272,7 @@ fn chord_app_picker(
     if let Some((_, name)) = &view.recipes.chord_app {
         return column
             .child(
-                Button::new("recipe-chord-app-clear")
+                control_button("recipe-chord-app-clear")
                     .small()
                     .label(name.clone())
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -296,7 +296,7 @@ fn chord_app_picker(
     }
     for (index, (id, name)) in shown.into_iter().enumerate() {
         column = column.child(
-            Button::new(ElementId::Name(format!("recipe-chord-app-{index}").into()))
+            control_button(ElementId::Name(format!("recipe-chord-app-{index}").into()))
                 .small()
                 .ghost()
                 .label(name.clone())
@@ -336,7 +336,7 @@ fn shortcuts_row(
             for (index, name) in shown.into_iter().enumerate() {
                 let picked = name.clone();
                 column = column.child(
-                    Button::new(ElementId::Name(format!("recipe-shortcut-{index}").into()))
+                    control_button(ElementId::Name(format!("recipe-shortcut-{index}").into()))
                         .small()
                         .ghost()
                         .label(name.clone())
