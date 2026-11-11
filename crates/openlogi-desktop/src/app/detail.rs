@@ -928,6 +928,7 @@ fn switcher_designer_card(cx: &mut Context<AppView>) -> impl IntoElement {
         .child(canvas_card(
             &thumbnail,
             0.35,
+            None,
             &crate::windows::switcher_designer::row_title,
             &crate::windows::switcher_designer::widget_title,
             &crate::windows::switcher_designer::widget_note,
