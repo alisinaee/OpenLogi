@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Appearance, CellSize, FullScale, Header, Metrics, Presentation, Reading, Rect, Row, RowFilter,
-    RowKind, StartOn, SwitcherLayout, TileContent, tab_layout, Visibility, Widget, WidgetView, WindowsMode, logical_px,
+    RowKind, StartOn, SwitcherLayout, TileContent, WhenEmpty, tab_layout, Visibility, Widget, WidgetView, WindowsMode, logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -362,13 +362,24 @@ impl SwitcherLayout {
         page: u8,
         header: Header,
     ) -> CanvasView {
-        self.for_context(sources.frontmost.as_deref()).build(
-            sources,
-            ViewScope::Overlay,
-            pages,
-            page,
-            header,
-        )
+        self.for_context(sources.frontmost.as_deref())
+            .without_empty_rows(sources)
+            .build(sources, ViewScope::Overlay, pages, page, header)
+    }
+
+    /// This layout without the list rows that have nothing to show and are set
+    /// to [`WhenEmpty::Hide`]: the overlay leaves them out, so they take no space.
+    fn without_empty_rows(&self, sources: &SwitcherSources) -> Self {
+        let mut layout = self.clone();
+        layout.rows.retain(|row| {
+            row.when_empty == WhenEmpty::Keep
+                || !row.enabled
+                || self
+                    .entries_for(row, sources, ViewScope::Overlay)
+                    .iter()
+                    .any(Option::is_some)
+        });
+        layout
     }
 
     /// This layout without the context rows that do not apply: rows tied to
@@ -1034,5 +1045,50 @@ mod tab_tests {
         assert_eq!(tabs[1].w, TAB_NAMED_MIN_W, "a short name is clamped up to the minimum");
         assert_eq!(tabs[1].x, tabs[0].x + tabs[0].w + TAB_GAP);
         assert!(tab_layout(&names[..1], 600, 10).is_empty(), "one page has no tabs");
+    }
+}
+
+#[cfg(test)]
+mod empty_row_tests {
+    use super::*;
+
+    /// The default layout plus one list row with no tiles, set to `when_empty`.
+    fn with_empty_list(when_empty: WhenEmpty) -> SwitcherLayout {
+        let mut layout = SwitcherLayout::default_layout();
+        let mut row = Row::list(900, "Empty".to_owned());
+        row.when_empty = when_empty;
+        layout.rows.push(row);
+        layout
+    }
+
+    fn shows_row(view: &CanvasView, id: u16) -> bool {
+        view.rows.iter().any(|row| row.id == id)
+    }
+
+    #[test]
+    fn an_empty_row_set_to_hide_takes_no_space_in_the_overlay() {
+        let layout = with_empty_list(WhenEmpty::Hide);
+        let view = layout.view(&SwitcherSources::default());
+        assert!(!shows_row(&view, 900));
+        let without = {
+            let mut bare = layout.clone();
+            bare.rows.retain(|row| row.id != 900);
+            bare.view(&SwitcherSources::default())
+        };
+        assert_eq!(view.h, without.h, "a hidden empty row does not add height");
+    }
+
+    #[test]
+    fn an_empty_row_set_to_keep_stays_in_the_overlay() {
+        let layout = with_empty_list(WhenEmpty::Keep);
+        let view = layout.view(&SwitcherSources::default());
+        assert!(shows_row(&view, 900));
+    }
+
+    #[test]
+    fn the_designer_always_shows_an_empty_row() {
+        let layout = with_empty_list(WhenEmpty::Hide);
+        let view = layout.view_for_designer(&SwitcherSources::default());
+        assert!(shows_row(&view, 900));
     }
 }

@@ -270,6 +270,7 @@ proptest! {
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
+            when_empty: WhenEmpty::Hide,
         };
         let shift = centring_shift(&row, columns);
         let mut last_right = i32::MIN;

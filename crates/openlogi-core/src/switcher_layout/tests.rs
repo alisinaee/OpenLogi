@@ -102,6 +102,7 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
+            when_empty: WhenEmpty::Hide,
         }],
         ..SwitcherLayout::default_layout()
     };
@@ -367,6 +368,22 @@ fn toml_round_trip_keeps_the_layout() {
     let text = toml::to_string(&layout).expect("serialize");
     let back: SwitcherLayout = toml::from_str(&text).expect("parse");
     assert_eq!(back, layout);
+}
+
+#[test]
+fn when_empty_keep_survives_a_toml_round_trip_and_hide_is_not_written() {
+    let mut layout = SwitcherLayout::default_layout();
+    let mut kept = Row::list(700, "Kept".to_owned());
+    kept.when_empty = WhenEmpty::Keep;
+    layout.rows.push(kept);
+    let text = toml::to_string(&layout).expect("serialize");
+    let back: SwitcherLayout = toml::from_str(&text).expect("parse");
+    assert_eq!(back, layout);
+    assert_eq!(
+        text.matches("when_empty").count(),
+        1,
+        "only the Keep row writes its setting: {text}"
+    );
 }
 
 #[test]
@@ -1033,6 +1050,7 @@ fn no_fill_row(tiles: Vec<Tile>, align: RowAlign) -> Row {
         locked: false,
         windows: WindowsMode::PerApp,
         align,
+        when_empty: WhenEmpty::Hide,
     }
 }
 

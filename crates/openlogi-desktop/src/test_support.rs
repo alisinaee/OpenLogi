@@ -35,7 +35,7 @@ fn contains(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
 #[cfg(test)]
 mod tests {
     use gpui::{
-        Context, IntoElement, ParentElement as _, Render,
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
         Styled as _, TestAppContext, Window, div, px,
     };
 

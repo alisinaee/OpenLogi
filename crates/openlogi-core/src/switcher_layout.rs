@@ -345,6 +345,29 @@ pub struct Row {
     /// Automatic rows without fill only: where the placed tiles sit across the row.
     #[serde(default, skip_serializing_if = "RowAlign::is_default")]
     pub align: RowAlign,
+    /// What a list row does when it has no tile to show: the overlay drops it,
+    /// the designer keeps it on screen. Appended last so older files still load.
+    #[serde(default, skip_serializing_if = "WhenEmpty::is_default")]
+    pub when_empty: WhenEmpty,
+}
+
+/// Whether a row with no tiles to show stays in the overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenEmpty {
+    /// The overlay drops the row; the designer shows it so it can be filled.
+    #[default]
+    Hide,
+    /// The overlay keeps the row's height, as an empty band.
+    Keep,
+}
+
+impl WhenEmpty {
+    /// Whether this is the default, which is not written to the file.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::Hide)
+    }
 }
 
 /// Where an automatic row's placed tiles sit across the row when it has room.
@@ -416,6 +439,7 @@ impl Row {
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
+            when_empty: WhenEmpty::Hide,
         }
     }
 
@@ -434,6 +458,7 @@ impl Row {
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
+            when_empty: WhenEmpty::Hide,
         }
     }
 }
