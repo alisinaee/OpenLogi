@@ -1079,6 +1079,63 @@ fn tiles_overlap(a: &Tile, b: &Tile) -> bool {
         && u16::from(b.line) < a_bottom
 }
 
+/// The height of a page tab, in logical px.
+pub const TAB_H: u32 = 22;
+/// The narrowest a tab named by its text is, and the widest, in logical px.
+const TAB_NAMED_MIN_W: u32 = 56;
+const TAB_MAX_W: u32 = 160;
+
+/// The tab rectangles for the page `names` (the first name empty), each tab as
+/// wide as its name needs, clamped to [`TAB_NAMED_MIN_W`]..[`TAB_MAX_W`], left
+/// aligned from `pad`. When they do not fit the band of a `body_w` body, all
+/// shrink equally until they do, so none sits under the Close button; names
+/// then end in an ellipsis. Empty for fewer than two pages.
+#[must_use]
+pub fn tab_layout(names: &[String], body_w: u32, pad: u32) -> Vec<Rect> {
+    let Ok(count) = u32::try_from(names.len()) else {
+        return Vec::new();
+    };
+    if count < 2 {
+        return Vec::new();
+    }
+    // About 6.5 px a character plus 20 px of padding. An empty name is shown as
+    // "Page N", so it measures as six characters; a name is measured as typed.
+    let wanted: Vec<u32> = names
+        .iter()
+        .map(|name| {
+            let chars = if name.is_empty() {
+                6
+            } else {
+                u32::try_from(name.chars().count()).unwrap_or(u32::MAX)
+            };
+            (chars.saturating_mul(13) / 2 + 20).clamp(TAB_NAMED_MIN_W, TAB_MAX_W)
+        })
+        .collect();
+    let usable = body_w.saturating_sub(TAB_TRAILING);
+    let gaps = TAB_GAP * (count - 1);
+    let total: u32 = wanted.iter().sum::<u32>() + gaps;
+    let widths = if total <= usable {
+        wanted
+    } else {
+        let equal = (usable.saturating_sub(gaps) / count).max(1);
+        vec![equal; names.len()]
+    };
+    let mut x = pad;
+    widths
+        .into_iter()
+        .map(|w| {
+            let rect = Rect {
+                x,
+                y: pad,
+                w,
+                h: TAB_H,
+            };
+            x += w + TAB_GAP;
+            rect
+        })
+        .collect()
+}
+
 /// The tab rectangles of `pages` pages over a body `body_w` wide: equal widths in
 /// one line at the top padding. Empty for fewer than two pages.
 fn tab_rects(body_w: u32, pages: usize, pad: u32) -> Vec<Rect> {

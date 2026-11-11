@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Appearance, CellSize, FullScale, Header, Presentation, Reading, Rect, Row, RowFilter, RowKind, StartOn,
-    SwitcherLayout, TileContent, Visibility, Widget, WidgetView, WindowsMode, logical_px,
+    Appearance, CellSize, FullScale, Header, Metrics, Presentation, Reading, Rect, Row, RowFilter,
+    RowKind, StartOn, SwitcherLayout, TileContent, tab_layout, Visibility, Widget, WidgetView, WindowsMode, logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -437,6 +437,12 @@ impl SwitcherLayout {
                 }
             })
             .collect();
+        let metrics = Metrics::of(self.density);
+        let tabs = if pages.len() > 1 {
+            tab_layout(pages, geometry.w.saturating_sub(metrics.pad * 2), metrics.pad)
+        } else {
+            Vec::new()
+        };
         CanvasView {
             w: geometry.w,
             h: geometry.h,
@@ -454,7 +460,7 @@ impl SwitcherLayout {
                 Vec::new()
             },
             page,
-            tabs: geometry.tabs,
+            tabs,
             tab_cursor: None,
             full_scale: self.full_scale,
             appearance: Appearance::default(),
@@ -994,5 +1000,39 @@ mod frame_tests {
         let mut same = view.clone();
         same.fit_into(view.w, view.h);
         assert_eq!(same, view);
+    }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::super::{TAB_GAP, TAB_NAMED_MIN_W, TAB_TRAILING};
+    use super::*;
+
+    #[test]
+    fn six_long_names_still_fit_the_band_clear_of_the_close_button() {
+        let names: Vec<String> = std::iter::once(String::new())
+            .chain((1..6).map(|page| format!("{page}{}", "W".repeat(31))))
+            .collect();
+        let (body_w, pad) = (480, 10);
+        let tabs = tab_layout(&names, body_w, pad);
+        assert_eq!(tabs.len(), names.len());
+        let frame_w = body_w + pad * 2;
+        for tab in &tabs {
+            assert!(
+                tab.x + tab.w <= frame_w - TAB_TRAILING,
+                "tab {tab:?} runs under the Close button"
+            );
+        }
+    }
+
+    #[test]
+    fn a_short_name_gets_its_own_width_within_the_clamp() {
+        // The first tab is the empty name, shown as "Page 1" (six characters).
+        let names = [String::new(), "Hi".to_owned()];
+        let tabs = tab_layout(&names, 600, 10);
+        assert_eq!(tabs[0].w, 6 * 13 / 2 + 20);
+        assert_eq!(tabs[1].w, TAB_NAMED_MIN_W, "a short name is clamped up to the minimum");
+        assert_eq!(tabs[1].x, tabs[0].x + tabs[0].w + TAB_GAP);
+        assert!(tab_layout(&names[..1], 600, 10).is_empty(), "one page has no tabs");
     }
 }
