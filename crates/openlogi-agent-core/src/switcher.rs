@@ -11,7 +11,7 @@ use std::sync::{Arc, PoisonError};
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::switcher_layout::{
     CanvasView, CellSize, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent,
-    ViewEntry, Visibility, Widget,
+    ViewEntry, Visibility, Widget, common_frame,
 };
 use openlogi_core::brand::is_openlogi_foreground_id;
 use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow};
@@ -290,28 +290,38 @@ impl SwitcherPort for ObservableSwitcher {
     }
 
     fn snapshot_page(&self, page: u8) -> CanvasView {
-        let (layout, names, page, appearance) = self.observable.read_switcher(|inputs| {
+        let (layouts, names, page, appearance) = self.observable.read_switcher(|inputs| {
             // A page that does not exist is the first.
             let page = usize::from(page).min(inputs.pages.len());
-            let layout = match page.checked_sub(1) {
-                Some(extra) => inputs.pages[extra].layout.clone(),
-                None => inputs.layout.clone(),
-            };
+            let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
+                .chain(inputs.pages.iter().map(|page| page.layout.clone()))
+                .collect();
             let names: Vec<String> = std::iter::once(String::new())
                 .chain(inputs.pages.iter().map(|page| page.name.clone()))
                 .collect();
             (
-                layout,
+                layouts,
                 names,
                 u8::try_from(page).unwrap_or_default(),
                 inputs.appearance.clone(),
             )
         });
-        // The geometry takes the density from the appearance, which the stored
-        // layout does not hold.
-        let mut layout = layout;
-        layout.density = appearance.density;
-        let mut view = layout.view_page(&self.sources(&[]), &names, page);
+        // Every page is drawn in the same frame, so the window keeps one size
+        // while the pages change. The geometry takes the density from the
+        // appearance, which the stored layout does not hold.
+        let sources = self.sources(&[]);
+        let mut views: Vec<CanvasView> = layouts
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut layout)| {
+                layout.density = appearance.density;
+                let index = u8::try_from(index).unwrap_or(u8::MAX);
+                layout.view_page(&sources, &names, index)
+            })
+            .collect();
+        let (w, h) = common_frame(&views);
+        let mut view = views.swap_remove(usize::from(page));
+        view.fit_into(w, h);
         view.appearance = appearance;
         view
     }

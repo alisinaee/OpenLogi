@@ -30,7 +30,7 @@ pub use appearance::{
 pub use templates::Template;
 pub use view::{
     COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, Pick, SwitcherSources, ViewEntry, ViewRow,
-    ViewScope, ViewTile, fit, fit_fill,
+    ViewScope, ViewTile, common_frame, fit, fit_fill,
 };
 pub use widget::{ClockStyle, Freshness, Reading, ScriptWidget, Widget, WidgetView};
 

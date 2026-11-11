@@ -172,7 +172,39 @@ pub enum Pick {
     Tab(u8),
 }
 
+/// The frame every page of one showing is drawn in: the largest width and the
+/// largest height over `views`. An empty list has no frame.
+#[must_use]
+pub fn common_frame(views: &[CanvasView]) -> (u32, u32) {
+    views
+        .iter()
+        .fold((0, 0), |(w, h), view| (w.max(view.w), h.max(view.h)))
+}
+
 impl CanvasView {
+    /// Draw this view in a `w`×`h` frame: the rectangles move right by half the
+    /// frame's extra width, so the content stays centred, and the view takes
+    /// the frame's size. Rows keep their place from the top. The tab rectangles
+    /// move with the content; they are not re-laid for the new width.
+    pub fn fit_into(&mut self, w: u32, h: u32) {
+        let shift = w.saturating_sub(self.w) / 2;
+        let move_right = |rect: &mut Rect| rect.x += shift;
+        for row in &mut self.rows {
+            if let Some(title) = row.title.as_mut() {
+                move_right(title);
+            }
+            move_right(&mut row.body);
+            for tile in &mut row.tiles {
+                move_right(&mut tile.rect);
+            }
+        }
+        for tab in &mut self.tabs {
+            move_right(tab);
+        }
+        self.w = w;
+        self.h = h;
+    }
+
     /// The target nearest the point `(x, y)`: a tile or a page tab. `None` only
     /// when the view holds neither.
     #[must_use]
@@ -894,5 +926,58 @@ mod tests {
             previous.selection(),
             Some(ViewEntry::Window(window)) if window.id == 7
         ));
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    /// The default layout drawn with `columns` columns and no live sources.
+    fn view_with_columns(columns: u8) -> CanvasView {
+        let mut layout = SwitcherLayout::default_layout();
+        layout.columns = columns;
+        layout.view(&SwitcherSources::default())
+    }
+
+    #[test]
+    fn the_common_frame_is_the_largest_width_and_height() {
+        let narrow = view_with_columns(3);
+        let wide = view_with_columns(6);
+        assert!(wide.w > narrow.w, "the test needs two widths");
+        assert_eq!(
+            common_frame(&[narrow.clone(), wide.clone()]),
+            (wide.w.max(narrow.w), wide.h.max(narrow.h))
+        );
+        assert_eq!(common_frame(&[]), (0, 0));
+    }
+
+    #[test]
+    fn a_narrow_page_fitted_into_the_frame_stays_inside_it_and_centred() {
+        let narrow = view_with_columns(3);
+        let wide = view_with_columns(6);
+        let (w, h) = common_frame(&[narrow.clone(), wide.clone()]);
+        let mut fitted = narrow.clone();
+        fitted.fit_into(w, h);
+
+        assert_eq!((fitted.w, fitted.h), (w, h));
+        let shift = (w - narrow.w) / 2;
+        for (before, after) in narrow.rows.iter().zip(&fitted.rows) {
+            assert_eq!(after.body.x, before.body.x + shift);
+            assert_eq!(after.body.y, before.body.y, "rows keep their height");
+            for (tile_before, tile_after) in before.tiles.iter().zip(&after.tiles) {
+                assert_eq!(tile_after.rect.x, tile_before.rect.x + shift);
+                assert_eq!(tile_after.rect.y, tile_before.rect.y);
+                assert!(tile_after.rect.x + tile_after.rect.w <= w);
+            }
+        }
+    }
+
+    #[test]
+    fn fitting_a_view_into_its_own_size_changes_nothing() {
+        let view = view_with_columns(4);
+        let mut same = view.clone();
+        same.fit_into(view.w, view.h);
+        assert_eq!(same, view);
     }
 }
