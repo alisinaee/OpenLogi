@@ -38,6 +38,20 @@ fn an_edit_that_changes_nothing_adds_no_step() {
 }
 
 #[test]
+fn a_tile_drags_only_after_the_hold_and_the_travel() {
+    use std::time::Duration;
+    // Click: released before the hold, however far it moved.
+    assert!(!super::drag_has_started(Duration::from_millis(40), 80.0, 0.0));
+    // Held long enough but still: no drag.
+    assert!(!super::drag_has_started(Duration::from_millis(400), 2.0, 1.0));
+    // Quick flick under the hold: no drag.
+    assert!(!super::drag_has_started(Duration::from_millis(149), 30.0, 30.0));
+    // Hold, then travel past the slop: a drag, on either axis.
+    assert!(super::drag_has_started(Duration::from_millis(150), 0.0, 6.0));
+    assert!(super::drag_has_started(Duration::from_millis(300), -6.5, 0.0));
+}
+
+#[test]
 fn undo_then_redo_restores_the_edit() {
     let mut model = model();
     model.apply(|layout| layout.set_columns(12)).expect("fits");

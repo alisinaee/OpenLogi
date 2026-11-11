@@ -894,6 +894,7 @@ fn tile_hit(
                         scale,
                         target: None,
                         dragging: false,
+                        pressed_at: std::time::Instant::now(),
                     },
                     cx,
                 );

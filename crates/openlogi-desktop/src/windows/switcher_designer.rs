@@ -454,11 +454,13 @@ pub(super) fn draft(&self) -> &SwitcherLayout {
             scale,
             target,
             dragging,
+            pressed_at,
         } = gesture
         else {
             return gesture;
         };
-        let dragging = dragging || (x - start.0).abs() > 4.0 || (y - start.1).abs() > 4.0;
+        let dragging = dragging
+            || drag_has_started(pressed_at.elapsed(), x - start.0, y - start.1);
         let mut target = target;
         if dragging {
             let layout = self.preview_layout();
@@ -505,6 +507,7 @@ pub(super) fn draft(&self) -> &SwitcherLayout {
             scale,
             target,
             dragging,
+            pressed_at,
         }
     }
 
@@ -891,6 +894,8 @@ pub(super) enum Gesture {
         /// Where the tile would land: row, column, line.
         target: Option<(u16, u8, u8)>,
         dragging: bool,
+        /// When the button went down. A drag starts only after [`DRAG_HOLD`].
+        pressed_at: Instant,
     },
     /// Dragging an app or action from the sidebar onto the stage.
     Item {
@@ -978,6 +983,19 @@ fn clamp_cells(value: f32, min: u8, max: u8) -> u8 {
 /// How long a tile takes to slide to its new place.
 /// How long a refused edit's notice stays under the stage.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
+
+/// How long a tile's button must be held before the pointer may drag it.
+const DRAG_HOLD: Duration = Duration::from_millis(150);
+/// How far, in window px, the pointer must travel before a held tile drags.
+const DRAG_SLOP: f32 = 6.0;
+
+/// Whether a press held for `held`, with the pointer moved `(dx, dy)` since,
+/// is a drag yet. A plain click never moves a tile: it needs both the hold and
+/// the travel.
+#[must_use]
+fn drag_has_started(held: Duration, dx: f32, dy: f32) -> bool {
+    held >= DRAG_HOLD && (dx.abs() >= DRAG_SLOP || dy.abs() >= DRAG_SLOP)
+}
 
 pub(super) const MOTION: Duration = Duration::from_millis(160);
 
