@@ -2264,3 +2264,48 @@ fn the_device_configuration_buttons_keep_the_card_padding(cx: &mut gpui::TestApp
         "the buttons {actions:?} sit on the card bottom {card:?}"
     );
 }
+
+/// The Actions Ring slot editor takes its height from the window: a taller
+/// window shows more of its icon grid, and the card stays inside the window
+/// (V9, V33).
+#[gpui::test]
+fn the_ring_slot_editor_grows_with_the_window(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, px, size};
+
+    use crate::services::i18n::LOCALE_LOCK;
+    use crate::state::tests::direct_inventory;
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    let (_view, cx) = open_device_detail(
+        cx,
+        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
+        openlogi_core::config::Config::ephemeral(),
+    );
+    let ring = cx
+        .debug_bounds("detail-navigation-ActionsRing")
+        .expect("the rail lists the Actions Ring tab");
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_click(ring.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let short = cx
+        .debug_bounds("ring-slot-editor")
+        .expect("the Actions Ring tab shows its slot editor");
+
+    cx.simulate_resize(size(px(1280.), px(1000.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tall = cx
+        .debug_bounds("ring-slot-editor")
+        .expect("the slot editor is still shown");
+
+    assert!(
+        tall.size.height > short.size.height,
+        "a taller window gives the editor more height: {short:?} vs {tall:?}"
+    );
+    assert!(
+        tall.bottom() <= px(1000.),
+        "the editor {tall:?} runs past the 1000 px window"
+    );
+}
