@@ -403,7 +403,7 @@ pub(crate) fn widget_parts(w: f32, h: f32, scale: f32) -> WidgetParts {
     WidgetParts {
         title: h >= 44.0 * scale,
         secondary: h >= 64.0 * scale,
-        primary_px: (h * 0.32).min(w * 0.22).clamp(11.0 * scale, 34.0 * scale),
+        primary_px: (h * 0.32).min(w * 0.22).clamp(13.0 * scale, 34.0 * scale),
     }
 }
 
@@ -440,10 +440,27 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
                 .h(px(TITLE_LINE * scale))
                 .line_height(px(TITLE_LINE * scale))
                 .truncate()
-                .text_size(px((10.0 * scale).max(4.0)))
+                .text_size(px(11.0 * scale))
                 .text_color(p.label)
                 .child(SharedString::from(face.title.to_uppercase()))
         }));
+    // Nothing playing: one dimmed note, centred in the tile, not a dash in the corner.
+    if matches!(view.widget, Widget::NowPlaying) && view.reading.freshness == Freshness::Unavailable
+    {
+        return root
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(p.label)
+                    .opacity(0.7)
+                    .truncate()
+                    .child(face.note.clone()),
+            )
+            .into_any_element();
+    }
     let mut body = div().flex().flex_col().child(
         div()
             .truncate()
@@ -457,7 +474,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
             body = body.child(
                 div()
                     .truncate()
-                    .text_size(px((10.0 * scale).max(4.0)))
+                    .text_size(px(11.0 * scale))
                     .text_color(p.label)
                     .child(face.note.clone()),
             );
@@ -469,7 +486,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         body = body.child(
             div()
                 .truncate()
-                .text_size(px((10.0 * scale).max(4.0)))
+                .text_size(px(11.0 * scale))
                 .text_color(p.label)
                 .child(SharedString::from(view.reading.secondary.clone())),
         );
@@ -815,7 +832,7 @@ mod widget_parts_tests {
 
     #[test]
     fn the_primary_value_never_shrinks_below_its_floor_or_grows_past_its_cap() {
-        assert!((widget_parts(1.0, 1.0, 1.0).primary_px - 11.0).abs() < f32::EPSILON);
+        assert!((widget_parts(1.0, 1.0, 1.0).primary_px - 13.0).abs() < f32::EPSILON);
         assert!((widget_parts(1000.0, 1000.0, 1.0).primary_px - 34.0).abs() < f32::EPSILON);
         assert!((widget_parts(1000.0, 1000.0, 2.0).primary_px - 68.0).abs() < f32::EPSILON);
     }
