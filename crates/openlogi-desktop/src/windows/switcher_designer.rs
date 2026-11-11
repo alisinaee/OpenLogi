@@ -327,7 +327,39 @@ pub(super) fn preview_overlay(&self, cx: &App) {
     }
 }
 
-pub(super) fn draft(&self) -> &SwitcherLayout {
+/// Give every tile of row `row_id` the colour and style of the selected
+    /// tile in that row. With no tile of the row selected, nothing changes.
+    pub(super) fn colour_row_from_selection(&mut self, row_id: u16, cx: &mut Context<Self>) {
+        let Selection::Tile(selected_row, index) = self.model.selection() else {
+            return;
+        };
+        if selected_row != row_id {
+            return;
+        }
+        let Some(look) = self
+            .draft()
+            .rows
+            .iter()
+            .find(|row| row.id == row_id)
+            .and_then(|row| row.tiles.get(index))
+            .map(|tile| tile.look)
+        else {
+            return;
+        };
+        let _ = self.edit(cx, |layout| {
+            let count = layout
+                .rows
+                .iter()
+                .find(|row| row.id == row_id)
+                .map_or(0, |row| row.tiles.len());
+            for index in 0..count {
+                layout.set_tile_look(row_id, index, look)?;
+            }
+            Ok(())
+        });
+    }
+
+    pub(super) fn draft(&self) -> &SwitcherLayout {
         self.model.draft()
     }
 

@@ -19,7 +19,8 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::switcher_layout::{
-    ClockStyle, Fill, Membership, Presentation, RowKind, TileContent, Visibility, Widget,
+    Accent, ClockStyle, Fill, Membership, Presentation, RowKind, TileContent, TileLook, TileStyle,
+    Visibility, Widget,
 };
 
 use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
@@ -697,6 +698,86 @@ fn inspector_body(
     }
 }
 
+/// The Colour and Style of one tile: each its own choice, with Inherit
+/// meaning the switcher-wide look. Each click rewrites the tile's look.
+fn tile_look_fields(
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+    row_id: u16,
+    index: usize,
+    look: TileLook,
+) -> AnyElement {
+    let accents = [
+        (Accent::Blue, "switcher_designer.accent_blue"),
+        (Accent::Purple, "switcher_designer.accent_purple"),
+        (Accent::Pink, "switcher_designer.accent_pink"),
+        (Accent::Red, "switcher_designer.accent_red"),
+        (Accent::Orange, "switcher_designer.accent_orange"),
+        (Accent::Yellow, "switcher_designer.accent_yellow"),
+        (Accent::Green, "switcher_designer.accent_green"),
+        (Accent::Teal, "switcher_designer.accent_teal"),
+        (Accent::Graphite, "switcher_designer.accent_graphite"),
+    ];
+    let styles = [
+        (TileStyle::Filled, "switcher_designer.tiles_filled"),
+        (TileStyle::Outlined, "switcher_designer.tiles_outlined"),
+        (TileStyle::Bare, "switcher_designer.tiles_bare"),
+    ];
+    let inherit = tr!("switcher_designer.look_inherit").to_string();
+    let mut colours = h_flex().gap_2().flex_wrap().child(
+        Button::new("tile-tint-inherit")
+            .small()
+            .label(inherit.clone())
+            .tooltip(inherit.clone())
+            .selected(look.tint.is_none())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let next = TileLook { tint: None, ..look };
+                let _ = this.edit(cx, |layout| layout.set_tile_look(row_id, index, next));
+            })),
+    );
+    for (slot, (accent, key)) in accents.into_iter().enumerate() {
+        colours = colours.child(
+            Button::new(ElementId::Name(format!("tile-tint-{slot}").into()))
+                .small()
+                .label(tr!(key).to_string())
+                .tooltip(tr!(key).to_string())
+                .selected(look.tint == Some(accent))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let next = TileLook { tint: Some(accent), ..look };
+                    let _ = this.edit(cx, |layout| layout.set_tile_look(row_id, index, next));
+                })),
+        );
+    }
+    let mut style_row = h_flex().gap_2().flex_wrap().child(
+        Button::new("tile-style-inherit")
+            .small()
+            .label(inherit.clone())
+            .tooltip(inherit)
+            .selected(look.style.is_none())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let next = TileLook { style: None, ..look };
+                let _ = this.edit(cx, |layout| layout.set_tile_look(row_id, index, next));
+            })),
+    );
+    for (slot, (style, key)) in styles.into_iter().enumerate() {
+        style_row = style_row.child(
+            Button::new(ElementId::Name(format!("tile-style-{slot}").into()))
+                .small()
+                .label(tr!(key).to_string())
+                .selected(look.style == Some(style))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let next = TileLook { style: Some(style), ..look };
+                    let _ = this.edit(cx, |layout| layout.set_tile_look(row_id, index, next));
+                })),
+        );
+    }
+    v_flex()
+        .gap_3()
+        .child(field(pal, tr!("switcher_designer.look_colour").to_string(), colours))
+        .child(field(pal, tr!("switcher_designer.look_style").to_string(), style_row))
+        .into_any_element()
+}
+
 fn tile_inspector(
     view: &SwitcherDesignerView,
     pal: Palette,
@@ -736,6 +817,7 @@ fn tile_inspector(
         tr!("switcher_designer.size").to_string(),
         size_row,
     ));
+    column = column.child(tile_look_fields(pal, cx, row_id, index, tile.look));
     if let TileContent::App(id) = &tile.content {
         let id = id.clone();
         column = column.child(

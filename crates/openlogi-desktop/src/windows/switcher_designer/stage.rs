@@ -1324,6 +1324,16 @@ fn row_menu(
                 let _ = this.edit(cx, |layout| layout.set_row_enabled(id, next));
             });
         }));
+        let weak_colour = weak.clone();
+        menu = menu.item(
+            PopupMenuItem::new(tr!("switcher_designer.colour_all_in_row").to_string()).on_click(
+                move |_, _, cx| {
+                    let _ = weak_colour.update(cx, |this, cx| {
+                        this.colour_row_from_selection(id, cx);
+                    });
+                },
+            ),
+        );
         if row.height < MAX_ROW_HEIGHT {
             let weak_taller = weak.clone();
             let taller = row.height + 1;
