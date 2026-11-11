@@ -20,7 +20,7 @@ use gpui_component::{
 };
 use openlogi_core::switcher_layout::{
     Accent, ClockStyle, Fill, Membership, Presentation, RowKind, TileContent, TileLook, TileStyle,
-    Visibility, Widget,
+    Visibility, WhenEmpty, Widget,
 };
 
 use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
@@ -1011,7 +1011,19 @@ fn row_inspector(
         );
     }
     if row.kind == RowKind::List {
-        column = column.child(when_section(view, pal, cx, row_id, &row.when));
+        let hides = row.when_empty == WhenEmpty::Hide;
+        column = column
+            .child(
+                Button::new("row-hide-empty")
+                    .small()
+                    .label(tr!("switcher_designer.hide_when_empty").to_string())
+                    .selected(hides)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let next = if hides { WhenEmpty::Keep } else { WhenEmpty::Hide };
+                        let _ = this.edit(cx, |layout| layout.set_row_when_empty(row_id, next));
+                    })),
+            )
+            .child(when_section(view, pal, cx, row_id, &row.when));
     }
     let delete = Button::new("row-delete")
         .small()

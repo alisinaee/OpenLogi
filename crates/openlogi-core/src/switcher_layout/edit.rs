@@ -2,7 +2,7 @@
 //! then replaces the layout, so a rejected edit changes nothing.
 
 use super::{
-    TileLook,
+    TileLook, WhenEmpty,
     CellSize, Fill, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership, Presentation, Row,
     RowKind, SwitcherLayout, Tile, TileContent, Visibility, tiles_overlap,
 };
@@ -221,6 +221,18 @@ impl SwitcherLayout {
                 return Err(LayoutError::NotAutomatic);
             }
             row.fill = fill == Fill::Rest;
+            Ok(())
+        })
+    }
+
+    /// Whether a row with nothing to show is hidden in the overlay or kept.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id`.
+    pub fn set_row_when_empty(&mut self, id: u16, when_empty: WhenEmpty) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, id)?.when_empty = when_empty;
             Ok(())
         })
     }
