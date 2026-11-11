@@ -45,8 +45,10 @@ pub struct Palette {
     pub widget_fill: Hsla,
     /// See [`widget_fill`](Self::widget_fill).
     pub widget_outline: Hsla,
-    /// A tile or row lit by the pointer.
-    pub hover: Hsla,
+    /// The 1 px light line along a filled tile's top inside edge.
+    pub tile_highlight: Hsla,
+    /// The soft drop shadow under a filled tile.
+    pub tile_shadow: Hsla,
     /// A selected page tab's fill, and an unselected one's.
     pub tab_current: Hsla,
     /// See [`tab_current`](Self::tab_current).
@@ -162,6 +164,17 @@ const fn radius_scale(corners: Corners) -> f32 {
     }
 }
 
+/// How a tile's fill is lit by the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileState {
+    /// The pointer is elsewhere.
+    Rest,
+    /// The pointer is over the tile: its fill lightens by 4%.
+    Hover,
+    /// The button is held on the tile: its fill darkens by 3%.
+    Pressed,
+}
+
 /// The action tile's fill, the same in every theme.
 const ACTION: Hsla = hsl(150.0 / 360.0, 0.10, 0.19, 1.0);
 /// Red of a bar at its limit, and of a badge.
@@ -169,6 +182,48 @@ const ALERT: Hsla = hsl(0.0, 0.78, 0.52, 1.0);
 const WARNING: Hsla = hsl(38.0 / 360.0, 0.92, 0.52, 1.0);
 
 impl Palette {
+    /// `colour` moved `amount` of lightness toward the theme's lit side: lighter
+    /// on a dark theme, darker on a light one, so a shift shows on both.
+    #[must_use]
+    pub fn shifted(&self, colour: Hsla, amount: f32) -> Hsla {
+        let lift = if self.card.l > 0.5 { -1.0 } else { 1.0 };
+        Hsla {
+            l: (colour.l + lift * amount).clamp(0.0, 1.0),
+            ..colour
+        }
+    }
+
+    /// The fill of a tile whose base is `base`, in `state`. A selected tile is
+    /// 5% lighter, then the pointer state applies.
+    #[must_use]
+    pub fn shade(&self, base: Hsla, state: TileState, selected: bool) -> Hsla {
+        let lit = if selected {
+            self.shifted(base, 0.05)
+        } else {
+            base
+        };
+        match state {
+            TileState::Rest => lit,
+            TileState::Hover => self.shifted(lit, 0.04),
+            TileState::Pressed => self.shifted(lit, -0.03),
+        }
+    }
+
+    /// The 1 px border of a filled tile whose fill is `fill`: 6% lighter.
+    #[must_use]
+    pub fn tile_edge(&self, fill: Hsla) -> Hsla {
+        self.shifted(fill, 0.06)
+    }
+
+    /// The glow round a selected tile: the accent at 35%.
+    #[must_use]
+    pub const fn glow(&self) -> Hsla {
+        Hsla {
+            a: 0.35,
+            ..self.accent
+        }
+    }
+
     /// This palette with one tile's own look over it: a tint takes the fill's
     /// hue and the selection ring's colour, keeping each part's lightness and
     /// saturation; a style replaces the switcher's tile style.
@@ -177,8 +232,14 @@ impl Palette {
         let mut tinted = *self;
         if let Some(tint) = look.tint {
             let colour = accent_colour(tint);
-            tinted.tile = Hsla { h: colour.h, ..self.tile };
-            tinted.tile_selected = Hsla { h: colour.h, ..self.tile_selected };
+            tinted.tile = Hsla {
+                h: colour.h,
+                ..self.tile
+            };
+            tinted.tile_selected = Hsla {
+                h: colour.h,
+                ..self.tile_selected
+            };
             tinted.accent = colour;
         }
         if let Some(style) = look.style {
@@ -192,7 +253,7 @@ impl Palette {
     #[must_use]
     pub fn of(appearance: &Appearance) -> Self {
         let base = base(appearance.theme);
-        let shift = if base.light { -0.07 } else { 0.07 };
+        let shift = if base.light { -0.05 } else { 0.05 };
         let mut card = base.card;
         card.a = card_alpha(appearance);
         let tile = base.tile;
@@ -212,17 +273,38 @@ impl Palette {
             label: base.label,
             text,
             // An action tile is dark in every theme, so its glyph is light.
-            glyph: if base.light { hsl(0.0, 0.0, 1.0, 1.0) } else { text },
+            glyph: if base.light {
+                hsl(0.0, 0.0, 1.0, 1.0)
+            } else {
+                text
+            },
             alert: ALERT,
             warning: WARNING,
-            control: if base.light { hsl(0.0, 0.0, 0.0, 0.12) } else { hsl(0.0, 0.0, 0.0, 0.35) },
-            control_hover: if base.light { hsl(0.0, 0.0, 0.0, 0.20) } else { hsl(0.0, 0.0, 0.0, 0.5) },
-            control_pressed: if base.light { hsl(0.0, 0.0, 0.0, 0.30) } else { hsl(0.0, 0.0, 0.0, 0.65) },
-            control_icon: if base.light { hsl(0.0, 0.0, 0.12, 1.0) } else { hsl(0.0, 0.0, 1.0, 1.0) },
+            control: if base.light {
+                hsl(0.0, 0.0, 0.0, 0.12)
+            } else {
+                hsl(0.0, 0.0, 0.0, 0.35)
+            },
+            control_hover: if base.light {
+                hsl(0.0, 0.0, 0.0, 0.20)
+            } else {
+                hsl(0.0, 0.0, 0.0, 0.5)
+            },
+            control_pressed: if base.light {
+                hsl(0.0, 0.0, 0.0, 0.30)
+            } else {
+                hsl(0.0, 0.0, 0.0, 0.65)
+            },
+            control_icon: if base.light {
+                hsl(0.0, 0.0, 0.12, 1.0)
+            } else {
+                hsl(0.0, 0.0, 1.0, 1.0)
+            },
             on_fill: hsl(0.0, 0.0, 1.0, 1.0),
             widget_fill: hsl(0.0, 0.0, 1.0, 0.03),
             widget_outline: hsl(0.0, 0.0, 1.0, 0.08),
-            hover: hsl(0.0, 0.0, 1.0, 0.08),
+            tile_highlight: hsl(0.0, 0.0, 1.0, 0.06),
+            tile_shadow: hsl(0.0, 0.0, 0.0, 0.22),
             tab_current: hsl(0.0, 0.0, 1.0, 0.16),
             tab_fill: hsl(0.0, 0.0, 1.0, 0.06),
             backdrop: hsl(0.0, 0.0, 0.0, 0.45),
@@ -230,7 +312,9 @@ impl Palette {
             radius_scale: radius_scale(appearance.corners),
             corners: appearance.corners,
             tile_style: appearance.tiles,
-            tile_pad: logical_px(openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad),
+            tile_pad: logical_px(
+                openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad,
+            ),
         }
     }
 }
@@ -268,7 +352,7 @@ mod tests {
         assert_eq!(palette.card, hsl(0.0, 0.0, 0.11, 0.96));
         assert_eq!(palette.border, hsl(0.0, 0.0, 1.0, 0.08));
         assert_eq!(palette.tile, hsl(0.0, 0.0, 0.20, 1.0));
-        assert_eq!(palette.tile_selected, hsl(0.0, 0.0, 0.27, 1.0));
+        assert_eq!(palette.tile_selected, hsl(0.0, 0.0, 0.25, 1.0));
         assert_eq!(palette.action, ACTION);
         assert_eq!(palette.accent, hsl(0.58, 0.75, 0.56, 1.0));
         assert_eq!(palette.label, hsl(0.0, 0.0, 0.62, 1.0));
@@ -304,13 +388,56 @@ mod tests {
                 "{theme:?}: label on card"
             );
             let checks = [
-                (opaque(palette.text), opaque(palette.tile_selected), "text on selected tile"),
-                (opaque(palette.glyph), opaque(palette.action), "glyph on action tile"),
-                (opaque(palette.label), over(palette.widget_fill, card), "label on widget"),
-                (opaque(palette.label), over(palette.widget_selected, card), "label on selected widget"),
-                (opaque(palette.label), over(palette.tab_fill, card), "label on tab"),
-                (opaque(palette.text), over(palette.tab_current, card), "text on current tab"),
-                (opaque(palette.control_icon), over(palette.control, card), "close glyph on its disc"),
+                (
+                    opaque(palette.text),
+                    opaque(palette.tile_selected),
+                    "text on selected tile",
+                ),
+                (
+                    opaque(palette.text),
+                    opaque(palette.shade(palette.tile, TileState::Hover, false)),
+                    "text on hovered tile",
+                ),
+                (
+                    opaque(palette.text),
+                    opaque(palette.shade(palette.tile, TileState::Pressed, false)),
+                    "text on pressed tile",
+                ),
+                (
+                    opaque(palette.glyph),
+                    opaque(palette.shade(palette.action, TileState::Hover, false)),
+                    "glyph on hovered action tile",
+                ),
+                (
+                    opaque(palette.glyph),
+                    opaque(palette.action),
+                    "glyph on action tile",
+                ),
+                (
+                    opaque(palette.label),
+                    over(palette.widget_fill, card),
+                    "label on widget",
+                ),
+                (
+                    opaque(palette.label),
+                    over(palette.widget_selected, card),
+                    "label on selected widget",
+                ),
+                (
+                    opaque(palette.label),
+                    over(palette.tab_fill, card),
+                    "label on tab",
+                ),
+                (
+                    opaque(palette.text),
+                    over(palette.tab_current, card),
+                    "text on current tab",
+                ),
+                (
+                    opaque(palette.control_icon),
+                    over(palette.control, card),
+                    "close glyph on its disc",
+                ),
             ];
             let failing: Vec<String> = checks
                 .into_iter()
@@ -344,7 +471,13 @@ mod tests {
             Accent::Orange,
             Accent::Yellow,
         ];
-        for theme in [Theme::Graphite, Theme::Midnight, Theme::Slate, Theme::Paper, Theme::Mono] {
+        for theme in [
+            Theme::Graphite,
+            Theme::Midnight,
+            Theme::Slate,
+            Theme::Paper,
+            Theme::Mono,
+        ] {
             for tint in accents {
                 let appearance = Appearance {
                     theme,
@@ -356,7 +489,10 @@ mod tests {
                 };
                 let tinted = Palette::of(&appearance).with_tile_look(&look);
                 let text = contrast(opaque(tinted.text), opaque(tinted.tile));
-                assert!(text >= 4.5, "{theme:?} {tint:?}: label on a tinted tile {text:.2}");
+                assert!(
+                    text >= 4.5,
+                    "{theme:?} {tint:?}: label on a tinted tile {text:.2}"
+                );
             }
         }
     }

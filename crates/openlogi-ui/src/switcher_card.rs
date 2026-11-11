@@ -8,15 +8,16 @@
 
 use std::collections::BTreeMap;
 
+use crate::switcher_palette::{Palette, TileState};
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    img, prelude::FluentBuilder as _, px, svg,
+    AbsoluteLength, AnyElement, BoxShadow, EdgesRefinement, FontWeight, Hsla, IntoElement,
+    ParentElement, Pixels, SharedString, Styled, div, img, point, prelude::FluentBuilder as _, px,
+    svg,
 };
-use crate::switcher_palette::Palette;
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
-    CanvasView, Corners, Freshness, Reading, TileStyle, ViewEntry, ViewRow, Visibility, Widget, WidgetView,
-    logical_px,
+    CanvasView, Corners, Freshness, Reading, Rect, TITLE_H, TileStyle, ViewEntry, ViewRow,
+    Visibility, Widget, WidgetView, logical_px,
 };
 
 /// Muted hues for the letter a tile falls back to when it has no icon.
@@ -55,6 +56,8 @@ pub struct Face<'a> {
     pub title: SharedString,
     /// The colours the tile is drawn with.
     pub palette: Palette,
+    /// Whether the pointer is over the tile, or the button is held on it.
+    pub state: TileState,
     /// The one muted line an unavailable widget tile shows instead of a value,
     /// in the caller's locale. Empty for every other tile.
     pub note: SharedString,
@@ -216,8 +219,70 @@ fn badge_pill(p: &Palette, label: &str, scale: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// Width of the selected tile's ring, outside its border, in logical px.
+const RING: f32 = 2.0;
+
+/// Set `el`'s border to `width` px in `colour`. GPUI's border helpers fix the
+/// width, so the style's width is set directly, to scale with the card.
+fn bordered<E: Styled>(mut el: E, width: f32, colour: Hsla) -> E {
+    let edge = Some(AbsoluteLength::from(px(width)));
+    el.style().border_widths = EdgesRefinement {
+        top: edge.clone(),
+        right: edge.clone(),
+        bottom: edge.clone(),
+        left: edge,
+    };
+    el.border_color(colour)
+}
+
+/// How a tile is framed: its fill, its border (width in logical px and colour),
+/// and whether it has a drop shadow and a 1 px top highlight.
+struct TileFrame {
+    fill: Hsla,
+    border: Option<(f32, Hsla)>,
+    shadow: bool,
+    highlight: bool,
+}
+
+/// The frame of a tile of `base` colour in the tile style of `p`.
+fn tile_frame(p: &Palette, base: Hsla, selected: bool, state: TileState) -> TileFrame {
+    let clear = gpui::transparent_black();
+    match p.tile_style {
+        TileStyle::Filled => {
+            let fill = p.shade(base, state, selected);
+            TileFrame {
+                fill,
+                border: Some((1.0, p.tile_edge(fill))),
+                shadow: true,
+                highlight: true,
+            }
+        }
+        // The outline is the label colour at 22%, as the plan's Outlined style sets.
+        TileStyle::Outlined => TileFrame {
+            fill: clear,
+            border: Some((1.5, Hsla { a: 0.22, ..p.text })),
+            shadow: false,
+            highlight: false,
+        },
+        // A bare selected tile keeps a faint accent fill under its ring.
+        TileStyle::Bare => TileFrame {
+            fill: if selected {
+                Hsla {
+                    a: 0.10,
+                    ..p.accent
+                }
+            } else {
+                clear
+            },
+            border: None,
+            shadow: false,
+            highlight: false,
+        },
+    }
+}
+
 /// One tile's face: its icon, or the first letter of its name without one, and
-/// its name under it. The selected tile is outlined in the accent colour.
+/// its name under it. The selected tile gets an accent ring and glow.
 #[must_use]
 pub fn tile_face(face: &Face<'_>) -> AnyElement {
     let p = face.palette;
@@ -254,50 +319,93 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
             .into_any_element(),
         None => icon_el,
     };
-    let fill = match face.entry {
+    let selected = face.selected == Selected::Yes;
+    let base = match face.entry {
         ViewEntry::Action(_) => p.action,
         ViewEntry::Window(_) | ViewEntry::App(_) | ViewEntry::EmptySlot | ViewEntry::Widget(_) => {
             p.tile
         }
     };
-    let fill = if face.selected == Selected::Yes {
-        p.tile_selected
-    } else {
-        fill
-    };
-    let label_px = (if face.wide { 13.0 } else { 11.0 } * face.scale).max(4.0);
-    let (bg, border) = tile_surface(&p, face.selected == Selected::Yes, fill);
+    let frame = tile_frame(&p, base, selected, face.state);
+    let radius = f32::from(tile_corner_radius(p.corners, face.w, face.h, face.scale));
+    let s = face.scale;
+    let label_px = (if face.wide { 13.0 } else { 11.0 } * s).max(4.0);
     let mut root = div()
         .w(px(face.w))
         .h(px(face.h))
-        .p(px(p.tile_pad * face.scale))
+        .p(px(p.tile_pad * s))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(2.0 * face.scale))
-        .rounded(tile_corner_radius(p.corners, face.w, face.h, face.scale))
-        .border_2()
-        .border_color(border)
-        .bg(bg)
+        .gap(px(2.0 * s))
+        .rounded(px(radius))
+        .bg(frame.fill)
         .opacity(if lit { 1.0 } else { 0.55 })
-        .relative()
-        .child(icon_el);
+        .relative();
+    if let Some((width, colour)) = frame.border {
+        root = bordered(root, width * s, colour);
+    }
+    let mut shadows = Vec::new();
+    if frame.shadow {
+        shadows.push(BoxShadow {
+            color: p.tile_shadow,
+            offset: point(px(0.0), px(2.0 * s)),
+            blur_radius: px(6.0 * s),
+            spread_radius: px(0.0),
+            inset: false,
+        });
+    }
+    if selected {
+        shadows.push(BoxShadow {
+            color: p.glow(),
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(10.0 * s),
+            spread_radius: px(0.0),
+            inset: false,
+        });
+    }
+    if !shadows.is_empty() {
+        root = root.shadow(shadows);
+    }
+    if frame.highlight {
+        root = root.child(
+            div()
+                .absolute()
+                .top(px(s))
+                .left(px(radius))
+                .right(px(radius))
+                .h(px(s))
+                .bg(p.tile_highlight),
+        );
+    }
+    if selected {
+        // The ring sits outside the border: it is larger by the ring on each side.
+        let ring = div()
+            .absolute()
+            .left(px(-RING * s))
+            .top(px(-RING * s))
+            .w(px(face.w + 2.0 * RING * s))
+            .h(px(face.h + 2.0 * RING * s))
+            .rounded(px(radius + RING * s));
+        root = root.child(bordered(ring, RING * s, p.accent));
+    }
+    root = root.child(icon_el);
     if running {
         // A pill centred on the bottom edge, three points above it, so it never
         // shares a line with the name.
         root = root.child(
             div()
                 .absolute()
-                .bottom(px(3.0 * face.scale))
+                .bottom(px(3.0 * s))
                 .left_0()
                 .w_full()
                 .flex()
                 .justify_center()
                 .child(
                     div()
-                        .w(px((10.0 * face.scale).max(2.0)))
-                        .h(px((3.0 * face.scale).max(1.0)))
+                        .w(px((10.0 * s).max(2.0)))
+                        .h(px((3.0 * s).max(1.0)))
                         .rounded_full()
                         .bg(p.accent),
                 ),
@@ -306,13 +414,11 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     if label_shown {
         root = root.child(
             div()
-                .max_w(px((face.w - 8.0 * face.scale).max(0.0)))
+                .max_w(px((face.w - 8.0 * s).max(0.0)))
                 .truncate()
                 .text_size(px(label_px))
                 .text_color(p.text)
-                .when(face.selected == Selected::Yes, |label| {
-                    label.font_weight(FontWeight::SEMIBOLD)
-                })
+                .when(selected, |label| label.font_weight(FontWeight::SEMIBOLD))
                 .child(SharedString::from(name)),
         );
     }
@@ -335,7 +441,6 @@ pub const fn widget_title_key(widget: &Widget) -> Option<&'static str> {
         Widget::Script(_) => None,
     }
 }
-
 
 /// How a bar at `percent` is drawn for `widget`: accent while it is fine, amber
 /// as it nears its limit, red at the limit. A load turns amber at 75 and red at
@@ -520,26 +625,6 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     root.into_any_element()
 }
 
-/// The fill and outline of a tile in `style`. A selected tile always shows the
-/// accent outline; a bare selected tile also gets a faint accent fill.
-fn tile_surface(p: &Palette, selected: bool, fill: Hsla) -> (Hsla, Hsla) {
-    let clear = gpui::transparent_black();
-    match (p.tile_style, selected) {
-        (TileStyle::Bare, true) => (
-            Hsla {
-                a: 0.10,
-                ..p.accent
-            },
-            p.accent,
-        ),
-        (_, true) => (fill, p.accent),
-        (TileStyle::Filled, false) => (fill, fill),
-        // The outline is the label colour at 22%, as the plan's Outlined style sets.
-        (TileStyle::Outlined, false) => (clear, Hsla { a: 0.22, ..p.text }),
-        (TileStyle::Bare, false) => (clear, clear),
-    }
-}
-
 /// One small tile per page, at its tab rectangle: the shown page lit, the one
 /// under the pointer outlined.
 fn page_tabs(
@@ -585,12 +670,15 @@ fn page_tabs(
 }
 
 /// Draw the card for `view` at `scale`: each row's title, then each tile at its
-/// rectangle. `row_title` names each row, `widget_title` each widget and
-/// `page_title` each page tab (given its index and the name in the view; the
-/// first page's name is empty) in the caller's locale.
+/// rectangle, then the name chip of a selected small tile. `hovered` is the
+/// tile under the pointer, by row id and slot, lit at its hover state. `row_title`
+/// names each row, `widget_title` each widget and `page_title` each page tab
+/// (given its index and the name in the view; the first page's name is empty)
+/// in the caller's locale.
 pub fn canvas_card(
     view: &CanvasView,
     scale: f32,
+    hovered: Option<(u16, u16)>,
     row_title: &dyn Fn(&ViewRow) -> SharedString,
     widget_title: &dyn Fn(&Widget) -> SharedString,
     widget_note: &dyn Fn(&Widget) -> SharedString,
@@ -601,6 +689,9 @@ pub fn canvas_card(
     let mut children: Vec<AnyElement> = Vec::new();
     let p = Palette::of(&view.appearance);
     children.extend(page_tabs(&p, view, scale, page_title));
+    let mut chips: Vec<AnyElement> = Vec::new();
+    let cell = logical_px(view.cell.px());
+    let gap = logical_px(view.cell.gap());
     for row in &view.rows {
         if let Some(title) = row.title {
             children.push(
@@ -626,6 +717,25 @@ pub fn canvas_card(
             } else {
                 Selected::No
             };
+            let state =
+                if hovered.is_some_and(|(id, slot)| id == row.id && usize::from(slot) == index) {
+                    TileState::Hover
+                } else {
+                    TileState::Rest
+                };
+            let small = logical_px(tile.rect.h) < 64.0;
+            if selected == Selected::Yes && small && labels {
+                let name = describe(&tile.entry, &view.icons).name;
+                if !name.is_empty() {
+                    chips.push(name_chip_element(
+                        &p,
+                        tile_box(tile.rect),
+                        &name,
+                        (logical_px(view.w), logical_px(view.h)),
+                        scale,
+                    ));
+                }
+            }
             let face = Face {
                 entry: &tile.entry,
                 icons: &view.icons,
@@ -633,8 +743,9 @@ pub fn canvas_card(
                 h: logical_px(tile.rect.h) * scale,
                 scale,
                 labels,
-                wide: logical_px(tile.rect.w) >= 2.0 * tile_stride(view),
+                wide: is_wide(logical_px(tile.rect.w), cell, gap),
                 selected,
+                state,
                 badge: badge_for(&tile.entry, &view.badges),
                 title: match &tile.entry {
                     ViewEntry::Widget(widget) => widget_title(&widget.widget),
@@ -642,7 +753,9 @@ pub fn canvas_card(
                 },
                 palette: p.with_tile_look(&tile.look),
                 note: match &tile.entry {
-                    ViewEntry::Widget(widget) if widget.reading.freshness == Freshness::Unavailable => {
+                    ViewEntry::Widget(widget)
+                        if widget.reading.freshness == Freshness::Unavailable =>
+                    {
                         widget_note(&widget.widget)
                     }
                     _ => SharedString::default(),
@@ -658,6 +771,8 @@ pub fn canvas_card(
             );
         }
     }
+    // The chips come last, so each one draws over its neighbours.
+    children.extend(chips);
     div()
         .relative()
         .w(at(view.w))
@@ -702,9 +817,86 @@ pub fn tile_icon_px(side: f32, label_shown: bool, scale: f32) -> f32 {
     (side * share).clamp(4.0, 96.0 * scale)
 }
 
-/// One cell plus one gap, in layout px: the stride a tile of width `w` cells spans.
-fn tile_stride(view: &CanvasView) -> f32 {
-    logical_px(view.cell.px() + view.cell.gap())
+/// Whether a tile `w` logical px wide gets the larger name size: at least two
+/// cells and the gap between them (`w >= 2 * cell + gap`).
+#[must_use]
+pub fn is_wide(w: f32, cell: f32, gap: f32) -> bool {
+    w >= 2.0 * cell + gap
+}
+
+/// A box in logical px: a tile's rectangle, or the name chip's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogicalBox {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub w: f32,
+    /// Height.
+    pub h: f32,
+}
+
+/// The gap between a small tile and its name chip, in logical px. The chip is
+/// one title line high.
+const CHIP_GAP: f32 = 4.0;
+/// The chip's padding on each side of its text, in logical px.
+const CHIP_PAD: f32 = 8.0;
+/// The width of a character in the chip's text, in logical px, as the layout
+/// estimates tab widths.
+const CHIP_CHAR_W: f32 = 6.5;
+
+/// Where the name chip of a small selected tile goes: centred under the tile,
+/// and clamped so it stays inside a card `card_w` × `card_h` logical px. A chip
+/// wider than the card is cut to the card's width.
+#[must_use]
+pub fn name_chip_box(tile: LogicalBox, name_chars: usize, card_w: f32, card_h: f32) -> LogicalBox {
+    let chip_h = logical_px(TITLE_H);
+    let chars = u16::try_from(name_chars).map_or(f32::from(u16::MAX), f32::from);
+    let w = (chars * CHIP_CHAR_W + 2.0 * CHIP_PAD).min(card_w.max(0.0));
+    let centre = tile.x + tile.w / 2.0;
+    let x = (centre - w / 2.0).clamp(0.0, (card_w - w).max(0.0));
+    let below = tile.y + tile.h + CHIP_GAP;
+    let y = below.min(card_h - chip_h).max(0.0);
+    LogicalBox { x, y, w, h: chip_h }
+}
+
+/// A tile's rectangle in logical px.
+fn tile_box(rect: Rect) -> LogicalBox {
+    LogicalBox {
+        x: logical_px(rect.x),
+        y: logical_px(rect.y),
+        w: logical_px(rect.w),
+        h: logical_px(rect.h),
+    }
+}
+
+/// The name of a selected small tile, drawn as a chip under it at `scale`.
+fn name_chip_element(
+    p: &Palette,
+    tile: LogicalBox,
+    name: &str,
+    (card_w, card_h): (f32, f32),
+    scale: f32,
+) -> AnyElement {
+    let chip = name_chip_box(tile, name.chars().count(), card_w, card_h);
+    div()
+        .absolute()
+        .left(px(chip.x * scale))
+        .top(px(chip.y * scale))
+        .w(px(chip.w * scale))
+        .h(px(chip.h * scale))
+        .px(px(CHIP_PAD * scale))
+        .flex()
+        .items_center()
+        .rounded(px(chip.h * scale / 2.0))
+        .bg(p.tile_selected)
+        .text_size(px((11.0 * scale).max(4.0)))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.text)
+        .truncate()
+        .child(SharedString::from(name.to_owned()))
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -767,6 +959,7 @@ mod render_tests {
     struct CardHost {
         view: CanvasView,
         scale: f32,
+        hovered: Option<(u16, u16)>,
     }
 
     impl Render for CardHost {
@@ -774,6 +967,7 @@ mod render_tests {
             div().child(canvas_card(
                 &self.view,
                 self.scale,
+                self.hovered,
                 &|row: &ViewRow| SharedString::from(row.name.clone()),
                 &|widget: &Widget| SharedString::from(format!("{widget:?}")),
                 &|_: &Widget| SharedString::from("unavailable"),
@@ -783,7 +977,9 @@ mod render_tests {
     }
 
     #[gpui::test]
-    fn every_template_theme_and_tile_style_draws_a_card_at_three_scales(cx: &mut TestAppContext) {
+    fn every_template_theme_style_and_pointer_state_draws_a_card_at_three_scales(
+        cx: &mut TestAppContext,
+    ) {
         let themes = [
             Theme::Graphite,
             Theme::Midnight,
@@ -801,14 +997,22 @@ mod render_tests {
                         tiles: style,
                         ..Appearance::default()
                     };
-                    for scale in [0.5_f32, 1.0, 2.0] {
-                        let view = view.clone();
-                        let window = cx.add_window(move |_, _| CardHost { view, scale });
-                        cx.run_until_parked();
-                        window
-                            .update(cx, |_, _, cx| cx.notify())
-                            .expect("the card window is open");
-                        cx.run_until_parked();
+                    // Each state: the pointer is nowhere, or on the first tile.
+                    let first = view.rows.first().map(|row| (row.id, 0_u16));
+                    for hovered in [None, first] {
+                        for scale in [0.5_f32, 1.0, 2.0] {
+                            let view = view.clone();
+                            let window = cx.add_window(move |_, _| CardHost {
+                                view,
+                                scale,
+                                hovered,
+                            });
+                            cx.run_until_parked();
+                            window
+                                .update(cx, |_, _, cx| cx.notify())
+                                .expect("the card window is open");
+                            cx.run_until_parked();
+                        }
                     }
                 }
             }
@@ -849,12 +1053,25 @@ mod tile_look_tests {
     #[test]
     fn corner_radius_follows_the_style_and_its_cap() {
         // A 100×60 tile at scale 1: the shorter side is 60.
-        assert_eq!(tile_corner_radius(Corners::Sharp, 100.0, 60.0, 1.0), px(4.0));
-        assert!((f32::from(tile_corner_radius(Corners::Soft, 100.0, 60.0, 1.0)) - 13.2).abs() < 0.01);
-        assert!((f32::from(tile_corner_radius(Corners::Round, 100.0, 60.0, 1.0)) - 19.2).abs() < 0.01);
+        assert_eq!(
+            tile_corner_radius(Corners::Sharp, 100.0, 60.0, 1.0),
+            px(4.0)
+        );
+        assert!(
+            (f32::from(tile_corner_radius(Corners::Soft, 100.0, 60.0, 1.0)) - 13.2).abs() < 0.01
+        );
+        assert!(
+            (f32::from(tile_corner_radius(Corners::Round, 100.0, 60.0, 1.0)) - 19.2).abs() < 0.01
+        );
         // Past the caps: a 100 px side is capped at 14 (soft) and 22 (round).
-        assert_eq!(tile_corner_radius(Corners::Soft, 100.0, 100.0, 1.0), px(14.0));
-        assert_eq!(tile_corner_radius(Corners::Round, 100.0, 100.0, 1.0), px(22.0));
+        assert_eq!(
+            tile_corner_radius(Corners::Soft, 100.0, 100.0, 1.0),
+            px(14.0)
+        );
+        assert_eq!(
+            tile_corner_radius(Corners::Round, 100.0, 100.0, 1.0),
+            px(22.0)
+        );
     }
 
     #[test]
@@ -868,8 +1085,14 @@ mod tile_look_tests {
     fn icon_is_larger_without_a_label_and_capped() {
         assert!((tile_icon_px(60.0, false, 1.0) - 38.4).abs() < 0.01);
         assert!((tile_icon_px(60.0, true, 1.0) - 30.0).abs() < 0.01);
-        assert!((tile_icon_px(400.0, false, 1.0) - 96.0).abs() < 0.01, "capped at 96");
-        assert!((tile_icon_px(400.0, false, 1.5) - 144.0).abs() < 0.01, "cap scales");
+        assert!(
+            (tile_icon_px(400.0, false, 1.0) - 96.0).abs() < 0.01,
+            "capped at 96"
+        );
+        assert!(
+            (tile_icon_px(400.0, false, 1.5) - 144.0).abs() < 0.01,
+            "cap scales"
+        );
     }
 
     #[test]
@@ -878,9 +1101,105 @@ mod tile_look_tests {
             tiles: TileStyle::Outlined,
             ..Default::default()
         });
-        let (fill, outline) = tile_surface(&p, false, p.tile);
-        assert_eq!(fill, gpui::transparent_black());
+        let frame = tile_frame(&p, p.tile, false, TileState::Rest);
+        assert_eq!(frame.fill, gpui::transparent_black());
+        let (width, outline) = frame.border.expect("an outlined tile has a border");
+        assert!((width - 1.5).abs() < f32::EPSILON);
         assert!((outline.a - 0.22).abs() < f32::EPSILON);
         assert!((outline.l - p.text.l).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_filled_tile_has_a_border_a_highlight_and_a_shadow() {
+        let p = Palette::of(&openlogi_core::switcher_layout::Appearance::default());
+        let frame = tile_frame(&p, p.tile, false, TileState::Rest);
+        let (width, edge) = frame.border.expect("a filled tile has a 1 px border");
+        assert!((width - 1.0).abs() < f32::EPSILON);
+        assert!(
+            (edge.l - (frame.fill.l + 0.06)).abs() < 0.001,
+            "border 6% lighter"
+        );
+        assert!(frame.highlight && frame.shadow);
+    }
+
+    #[test]
+    fn a_bare_tile_has_no_fill_and_no_border_until_selected() {
+        let p = Palette::of(&openlogi_core::switcher_layout::Appearance {
+            tiles: TileStyle::Bare,
+            ..Default::default()
+        });
+        let rest = tile_frame(&p, p.tile, false, TileState::Hover);
+        assert_eq!(rest.fill, gpui::transparent_black());
+        assert!(rest.border.is_none() && !rest.shadow && !rest.highlight);
+        let selected = tile_frame(&p, p.tile, true, TileState::Rest);
+        assert!(selected.fill.a > 0.0 && selected.border.is_none());
+    }
+
+    #[test]
+    fn hover_and_pressed_shift_the_fill_and_selection_adds_five_percent() {
+        let p = Palette::of(&openlogi_core::switcher_layout::Appearance::default());
+        let rest = p.shade(p.tile, TileState::Rest, false);
+        assert!((p.shade(p.tile, TileState::Hover, false).l - (rest.l + 0.04)).abs() < 0.001);
+        assert!((p.shade(p.tile, TileState::Pressed, false).l - (rest.l - 0.03)).abs() < 0.001);
+        assert!((p.shade(p.tile, TileState::Rest, true).l - (rest.l + 0.05)).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_name_chip_stays_inside_the_card_at_every_edge() {
+        let card = (300.0_f32, 200.0_f32);
+        // A small tile in the top-left, the bottom-right, and at the bottom middle.
+        let corners = [
+            LogicalBox {
+                x: 0.0,
+                y: 0.0,
+                w: 40.0,
+                h: 40.0,
+            },
+            LogicalBox {
+                x: 260.0,
+                y: 160.0,
+                w: 40.0,
+                h: 40.0,
+            },
+            LogicalBox {
+                x: 130.0,
+                y: 160.0,
+                w: 40.0,
+                h: 40.0,
+            },
+        ];
+        for tile in corners {
+            for chars in [0_usize, 1, 12, 40, 200] {
+                let chip = name_chip_box(tile, chars, card.0, card.1);
+                assert!(
+                    chip.x >= 0.0 && chip.x + chip.w <= card.0 + 0.001,
+                    "x of {tile:?}: {chip:?}"
+                );
+                assert!(
+                    chip.y >= 0.0 && chip.y + chip.h <= card.1 + 0.001,
+                    "y of {tile:?}: {chip:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_name_chip_sits_under_its_tile_and_centres_on_it() {
+        let tile = LogicalBox {
+            x: 100.0,
+            y: 20.0,
+            w: 40.0,
+            h: 40.0,
+        };
+        let chip = name_chip_box(tile, 6, 400.0, 300.0);
+        assert!((chip.y - (tile.y + tile.h + 4.0)).abs() < f32::EPSILON);
+        assert!((chip.x + chip.w / 2.0 - (tile.x + tile.w / 2.0)).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_tile_is_wide_from_two_cells_and_one_gap() {
+        // Two 60 px cells and an 8 px gap make 128 px; 127 is not wide.
+        assert!(is_wide(128.0, 60.0, 8.0));
+        assert!(!is_wide(127.9, 60.0, 8.0));
     }
 }

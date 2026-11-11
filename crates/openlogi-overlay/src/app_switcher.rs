@@ -16,16 +16,16 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollDelta,
     ScrollWheelEvent, SharedString, Size, StatefulInteractiveElement as _, Styled, Window,
-    WindowBackgroundAppearance, WindowHandle, div, svg,
-    prelude::FluentBuilder as _, px,
+    WindowBackgroundAppearance, WindowHandle, div, prelude::FluentBuilder as _, px, svg,
 };
 use openlogi_core::switcher_layout::{
-    Appearance, CLOSE_GLYPH, CLOSE_HIT_SLOP, CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Material, Presentation, RowKind, SHADOW_MARGIN,
-    ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
+    Appearance, CLOSE_GLYPH, CLOSE_HIT_SLOP, CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale,
+    Material, Presentation, RowKind, SHADOW_MARGIN, ViewEntry, ViewRow, Widget, fit, fit_fill,
+    logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::switcher_card::{canvas_card, tile_corner_radius, widget_title_key};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
+use openlogi_ui::switcher_card::{canvas_card, tile_corner_radius, widget_title_key};
 use openlogi_ui::switcher_palette::Palette;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
@@ -75,7 +75,11 @@ impl Render for Panel {
         let mut layers: Vec<AnyElement> = Vec::new();
         if self.view.interactive {
             layers.extend(self.pick_targets(cx));
-            layers.push(close_button(&self.commands, self.scale, &self.view.appearance));
+            layers.push(close_button(
+                &self.commands,
+                self.scale,
+                &self.view.appearance,
+            ));
         }
         let full = self.frame != window_size(&self.view, self.scale);
         let commands = self.commands.clone();
@@ -109,6 +113,7 @@ impl Render for Panel {
                     .child(canvas_card(
                         &self.view,
                         self.scale,
+                        self.hovered,
                         &row_title,
                         &widget_title,
                         &widget_note,
@@ -161,9 +166,8 @@ impl Panel {
     }
 
     /// One click target over each tile that shows an entry, sending its row and
-    /// slot to the agent. The tile under the pointer is lit and outlined.
+    /// slot to the agent. The pointer over a target is the card's hover state.
     fn pick_targets(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let accent = Palette::of(&self.view.appearance).accent;
         let scale = self.scale;
         let at = |v: u32| px(logical_px(v) * scale);
         let mut targets = Vec::new();
@@ -196,7 +200,6 @@ impl Panel {
                     continue;
                 };
                 let key = (row.id, slot);
-                let lit = self.hovered == Some(key);
                 let commands = self.commands.clone();
                 targets.push(
                     div()
@@ -212,13 +215,6 @@ impl Panel {
                             logical_px(tile.rect.h) * scale,
                             scale,
                         ))
-                        .border_2()
-                        .border_color(if lit {
-                            accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .when(lit, |target| target.bg(Palette::of(&self.view.appearance).hover))
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             if *hovered && this.hovered != Some(key) {
@@ -505,8 +501,8 @@ pub(crate) fn present(
 #[cfg(test)]
 mod tests {
     use gpui::{
-        Modifiers, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext,
-        point,
+        Modifiers, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
+        VisualTestContext, point,
     };
     use openlogi_core::switcher_layout::{
         MAX_USABLE_SHARE, Presentation, SwitcherLayout, SwitcherSources,
@@ -529,7 +525,10 @@ mod tests {
     fn a_card_is_its_layout_size_when_the_screen_has_room() {
         let view = sample_view(Presentation::Card);
         let (scale, size) = frame_in(&view, Size::new(px(4000.0), px(3000.0)));
-        assert!((scale - 1.0).abs() < f32::EPSILON, "a small layout is not enlarged");
+        assert!(
+            (scale - 1.0).abs() < f32::EPSILON,
+            "a small layout is not enlarged"
+        );
         assert_eq!(size, window_size(&view, 1.0));
     }
 
@@ -613,7 +612,10 @@ mod tests {
     /// A card point in the window: the card sits one shadow margin in from the
     /// window's edge at scale 1.
     fn in_window(at: Point<Pixels>) -> Point<Pixels> {
-        point(at.x + px(logical_px(SHADOW_MARGIN)), at.y + px(logical_px(SHADOW_MARGIN)))
+        point(
+            at.x + px(logical_px(SHADOW_MARGIN)),
+            at.y + px(logical_px(SHADOW_MARGIN)),
+        )
     }
 
     fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
@@ -742,7 +744,10 @@ mod tests {
         view.full_scale = FullScale::Natural;
         let usable = Size::new(px(4000.0), px(3000.0));
         let (scale, frame) = frame_in(&view, usable);
-        assert!(scale <= 1.0 + f32::EPSILON, "natural keeps its own size at most");
+        assert!(
+            scale <= 1.0 + f32::EPSILON,
+            "natural keeps its own size at most"
+        );
         assert_eq!(frame, usable, "the window still covers the screen");
     }
 
@@ -750,11 +755,20 @@ mod tests {
     fn the_window_background_follows_the_material_and_presentation() {
         let mut view = sample_view(Presentation::Card);
         view.appearance.material = Material::Solid;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        assert_eq!(
+            window_background(&view),
+            WindowBackgroundAppearance::Transparent
+        );
         view.appearance.material = Material::Translucent;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        assert_eq!(
+            window_background(&view),
+            WindowBackgroundAppearance::Transparent
+        );
         view.appearance.material = Material::Frosted;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        assert_eq!(
+            window_background(&view),
+            WindowBackgroundAppearance::Transparent
+        );
         view.presentation = Presentation::FullScreen;
         let frosted_full = window_background(&view);
         let expected = if cfg!(target_os = "macos") {
