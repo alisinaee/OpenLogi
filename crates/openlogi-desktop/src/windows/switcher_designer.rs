@@ -319,7 +319,15 @@ impl SwitcherDesignerView {
         );
     }
 
-    pub(super) fn draft(&self) -> &SwitcherLayout {
+    /// Ask the agent to open the overlay on the page being edited.
+pub(super) fn preview_overlay(&self, cx: &App) {
+    if let Some(sender) = AppState::try_read(cx).map(AppState::ipc_sender) {
+        let page = u32::try_from(self.model.current_page()).unwrap_or(u32::MAX);
+        let _ = sender.send(crate::services::ipc::SwitcherPreview { page }.into());
+    }
+}
+
+pub(super) fn draft(&self) -> &SwitcherLayout {
         self.model.draft()
     }
 

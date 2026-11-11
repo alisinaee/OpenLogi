@@ -86,6 +86,7 @@ pub(super) fn toolbar(
                         .child(chip),
                 )
                 .child(status_pill(view.live, cx))
+                .child(preview_button(cx))
                 .child(history_controls(view, cx)),
         )
 }
@@ -391,6 +392,16 @@ fn status_pill(live: bool, cx: &App) -> impl IntoElement {
         .text_size(px(12.0))
         .text_color(color)
         .child(text)
+}
+
+/// Open the overlay on the page being edited, as a button press would.
+fn preview_button(cx: &mut Context<SwitcherDesignerView>) -> impl IntoElement {
+    let label = SharedString::from(tr!("switcher_designer.preview").to_string());
+    control_button("preview-overlay")
+        .ghost()
+        .label(label)
+        .tooltip(tr!("switcher_designer.preview_tip").to_string())
+        .on_click(cx.listener(|this, _, _, cx| this.preview_overlay(cx)))
 }
 
 /// Undo, redo and reset.

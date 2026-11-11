@@ -1062,6 +1062,23 @@ impl Request for CancelFlowPairing {
     }
 }
 
+/// Open the click-mode switcher on page `page` for the designer's Preview
+/// button. An unreachable agent shows nothing, and the designer says nothing.
+pub struct SwitcherPreview {
+    /// The page to show, counting from 0.
+    pub page: u32,
+}
+
+impl Request for SwitcherPreview {
+    type Answer = ();
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client.switcher_preview(context::current(), self.page).await
+    }
+
+    fn deliver(self, _: Result<Self::Answer, Unavailable>, _: &UpdateSender) {}
+}
+
 /// Close Flow pairing. An unreachable agent has nothing open to close.
 pub struct StopFlowPairing;
 
@@ -1203,6 +1220,7 @@ commands! {
     ConfirmFlowPairing,
     CancelFlowPairing,
     StopFlowPairing,
+    SwitcherPreview,
     #[cfg(all(target_os = "macos", debug_assertions))]
     PollEventMonitor,
 }
