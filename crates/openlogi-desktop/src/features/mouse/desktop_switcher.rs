@@ -1,7 +1,7 @@
 //! The desktop switcher controls, shown in the thumb wheel inspector while the
 //! wheel is bound to Previous / Next Desktop.
 
-use gpui::{App, IntoElement, ParentElement, Styled, div};
+use gpui::{App, InteractiveElement as _, IntoElement, ParentElement, Styled, div};
 use gpui_component::{
     Disableable as _, Selectable as _,
     radio::{Radio, RadioGroup},
@@ -108,6 +108,6 @@ pub(crate) fn desktop_switcher_panel(pal: Palette, cx: &App) -> impl IntoElement
                         .text_color(pal.text_muted)
                         .child(tr!("app.desktop_switcher_size_description")),
                 )
-                .child(sizes),
+                .child(div().debug_selector(|| "mouse-desktop-switcher-sizes".into()).child(sizes)),
         )
 }

@@ -2069,3 +2069,40 @@ fn the_buttons_tab_keeps_card_labels_at_the_minimum_width(cx: &mut gpui::TestApp
     assert_inside(cx, "mouse-canvas-room", &[card]);
     assert_inside(cx, card, &["label-value-text-Button(Forward)"]);
 }
+
+/// At the 720 px minimum width the Switcher tab keeps each toggle inside its
+/// row and inside the tab body, and the size radios stay inside the tab too
+/// (V18).
+#[gpui::test]
+fn the_switcher_tab_keeps_its_toggles_inside_the_window(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, px, size};
+
+    use crate::services::i18n::LOCALE_LOCK;
+    use crate::state::tests::direct_inventory;
+    use crate::test_support::assert_inside;
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    let (_view, cx) = open_device_detail(
+        cx,
+        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
+        openlogi_core::config::Config::ephemeral(),
+    );
+    cx.simulate_resize(size(px(720.), px(800.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let switcher = cx
+        .debug_bounds("detail-navigation-Switcher")
+        .expect("the rail lists the Switcher tab");
+    cx.simulate_click(switcher.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    for (row, control) in [
+        ("mouse-desktop-switcher-shown-row", "mouse-desktop-switcher-shown-row-control"),
+        ("mouse-desktop-switcher-apps-row", "mouse-desktop-switcher-apps-row-control"),
+        ("mouse-animate-desktop-switch-row", "mouse-animate-desktop-switch-row-control"),
+    ] {
+        assert_inside(cx, "detail-tab-body", &[row]);
+        assert_inside(cx, row, &[control]);
+    }
+    assert_inside(cx, "detail-tab-body", &["mouse-desktop-switcher-sizes"]);
+}
