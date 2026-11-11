@@ -17,7 +17,7 @@ use gpui::{
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
     CanvasView, Corners, Freshness, Reading, Rect, TITLE_H, TileStyle, ViewEntry, ViewRow,
-    Visibility, Widget, WidgetView, logical_px,
+    ViewTile, Visibility, Widget, WidgetView, logical_px,
 };
 
 /// Muted hues for the letter a tile falls back to when it has no icon.
@@ -227,9 +227,9 @@ const RING: f32 = 2.0;
 fn bordered<E: Styled>(mut el: E, width: f32, colour: Hsla) -> E {
     let edge = Some(AbsoluteLength::from(px(width)));
     el.style().border_widths = EdgesRefinement {
-        top: edge.clone(),
-        right: edge.clone(),
-        bottom: edge.clone(),
+        top: edge,
+        right: edge,
+        bottom: edge,
         left: edge,
     };
     el.border_color(colour)
@@ -279,6 +279,62 @@ fn tile_frame(p: &Palette, base: Hsla, selected: bool, state: TileState) -> Tile
             highlight: false,
         },
     }
+}
+
+/// The drop shadow of a filled tile and the glow of a selected one, at `s`.
+fn tile_shadows(p: &Palette, frame: &TileFrame, selected: bool, s: f32) -> Vec<BoxShadow> {
+    let mut shadows = Vec::new();
+    if frame.shadow {
+        shadows.push(BoxShadow {
+            color: p.tile_shadow,
+            offset: point(px(0.0), px(2.0 * s)),
+            blur_radius: px(6.0 * s),
+            spread_radius: px(0.0),
+            inset: false,
+        });
+    }
+    if selected {
+        shadows.push(BoxShadow {
+            color: p.glow(),
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(10.0 * s),
+            spread_radius: px(0.0),
+            inset: false,
+        });
+    }
+    shadows
+}
+
+/// The accent ring of a selected tile `w`×`h` with corner `radius`: it sits
+/// outside the border, so it is larger by the ring on each side.
+fn selection_ring(w: f32, h: f32, radius: f32, p: &Palette, s: f32) -> gpui::Div {
+    let ring = div()
+        .absolute()
+        .left(px(-RING * s))
+        .top(px(-RING * s))
+        .w(px(w + 2.0 * RING * s))
+        .h(px(h + 2.0 * RING * s))
+        .rounded(px(radius + RING * s));
+    bordered(ring, RING * s, p.accent)
+}
+
+/// The pill centred on a tile's bottom edge, three points above it, so it
+/// never shares a line with the name.
+fn running_pill(p: &Palette, s: f32) -> gpui::Div {
+    div()
+        .absolute()
+        .bottom(px(3.0 * s))
+        .left_0()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .w(px((10.0 * s).max(2.0)))
+                .h(px((3.0 * s).max(1.0)))
+                .rounded_full()
+                .bg(p.accent),
+        )
 }
 
 /// One tile's face: its icon, or the first letter of its name without one, and
@@ -346,25 +402,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     if let Some((width, colour)) = frame.border {
         root = bordered(root, width * s, colour);
     }
-    let mut shadows = Vec::new();
-    if frame.shadow {
-        shadows.push(BoxShadow {
-            color: p.tile_shadow,
-            offset: point(px(0.0), px(2.0 * s)),
-            blur_radius: px(6.0 * s),
-            spread_radius: px(0.0),
-            inset: false,
-        });
-    }
-    if selected {
-        shadows.push(BoxShadow {
-            color: p.glow(),
-            offset: point(px(0.0), px(0.0)),
-            blur_radius: px(10.0 * s),
-            spread_radius: px(0.0),
-            inset: false,
-        });
-    }
+    let shadows = tile_shadows(&p, &frame, selected, s);
     if !shadows.is_empty() {
         root = root.shadow(shadows);
     }
@@ -380,36 +418,11 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         );
     }
     if selected {
-        // The ring sits outside the border: it is larger by the ring on each side.
-        let ring = div()
-            .absolute()
-            .left(px(-RING * s))
-            .top(px(-RING * s))
-            .w(px(face.w + 2.0 * RING * s))
-            .h(px(face.h + 2.0 * RING * s))
-            .rounded(px(radius + RING * s));
-        root = root.child(bordered(ring, RING * s, p.accent));
+        root = root.child(selection_ring(face.w, face.h, radius, &p, s));
     }
     root = root.child(icon_el);
     if running {
-        // A pill centred on the bottom edge, three points above it, so it never
-        // shares a line with the name.
-        root = root.child(
-            div()
-                .absolute()
-                .bottom(px(3.0 * s))
-                .left_0()
-                .w_full()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px((10.0 * s).max(2.0)))
-                        .h(px((3.0 * s).max(1.0)))
-                        .rounded_full()
-                        .bg(p.accent),
-                ),
-        );
+        root = root.child(running_pill(&p, s));
     }
     if label_shown {
         root = root.child(
@@ -723,18 +736,8 @@ pub fn canvas_card(
                 } else {
                     TileState::Rest
                 };
-            let small = logical_px(tile.rect.h) < 64.0;
-            if selected == Selected::Yes && small && labels {
-                let name = describe(&tile.entry, &view.icons).name;
-                if !name.is_empty() {
-                    chips.push(name_chip_element(
-                        &p,
-                        tile_box(tile.rect),
-                        &name,
-                        (logical_px(view.w), logical_px(view.h)),
-                        scale,
-                    ));
-                }
+            if selected == Selected::Yes {
+                chips.extend(selected_chip(view, tile, &p, scale));
             }
             let face = Face {
                 entry: &tile.entry,
@@ -852,7 +855,7 @@ const CHIP_CHAR_W: f32 = 6.5;
 #[must_use]
 pub fn name_chip_box(tile: LogicalBox, name_chars: usize, card_w: f32, card_h: f32) -> LogicalBox {
     let chip_h = logical_px(TITLE_H);
-    let chars = u16::try_from(name_chars).map_or(f32::from(u16::MAX), f32::from);
+    let chars = f32::from(u16::try_from(name_chars).unwrap_or(u16::MAX));
     let w = (chars * CHIP_CHAR_W + 2.0 * CHIP_PAD).min(card_w.max(0.0));
     let centre = tile.x + tile.w / 2.0;
     let x = (centre - w / 2.0).clamp(0.0, (card_w - w).max(0.0));
@@ -869,6 +872,31 @@ fn tile_box(rect: Rect) -> LogicalBox {
         w: logical_px(rect.w),
         h: logical_px(rect.h),
     }
+}
+
+/// The name chip of `tile` when it is a small tile, its name shown, and the
+/// card shows labels; `None` otherwise.
+fn selected_chip(
+    view: &CanvasView,
+    tile: &ViewTile,
+    p: &Palette,
+    scale: f32,
+) -> Option<AnyElement> {
+    let small = logical_px(tile.rect.h) < 64.0;
+    if !small || view.labels != Visibility::Shown {
+        return None;
+    }
+    let name = describe(&tile.entry, &view.icons).name;
+    if name.is_empty() {
+        return None;
+    }
+    Some(name_chip_element(
+        p,
+        tile_box(tile.rect),
+        &name,
+        (logical_px(view.w), logical_px(view.h)),
+        scale,
+    ))
 }
 
 /// The name of a selected small tile, drawn as a chip under it at `scale`.
