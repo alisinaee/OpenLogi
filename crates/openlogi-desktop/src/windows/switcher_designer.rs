@@ -163,6 +163,9 @@ pub struct SwitcherDesignerView {
     focus: FocusHandle,
     appearance_obs: Option<Subscription>,
     _state_obs: Subscription,
+    /// Drops a drag in progress when the window loses focus, so a release
+    /// elsewhere cannot leave a move armed.
+    _activation_obs: Subscription,
     _poll: Task<()>,
     /// Why the last edit was refused, shown under the stage until it times out
     /// or the next edit succeeds.
@@ -246,6 +249,11 @@ impl SwitcherDesignerView {
             focus: cx.focus_handle(),
             appearance_obs: None,
             _state_obs: state_obs,
+            _activation_obs: cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.cancel_gesture(cx);
+                }
+            }),
             _poll: poll,
             notice: None,
             notice_timer: None,
@@ -595,6 +603,14 @@ pub(super) fn preview_overlay(&self, cx: &App) {
     }
 
     /// Press an app or action in the sidebar. It becomes a drag once the pointer travels.
+    /// Place a library item in the target list, in its first free cell. The
+    /// "+" button and a double-click use this; a click on the item does not.
+    pub(super) fn place_library_item(&mut self, content: TileContent, cx: &mut Context<Self>) {
+        if let Some(list) = self.target_list() {
+            let _ = self.edit(cx, |layout| layout.place_first_free(list, content));
+        }
+    }
+
     pub(super) fn begin_item(
         &mut self,
         content: TileContent,
@@ -810,12 +826,7 @@ pub(super) fn preview_overlay(&self, cx: &App) {
                             self.model.select(Selection::Tile(row, last));
                         }
                     }
-                    (false, _, Some(content)) => {
-                        // A click without travel places the item in the target list.
-                        if let Some(list) = self.target_list() {
-                            let _ = self.edit(cx, |layout| layout.place_first_free(list, content));
-                        }
-                    }
+                    // A click without travel only selects the item; it changes nothing.
                     _ => {}
                 }
             }

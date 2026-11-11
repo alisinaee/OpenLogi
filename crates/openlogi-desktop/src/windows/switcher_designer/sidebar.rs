@@ -26,6 +26,7 @@ use openlogi_core::switcher_layout::{
 use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
 
 use super::model::Selection;
+use super::stage::{PLUS_ICON, lucide};
 use super::{PathChoice, SidebarTab, SwitcherDesignerView};
 use crate::ui::components::control_input;
 use crate::ui::theme::{self, Palette};
@@ -207,6 +208,7 @@ fn action_row(
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let item = entry;
+    let added = item.clone();
     let label = name.to_owned();
     h_flex()
         .id(ElementId::Name(format!("switcher-action-{name}").into()))
@@ -231,6 +233,34 @@ fn action_row(
             )
             .flex_1(),
         )
+        .child(add_button(
+            format!("switcher-action-add-{name}"),
+            TileContent::Action(added),
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// The "+" of a library item: places the item in the target list, the same as
+/// a double-click or a drop onto the canvas. A click on the item itself only
+/// selects it.
+fn add_button(
+    id: String,
+    content: TileContent,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let tip = tr!("switcher_designer.add_item").to_string();
+    Button::new(ElementId::Name(id.into()))
+        .ghost()
+        .small()
+        .w(px(24.0))
+        .h(px(24.0))
+        .px_0()
+        .icon(lucide(PLUS_ICON))
+        .tooltip(tip)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.place_library_item(content.clone(), cx);
+        }))
         .into_any_element()
 }
 
@@ -274,6 +304,7 @@ fn widget_row(
 ) -> AnyElement {
     let name = super::widget_title(&widget);
     let label = name.to_string();
+    let added = widget.clone();
     h_flex()
         .id(ElementId::Name(
             format!("switcher-widget-{position}").into(),
@@ -304,6 +335,11 @@ fn widget_row(
             )
             .flex_1(),
         )
+        .child(add_button(
+            format!("switcher-widget-add-{position}"),
+            TileContent::Widget(added),
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -437,6 +473,7 @@ fn app_row(
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let icon = view.sources.icons.get(id).cloned();
+    let added_id = id.to_owned();
     let face: AnyElement = match icon {
         Some(path) => img(std::path::PathBuf::from(path))
             .w(px(20.0))
@@ -498,6 +535,11 @@ fn app_row(
             )
             .flex_1(),
         )
+        .child(add_button(
+            format!("switcher-app-add-{id}"),
+            TileContent::App(added_id),
+            cx,
+        ))
         .when(placed, |row| {
             row.child(
                 Icon::empty()
