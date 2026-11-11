@@ -796,10 +796,10 @@ impl SwitcherLayout {
             let tiles = self
                 .effective_tiles(row)
                 .iter()
-                .map(|tile| {
-                    let mut tile = tile.clone();
-                    tile.col = shift_col(tile.col, shift);
-                    tile_rect(body, cell, gap, &tile)
+                .map(|source| {
+                    let mut placed = source.clone();
+                    placed.col = shift_col(placed.col, shift);
+                    tile_rect(body, cell, gap, &placed)
                 })
                 .collect();
             rows.push(RowGeometry {
