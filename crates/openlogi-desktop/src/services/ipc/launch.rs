@@ -153,15 +153,10 @@ fn kickstart_registered_agent() -> Kickstart {
     if registration::status() != registration::ServiceStatus::Enabled {
         return Kickstart::Unavailable;
     }
-    let Some(uid) = current_uid() else {
+    let Some(target) = registration::launchd_target() else {
         return Kickstart::Unavailable;
     };
-    let target = format!("gui/{uid}/{}", registration::agent_service_label());
-    match std::process::Command::new("/bin/launchctl")
-        .arg("kickstart")
-        .arg(&target)
-        .output()
-    {
+    match registration::run_launchctl(&["kickstart", target.as_str()]) {
         Ok(out) if out.status.success() => {
             info!(%target, "agent not running — kickstarted the registered service");
             Kickstart::Started
@@ -192,17 +187,6 @@ fn failed_kickstart(code: Option<i32>) -> Kickstart {
     } else {
         Kickstart::Unavailable
     }
-}
-
-/// The current user's uid, read from the home directory's owner: `launchctl`
-/// addresses the per-user launchd domain as `gui/<uid>`, and std exposes no
-/// direct getuid.
-#[cfg(target_os = "macos")]
-fn current_uid() -> Option<u32> {
-    use std::os::unix::fs::MetadataExt as _;
-
-    let home = openlogi_core::paths::home_dir().ok()?;
-    std::fs::metadata(home).ok().map(|meta| meta.uid())
 }
 
 /// Resolve the agent executable relative to the running GUI: a sibling in the

@@ -23,7 +23,7 @@ use macos as platform;
 use unsupported as platform;
 
 #[cfg(target_os = "macos")]
-pub use macos::{agent_service_label, reregister_missing_job};
+pub use macos::{launchd_target, reregister_missing_job, run_launchctl};
 
 /// Where the agent service stands with launchd, mirroring
 /// `SMAppServiceStatus` plus a "not this platform" arm.
