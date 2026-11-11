@@ -112,12 +112,18 @@ pub const SHADOW_MARGIN: u32 = 28;
 /// The Close button of a click-mode card: its inset from the top-right corner
 /// and its side, in logical px. The one owner of its geometry.
 pub const CLOSE_INSET: u32 = 10;
-/// See [`CLOSE_INSET`].
-pub const CLOSE_SIZE: u32 = 26;
+/// The Close button's visible circle, in logical px. See [`CLOSE_INSET`].
+pub const CLOSE_SIZE: u32 = 22;
+/// The glyph inside the Close button's disc, in logical px.
+pub const CLOSE_GLYPH: u32 = 12;
+/// How far the Close button's click target reaches past its circle on each
+/// side, in logical px.
+pub const CLOSE_HIT_SLOP: u32 = 4;
 
 /// Width at the right end of the tab band kept free for the Close button, so
-/// no tab sits under it.
-pub const TAB_TRAILING: u32 = CLOSE_INSET + CLOSE_SIZE;
+/// no tab sits under it. The click target reaches past the circle, so the
+/// band covers that too.
+pub const TAB_TRAILING: u32 = CLOSE_INSET + CLOSE_SIZE + CLOSE_HIT_SLOP;
 
 /// The five grid cell sizes the user picks from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

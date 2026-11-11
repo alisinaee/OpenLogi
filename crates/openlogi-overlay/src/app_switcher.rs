@@ -16,15 +16,16 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollDelta,
     ScrollWheelEvent, SharedString, Size, StatefulInteractiveElement as _, Styled, Window,
-    WindowBackgroundAppearance, WindowHandle, div, hsla,
-    prelude::FluentBuilder as _, px, white,
+    WindowBackgroundAppearance, WindowHandle, div, hsla, svg,
+    prelude::FluentBuilder as _, px,
 };
 use openlogi_core::switcher_layout::{
-    CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Material, Presentation, RowKind, SHADOW_MARGIN,
+    Appearance, CLOSE_GLYPH, CLOSE_HIT_SLOP, CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Material, Presentation, RowKind, SHADOW_MARGIN,
     ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{canvas_card, tile_radius, widget_title_key};
+use openlogi_ui::action_icons::RING_CANCEL_ICON;
 use openlogi_ui::switcher_palette::Palette;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
@@ -77,7 +78,7 @@ impl Render for Panel {
         let mut layers: Vec<AnyElement> = Vec::new();
         if self.view.interactive {
             layers.extend(self.pick_targets(cx));
-            layers.push(close_button(&self.commands));
+            layers.push(close_button(&self.commands, self.scale, &self.view.appearance));
         }
         let full = self.frame != window_size(&self.view, self.scale);
         let commands = self.commands.clone();
@@ -244,22 +245,48 @@ impl Panel {
     }
 }
 
-/// The Close button of a click-mode card, in its top-right corner.
-fn close_button(commands: &UnboundedSender<OverlayCommand>) -> AnyElement {
+/// The Close button of a click-mode card, in its top-right corner: a disc with
+/// an ✕ glyph. Its click target reaches [`CLOSE_HIT_SLOP`] past the disc on
+/// every side. Everything is in card points, so it scales with the card.
+fn close_button(
+    commands: &UnboundedSender<OverlayCommand>,
+    scale: f32,
+    appearance: &Appearance,
+) -> AnyElement {
+    let pal = Palette::of(appearance);
     let commands = commands.clone();
+    let reach = logical_px(CLOSE_HIT_SLOP) * scale;
+    let disc = logical_px(CLOSE_SIZE) * scale;
+    let inset = logical_px(CLOSE_INSET) * scale;
+    let glyph = logical_px(CLOSE_GLYPH) * scale;
     div()
         .absolute()
-        .top(px(logical_px(CLOSE_INSET)))
-        .right(px(logical_px(CLOSE_INSET)))
-        .size(px(logical_px(CLOSE_SIZE)))
+        .top(px(inset - reach))
+        .right(px(inset - reach))
+        .size(px(disc + 2.0 * reach))
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
-        .bg(hsla(0.0, 0.0, 0.0, 0.35))
-        .text_color(white())
         .cursor_pointer()
-        .child("✕")
+        .child(
+            div()
+                .id("switcher-close-disc")
+                .size(px(disc))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(pal.control)
+                .hover(move |style| style.bg(pal.control_hover))
+                .active(move |style| style.bg(pal.control_pressed))
+                .child(
+                    svg()
+                        .path(RING_CANCEL_ICON)
+                        .size(px(glyph))
+                        .flex_none()
+                        .text_color(pal.control_icon),
+                ),
+        )
         .on_mouse_down(MouseButton::Left, move |_, _, _| {
             let _ = commands.send(OverlayCommand::CloseSwitcher);
         })
@@ -565,10 +592,20 @@ mod tests {
         cx: &mut TestAppContext,
         view: CanvasView,
     ) -> (WindowHandle<Panel>, UnboundedReceiver<OverlayCommand>) {
+        open_scaled(cx, view, 1.0)
+    }
+
+    /// [`open`] with the card drawn at `scale`.
+    fn open_scaled(
+        cx: &mut TestAppContext,
+        view: CanvasView,
+        scale: f32,
+    ) -> (WindowHandle<Panel>, UnboundedReceiver<OverlayCommand>) {
         let (commands, received) = mpsc::unbounded_channel();
-        let size = window_size(&view, 1.0);
+        let size = window_size(&view, scale);
         let handle = cx.add_window(move |_, _| {
             let mut panel = panel(view, commands);
+            panel.scale = scale;
             panel.frame = size;
             panel
         });
@@ -619,6 +656,34 @@ mod tests {
         // The button sits 10 px in from the top-right corner and is 26 px wide.
         click(&mut cx, in_window(point(px(width - 23.0), px(23.0))));
         assert!(matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)));
+    }
+
+    /// The Close button's disc centre, in window points at `scale`: the disc
+    /// sits its inset in from the top-right corner of the card, plus the margin.
+    fn close_centre(view: &CanvasView, scale: f32) -> Point<Pixels> {
+        let margin = shadow_margin(view, scale);
+        let inset = logical_px(CLOSE_INSET) * scale;
+        let radius = logical_px(CLOSE_SIZE) * scale / 2.0;
+        let card_w = logical_px(view.w) * scale;
+        point(
+            px(margin + card_w - inset - radius),
+            px(margin + inset + radius),
+        )
+    }
+
+    #[gpui::test]
+    fn the_close_button_hits_at_every_scale(cx: &mut TestAppContext) {
+        for scale in [0.75_f32, 1.0, 1.5] {
+            let view = sample_view(Presentation::Card);
+            let at = close_centre(&view, scale);
+            let (window, mut sent) = open_scaled(cx, view, scale);
+            let mut cx = VisualTestContext::from_window(window.into(), cx);
+            click(&mut cx, at);
+            assert!(
+                matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)),
+                "the Close disc is a target at scale {scale}"
+            );
+        }
     }
 
     #[gpui::test]

@@ -191,11 +191,13 @@ proptest! {
         let names: Vec<String> = (0..pages).map(|i| format!("Page {i}")).collect();
         let view = layout.view_for_designer_page(&SwitcherSources::default(), &names, 0);
         let width = view.w;
+        // The click target: the circle plus its slop on every side.
+        let reach = CLOSE_HIT_SLOP;
         let close = Rect {
-            x: width - CLOSE_INSET - CLOSE_SIZE,
-            y: CLOSE_INSET,
-            w: CLOSE_SIZE,
-            h: CLOSE_SIZE,
+            x: width - CLOSE_INSET - CLOSE_SIZE - reach,
+            y: CLOSE_INSET - reach,
+            w: CLOSE_SIZE + 2 * reach,
+            h: CLOSE_SIZE + 2 * reach,
         };
         for tab in &view.tabs {
             prop_assert!(!overlaps(*tab, close), "tab {tab:?} under the close button {close:?}");

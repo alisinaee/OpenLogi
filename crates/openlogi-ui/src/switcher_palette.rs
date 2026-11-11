@@ -27,6 +27,14 @@ pub struct Palette {
     pub glyph: Hsla,
     /// Red of a bar at its limit, and of a badge.
     pub alert: Hsla,
+    /// The Close button's disc, at rest, on hover and while pressed.
+    pub control: Hsla,
+    /// See [`control`](Self::control).
+    pub control_hover: Hsla,
+    /// See [`control`](Self::control).
+    pub control_pressed: Hsla,
+    /// The Close button's glyph.
+    pub control_icon: Hsla,
     /// How round the card's corners are, relative to the default corners.
     pub radius_scale: f32,
     /// How a tile is drawn.
@@ -164,6 +172,10 @@ impl Palette {
             text,
             glyph: text,
             alert: ALERT,
+            control: hsl(0.0, 0.0, 0.0, 0.35),
+            control_hover: hsl(0.0, 0.0, 0.0, 0.5),
+            control_pressed: hsl(0.0, 0.0, 0.0, 0.65),
+            control_icon: hsl(0.0, 0.0, 1.0, 1.0),
             radius_scale: radius_scale(appearance.corners),
             tile_style: appearance.tiles,
             tile_pad: openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad
