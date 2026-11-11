@@ -618,7 +618,7 @@ impl Render for SettingsView {
                 self.momentum_panel.clone(),
                 self.registration_status,
             ))
-            .page(wheel_playground::wheel_playground_page(
+            .when(cfg!(debug_assertions), |settings| settings.page(wheel_playground::wheel_playground_page(
                 self.wheel_surface.clone(),
                 (
                     self.vertical_scroll_sensitivity.slider().clone(),
@@ -630,7 +630,7 @@ impl Render for SettingsView {
                 ),
                 self.wheel_easing_select.clone(),
                 self.momentum_panel.clone(),
-            ))
+            )))
             .page(updates::updates_page(self.updater.clone()));
         // Registered only where grants exist to manage — see the `mod
         // permissions` cfg for why Windows skips it.

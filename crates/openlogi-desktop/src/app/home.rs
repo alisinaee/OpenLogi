@@ -82,9 +82,10 @@ pub(super) fn home_header(cx: &mut Context<AppView>) -> impl IntoElement {
                 ),
         )
         .child(views::device_view_switcher(current_mode, view))
-        .child(flow_button())
-        .child(settings_button())
-        .child(add_device_button())
+        // Header buttons keep their width; the title beside them gives way.
+        .child(div().flex_none().child(flow_button()))
+        .child(div().flex_none().child(settings_button()))
+        .child(div().flex_none().child(add_device_button()))
 }
 
 /// Opacity the lighting colour is painted at over the device image, in both the
