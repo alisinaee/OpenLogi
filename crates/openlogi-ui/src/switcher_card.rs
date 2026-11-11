@@ -333,13 +333,39 @@ pub const fn widget_title_key(widget: &Widget) -> Option<&'static str> {
 }
 
 
-/// Whether a bar at `percent` is past its warning level for `widget`: 90 or
-/// above for a load, 15 or below for a battery.
-fn bar_is_alert(widget: &Widget, percent: u8) -> bool {
+/// How a bar at `percent` is drawn for `widget`: accent while it is fine, amber
+/// as it nears its limit, red at the limit. A load turns amber at 75 and red at
+/// 90; a battery turns amber at 30 and red at 15 and below.
+fn bar_tone(widget: &Widget, percent: u8) -> BarTone {
     match widget {
-        Widget::DeviceBattery => percent <= 15,
-        _ => percent >= 90,
+        Widget::DeviceBattery => match percent {
+            0..=15 => BarTone::Alert,
+            16..=30 => BarTone::Warning,
+            _ => BarTone::Accent,
+        },
+        _ => match percent {
+            90.. => BarTone::Alert,
+            75..=89 => BarTone::Warning,
+            _ => BarTone::Accent,
+        },
     }
+}
+
+/// The colour a bar of `tone` is drawn in.
+const fn bar_colour(p: &Palette, tone: BarTone) -> Hsla {
+    match tone {
+        BarTone::Accent => p.accent,
+        BarTone::Warning => p.warning,
+        BarTone::Alert => p.alert,
+    }
+}
+
+/// How a bar's level reads: see [`bar_tone`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarTone {
+    Accent,
+    Warning,
+    Alert,
 }
 
 /// The primary text a reading draws: its value, `…` while waiting, and nothing
@@ -448,11 +474,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     match (view.reading.percent, view.reading.freshness) {
         (Some(percent), Freshness::Fresh) => {
             let percent = percent.min(100);
-            let color = if bar_is_alert(&view.widget, percent) {
-                p.alert
-            } else {
-                p.accent
-            };
+            let color = bar_colour(&p, bar_tone(&view.widget, percent));
             let bar_w = (face.w - 2.0 * pad).max(0.0);
             root = root.child(
                 div()
@@ -658,11 +680,21 @@ mod tests {
 
     #[test]
     fn bars_alert_at_ninety_and_a_battery_at_fifteen() {
-        assert!(bar_is_alert(&Widget::Cpu, 90));
-        assert!(!bar_is_alert(&Widget::Cpu, 89));
-        assert!(bar_is_alert(&Widget::DeviceBattery, 15));
-        assert!(!bar_is_alert(&Widget::DeviceBattery, 16));
-        assert!(!bar_is_alert(&Widget::DeviceBattery, 95));
+        assert_eq!(bar_tone(&Widget::Cpu, 90), BarTone::Alert);
+        assert_eq!(bar_tone(&Widget::Cpu, 89), BarTone::Warning);
+        assert_eq!(bar_tone(&Widget::DeviceBattery, 15), BarTone::Alert);
+        assert_eq!(bar_tone(&Widget::DeviceBattery, 16), BarTone::Warning);
+        assert_eq!(bar_tone(&Widget::DeviceBattery, 30), BarTone::Warning);
+        assert_eq!(bar_tone(&Widget::DeviceBattery, 31), BarTone::Accent);
+        assert_eq!(bar_tone(&Widget::DeviceBattery, 95), BarTone::Accent);
+    }
+
+    #[test]
+    fn memory_at_seventy_one_percent_is_not_red() {
+        // The owner saw a red memory bar at 71 %. The load rule is red from 90.
+        assert_eq!(bar_tone(&Widget::Memory, 71), BarTone::Accent);
+        assert_eq!(bar_tone(&Widget::Memory, 75), BarTone::Warning);
+        assert_eq!(bar_tone(&Widget::Memory, 90), BarTone::Alert);
     }
 
     #[test]

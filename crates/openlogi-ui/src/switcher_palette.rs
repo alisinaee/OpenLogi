@@ -27,6 +27,8 @@ pub struct Palette {
     pub glyph: Hsla,
     /// Red of a bar at its limit, and of a badge.
     pub alert: Hsla,
+    /// Amber of a bar that is nearing its limit.
+    pub warning: Hsla,
     /// The Close button's disc, at rest, on hover and while pressed.
     pub control: Hsla,
     /// See [`control`](Self::control).
@@ -144,6 +146,7 @@ const fn radius_scale(corners: Corners) -> f32 {
 const ACTION: Hsla = hsl(150.0 / 360.0, 0.10, 0.19, 1.0);
 /// Red of a bar at its limit, and of a badge.
 const ALERT: Hsla = hsl(0.0, 0.78, 0.52, 1.0);
+const WARNING: Hsla = hsl(38.0 / 360.0, 0.92, 0.52, 1.0);
 
 impl Palette {
     /// The palette `appearance` gives. The default appearance gives the colours
@@ -172,6 +175,7 @@ impl Palette {
             text,
             glyph: text,
             alert: ALERT,
+            warning: WARNING,
             control: hsl(0.0, 0.0, 0.0, 0.35),
             control_hover: hsl(0.0, 0.0, 0.0, 0.5),
             control_pressed: hsl(0.0, 0.0, 0.0, 0.65),
