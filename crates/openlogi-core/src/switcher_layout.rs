@@ -114,6 +114,17 @@ pub const SHADOW_MARGIN: u32 = 28;
 pub const CLOSE_INSET: u32 = 10;
 /// The Close button's visible circle, in logical px. See [`CLOSE_INSET`].
 pub const CLOSE_SIZE: u32 = 22;
+/// The top band of a canvas: the page tabs, and the Close button of a
+/// click-mode canvas. Rows sit below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Header {
+    /// No band unless the canvas has more than one page.
+    #[default]
+    None,
+    /// A band even with one page: the canvas shows a Close button.
+    Band,
+}
+
 /// The glyph inside the Close button's disc, in logical px.
 pub const CLOSE_GLYPH: u32 = 12;
 /// How far the Close button's click target reaches past its circle on each
@@ -775,13 +786,21 @@ impl SwitcherLayout {
     /// and every row sits below it.
     #[must_use]
     pub fn geometry_paged(&self, filter: RowFilter, pages: usize) -> Geometry {
+        self.geometry_with(filter, pages, Header::None)
+    }
+
+    /// Like [`geometry_paged`](Self::geometry_paged) with the top band decided by
+    /// `header`: the band is there with more than one page, or when `header` asks.
+    #[must_use]
+    pub fn geometry_with(&self, filter: RowFilter, pages: usize, header: Header) -> Geometry {
         let cell = self.cell.px();
         let gap = self.cell.gap();
         let body_w = span(u32::from(self.columns), cell, gap);
         let metrics = Metrics::of(self.density);
         let mut y = metrics.pad;
         let tabs = tab_rects(body_w, pages, metrics.pad);
-        if !tabs.is_empty() {
+        let band = header == Header::Band || !tabs.is_empty();
+        if band {
             y += TAB_BAND_H;
         }
         let mut rows = Vec::new();
@@ -821,7 +840,7 @@ impl SwitcherLayout {
             y += body_h + metrics.row_gap;
         }
         let h = if rows.is_empty() {
-            metrics.pad * 2 + if tabs.is_empty() { 0 } else { TITLE_H }
+            metrics.pad * 2 + if band { TITLE_H } else { 0 }
         } else {
             y.saturating_sub(metrics.row_gap) + metrics.pad
         };

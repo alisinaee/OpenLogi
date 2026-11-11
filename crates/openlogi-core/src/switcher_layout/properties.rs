@@ -205,6 +205,26 @@ proptest! {
     }
 
     #[test]
+    fn a_pinned_single_page_keeps_its_tiles_below_the_close_button(layout in arb_layout()) {
+        // A click-mode canvas with one page: its band holds the Close button,
+        // so no tile may sit under it and every row starts below the band.
+        let view = layout.view_page_with_header(&SwitcherSources::default(), &[], 0, Header::Band);
+        let reach = CLOSE_HIT_SLOP;
+        let close = Rect {
+            x: view.w - CLOSE_INSET - CLOSE_SIZE - reach,
+            y: CLOSE_INSET - reach,
+            w: CLOSE_SIZE + 2 * reach,
+            h: CLOSE_SIZE + 2 * reach,
+        };
+        for row in &view.rows {
+            prop_assert!(row.body.y >= TAB_BAND_H, "row {} starts above the band", row.id);
+            for tile in &row.tiles {
+                prop_assert!(!overlaps(tile.rect, close), "tile {:?} under the close button {close:?}", tile.rect);
+            }
+        }
+    }
+
+    #[test]
     fn selection_stays_on_a_tile_under_any_motion(
         layout in arb_layout(),
         moves in prop::collection::vec((-400i16..400, -400i16..400), 0..40),

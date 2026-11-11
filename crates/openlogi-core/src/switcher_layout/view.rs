@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Appearance, CellSize, FullScale, Presentation, Reading, Rect, Row, RowFilter, RowKind, StartOn, SwitcherLayout,
-    TileContent, Visibility, Widget, WidgetView, WindowsMode, logical_px,
+    Appearance, CellSize, FullScale, Header, Presentation, Reading, Rect, Row, RowFilter, RowKind, StartOn,
+    SwitcherLayout, TileContent, Visibility, Widget, WidgetView, WindowsMode, logical_px,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -349,11 +349,25 @@ impl SwitcherLayout {
     /// plain single-page view.
     #[must_use]
     pub fn view_page(&self, sources: &SwitcherSources, pages: &[String], page: u8) -> CanvasView {
+        self.view_page_with_header(sources, pages, page, Header::None)
+    }
+
+    /// [`view_page`](Self::view_page) with the top band decided by `header`. A
+    /// click-mode canvas asks for [`Header::Band`] so its Close button has room.
+    #[must_use]
+    pub fn view_page_with_header(
+        &self,
+        sources: &SwitcherSources,
+        pages: &[String],
+        page: u8,
+        header: Header,
+    ) -> CanvasView {
         self.for_context(sources.frontmost.as_deref()).build(
             sources,
             ViewScope::Overlay,
             pages,
             page,
+            header,
         )
     }
 
@@ -383,7 +397,7 @@ impl SwitcherLayout {
         pages: &[String],
         page: u8,
     ) -> CanvasView {
-        self.build(sources, ViewScope::Designer, pages, page)
+        self.build(sources, ViewScope::Designer, pages, page, Header::None)
     }
 
     fn build(
@@ -392,8 +406,9 @@ impl SwitcherLayout {
         scope: ViewScope,
         pages: &[String],
         page: u8,
+        header: Header,
     ) -> CanvasView {
-        let geometry = self.geometry_paged(scope.rows(), pages.len());
+        let geometry = self.geometry_with(scope.rows(), pages.len(), header);
         let laid_out = self
             .rows
             .iter()

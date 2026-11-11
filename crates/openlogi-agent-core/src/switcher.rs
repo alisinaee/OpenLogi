@@ -10,7 +10,7 @@ use std::sync::{Arc, PoisonError};
 
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::switcher_layout::{
-    CanvasView, CellSize, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent,
+    CanvasView, CellSize, Header, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent,
     ViewEntry, Visibility, Widget, common_frame,
 };
 use openlogi_core::brand::is_openlogi_foreground_id;
@@ -52,6 +52,13 @@ pub trait SwitcherPort: Send + Sync {
     /// Like [`snapshot`](Self::snapshot) for the page at index `page`, the
     /// first page being 0. A page that does not exist gives the first.
     fn snapshot_page(&self, page: u8) -> CanvasView;
+
+    /// The canvas a click-mode switcher shows on page `page`: like
+    /// [`snapshot_page`](Self::snapshot_page), with the band that holds its
+    /// Close button. Ports without a click mode show the plain page.
+    fn snapshot_pinned_page(&self, page: u8) -> CanvasView {
+        self.snapshot_page(page)
+    }
 
     /// Show `view` as the open switcher, replacing the one on show.
     fn show(&self, view: &CanvasView);
@@ -209,6 +216,47 @@ impl ObservableSwitcher {
 }
 
 impl ObservableSwitcher {
+    /// The canvas of page `page` with `header` decided, in the common frame of
+    /// every page of the switcher.
+    fn page_view(&self, page: u8, header: Header) -> CanvasView {
+        let (layouts, names, page, appearance) = self.observable.read_switcher(|inputs| {
+            // A page that does not exist is the first.
+            let page = usize::from(page).min(inputs.pages.len());
+            let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
+                .chain(inputs.pages.iter().map(|page| page.layout.clone()))
+                .collect();
+            let names: Vec<String> = std::iter::once(String::new())
+                .chain(inputs.pages.iter().map(|page| page.name.clone()))
+                .collect();
+            (
+                layouts,
+                names,
+                u8::try_from(page).unwrap_or_default(),
+                inputs.appearance.clone(),
+            )
+        });
+        // Every page is drawn in the same frame, so the window keeps one size
+        // while the pages change. The geometry takes the density from the
+        // appearance, which the stored layout does not hold.
+        let sources = self.sources(&[]);
+        let mut views: Vec<CanvasView> = layouts
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut layout)| {
+                layout.density = appearance.density;
+                let index = u8::try_from(index).unwrap_or(u8::MAX);
+                layout.view_page_with_header(&sources, &names, index, header)
+            })
+            .collect();
+        let (w, h) = common_frame(&views);
+        let mut view = views.swap_remove(usize::from(page));
+        view.fit_into(w, h);
+        view.appearance = appearance;
+        view
+    }
+}
+
+impl ObservableSwitcher {
     /// Post the canvas of `showing` again with the latest readings, when that
     /// showing is still the one on show and a reading changed. The check and
     /// the post happen under the `shown_canvas` lock, so a sampler of an older
@@ -290,40 +338,11 @@ impl SwitcherPort for ObservableSwitcher {
     }
 
     fn snapshot_page(&self, page: u8) -> CanvasView {
-        let (layouts, names, page, appearance) = self.observable.read_switcher(|inputs| {
-            // A page that does not exist is the first.
-            let page = usize::from(page).min(inputs.pages.len());
-            let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
-                .chain(inputs.pages.iter().map(|page| page.layout.clone()))
-                .collect();
-            let names: Vec<String> = std::iter::once(String::new())
-                .chain(inputs.pages.iter().map(|page| page.name.clone()))
-                .collect();
-            (
-                layouts,
-                names,
-                u8::try_from(page).unwrap_or_default(),
-                inputs.appearance.clone(),
-            )
-        });
-        // Every page is drawn in the same frame, so the window keeps one size
-        // while the pages change. The geometry takes the density from the
-        // appearance, which the stored layout does not hold.
-        let sources = self.sources(&[]);
-        let mut views: Vec<CanvasView> = layouts
-            .into_iter()
-            .enumerate()
-            .map(|(index, mut layout)| {
-                layout.density = appearance.density;
-                let index = u8::try_from(index).unwrap_or(u8::MAX);
-                layout.view_page(&sources, &names, index)
-            })
-            .collect();
-        let (w, h) = common_frame(&views);
-        let mut view = views.swap_remove(usize::from(page));
-        view.fit_into(w, h);
-        view.appearance = appearance;
-        view
+        self.page_view(page, Header::None)
+    }
+
+    fn snapshot_pinned_page(&self, page: u8) -> CanvasView {
+        self.page_view(page, Header::Band)
     }
 
     fn show(&self, view: &CanvasView) {
@@ -397,7 +416,7 @@ impl SwitcherPort for ObservableSwitcher {
             self.hide();
             return;
         }
-        let mut view = self.snapshot();
+        let mut view = self.snapshot_pinned_page(0);
         view.interactive = true;
         *pinned = Some(view.clone());
         drop(pinned);
@@ -426,7 +445,7 @@ impl SwitcherPort for ObservableSwitcher {
             .pinned_canvas()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let mut view = self.snapshot_page(page);
+        let mut view = self.snapshot_pinned_page(page);
         view.interactive = true;
         *pinned = Some(view.clone());
         drop(pinned);
