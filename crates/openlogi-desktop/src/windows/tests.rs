@@ -135,6 +135,21 @@ fn the_window_centres_in_a_work_area_that_does_not_start_at_the_origin() {
 }
 
 #[test]
+fn a_window_opened_beside_a_parent_on_a_display_with_a_negative_origin_stays_on_it() {
+    // PA248QV: a portrait 1200×1920 panel above and to the right of the main
+    // display, so its origin has a negative y.
+    let area = work_area(1512., -1435., 1200., 1920.);
+    for preferred in [PREFERRED_SIZE, SETTINGS] {
+        let fit = WindowFit::within(area, preferred, preferred);
+        assert_eq!(fit.bounds.center(), area.center());
+        assert!(
+            frame_on_screen(&fit, area),
+            "{fit:?} leaves the frame off-screen in {area:?}"
+        );
+    }
+}
+
+#[test]
 fn an_aux_window_keeps_its_floor_unless_the_work_area_cannot_hold_it() {
     let roomy = WindowFit::within(full_hd(), SETTINGS, SETTINGS);
     assert_eq!(roomy.bounds.size, SETTINGS);

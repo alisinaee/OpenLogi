@@ -26,10 +26,11 @@ mod tests;
 
 use crate::ui::theme::Typography as _;
 use gpui::{
-    App, AppContext as _, Bounds, Context, Decorations, Global, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Size, Styled as _, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, Global, IntoElement,
+    ParentElement as _, Pixels, Point, PlatformDisplay, Render, SharedString, Size, Styled as _,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, px,
 };
+use std::rc::Rc;
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use openlogi_core::brand::APP_ID;
 use tracing::warn;
@@ -210,6 +211,25 @@ pub trait AuxWindow: Render + Sized {
     fn set_appearance_obs(&mut self, sub: Subscription);
 }
 
+/// The display a new auxiliary window opens on: the one holding the frontmost
+/// OpenLogi window, else the main window's, else the primary display. A window
+/// opened from the Stage-Manager side strip or another display lands beside its
+/// parent instead of on the primary one.
+fn display_for_new_window(cx: &mut App) -> Option<Rc<dyn PlatformDisplay>> {
+    let active = cx.active_window();
+    let main = cx.default_global::<WindowRegistry>().main;
+    let display_of = |handle: AnyWindowHandle, cx: &mut App| {
+        handle
+            .update(cx, |_, window, cx| window.display(cx))
+            .ok()
+            .flatten()
+    };
+    active
+        .and_then(|handle| display_of(handle, cx))
+        .or_else(|| main.and_then(|handle| display_of(handle.into(), cx)))
+        .or_else(|| cx.primary_display())
+}
+
 /// Focus the window stored in `slot` if it's still open, otherwise open a new
 /// one and record its handle.
 ///
@@ -243,7 +263,10 @@ pub fn open_or_focus<V: AuxWindow + 'static>(
     // the floor too, the way the main window sets one in `main_window` — below
     // it rows clip their trailing controls. Only a work area too small to hold
     // `size` lowers it.
-    let fit = WindowFit::on_primary_display(size, size, cx);
+    let fit = match display_for_new_window(cx) {
+        Some(display) => WindowFit::within(display.visible_bounds(), size, size),
+        None => WindowFit::on_primary_display(size, size, cx),
+    };
     let options = WindowOptions {
         // Same identity as the main window (see `main_window`): a Wayland
         // app_id that doesn't match the desktop file's `StartupWMClass` leaves
