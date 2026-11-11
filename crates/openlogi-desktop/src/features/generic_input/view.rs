@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString,
     Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{Disableable as _, h_flex, input::InputState, switch::Switch, v_flex};
@@ -490,23 +491,35 @@ impl Render for GenericInputView {
     }
 }
 
+/// Height of the "Any mouse" strip under the device gallery.
+const ENTRY_H: f32 = 64.;
+
 /// The "Any mouse" row under the device gallery: what the page is, and a button
-/// that opens it.
+/// that opens it. A fixed-height card strip; the caller pins it with `flex_none`.
 pub(crate) fn entry(cx: &App) -> impl IntoElement {
     let pal = theme::palette(cx);
     h_flex()
+        .debug_selector(|| "home-any-mouse-entry".into())
         .w_full()
+        .h(px(ENTRY_H))
+        .items_center()
         .gap_3()
-        .p_3()
+        .px_4()
+        .rounded(pal.card_radius)
+        .border_1()
+        .border_color(pal.border)
+        .bg(pal.panel)
         .child(
             v_flex()
                 .flex_1()
+                .min_w_0()
                 .gap_0p5()
-                .child(div().text_body().child(tr!("generic_input.entry")))
+                .child(div().text_body().truncate().child(tr!("generic_input.entry")))
                 .child(
                     div()
                         .text_color(pal.text_muted)
                         .text_caption()
+                        .truncate()
                         .child(tr!("generic_input.entry_hint")),
                 ),
         )

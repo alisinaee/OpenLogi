@@ -115,11 +115,23 @@ pub(in crate::app) fn device_gallery(window: &Window, cx: &mut Context<AppView>)
         DeviceViewMode::List => device_list(cx).into_any_element(),
         DeviceViewMode::Carousel => device_carousel(cx).into_any_element(),
     };
-    // The "Any mouse" entry sits below the real devices, never among them.
-    gpui::div()
+    // The "Any mouse" entry sits below the real devices, never among them. The
+    // wrapper must be a flex column: the gallery's `flex_1` sizes against it,
+    // and a plain block here left the gallery with no height of its own. The
+    // entry keeps its fixed height (`flex_none`) and the gallery takes the rest.
+    v_flex()
+        .flex_1()
         .w_full()
+        .min_h_0()
         .child(gallery)
-        .child(crate::features::generic_input::view::entry(cx))
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .px(GALLERY_PAD)
+                .pb_3()
+                .child(crate::features::generic_input::view::entry(cx)),
+        )
         .into_any_element()
 }
 
