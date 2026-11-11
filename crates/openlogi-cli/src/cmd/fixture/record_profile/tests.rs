@@ -466,6 +466,9 @@ impl Agent for TestAgent {
     async fn switcher_page(self, _: TarpcContext, _page: u8) {
         unreachable!("profile capture must never change the switcher page")
     }
+    async fn switcher_preview(self, _: TarpcContext, _page: u32) {
+        unreachable!("profile capture must never open the switcher")
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,

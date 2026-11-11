@@ -16,6 +16,7 @@ mod input_monitoring;
 pub mod light;
 pub mod list;
 pub mod snapshot;
+pub mod switcher;
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -45,6 +46,8 @@ pub enum Command {
     /// Inspect and control standalone Logitech lights.
     #[command(subcommand)]
     Light(light::LightCmd),
+    /// Open or close the app switcher canvas without a mouse button.
+    Switcher(switcher::SwitcherArgs),
 }
 
 impl Command {
@@ -68,6 +71,7 @@ impl Command {
             Self::Diag(cmd) => cmd.run().await?,
             Self::Fixture(cmd) => cmd.run().await?,
             Self::Light(cmd) => cmd.run().await?,
+            Self::Switcher(args) => switcher::run(args).await?,
         }
         Ok(ExitCode::SUCCESS)
     }
