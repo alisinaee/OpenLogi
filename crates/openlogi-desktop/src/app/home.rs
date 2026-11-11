@@ -449,14 +449,21 @@ pub(super) fn device_menu(
 /// on right-click.
 pub(super) fn device_menu_button(record: &DeviceRecord, pal: Palette) -> impl IntoElement {
     let label = tr!("device.more_actions_for", name => record.display_name.clone());
-    Button::new((ElementId::from("device-menu"), record.record_key()))
-        .ghost()
-        .small()
-        .text_color(pal.text_muted)
-        .icon(IconName::Ellipsis)
-        .accessibility_label(label.clone())
-        .tooltip(label)
-        .dropdown_menu_with_anchor(Anchor::TopRight, device_menu(record))
+    div()
+        .id((ElementId::from("device-menu-slot"), record.record_key()))
+        .debug_selector(|| "device-menu-button".into())
+        // The card opens its device on click; the menu button must not reach it.
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(
+            Button::new((ElementId::from("device-menu"), record.record_key()))
+                .ghost()
+                .small()
+                .text_color(pal.text_muted)
+                .icon(IconName::Ellipsis)
+                .accessibility_label(label.clone())
+                .tooltip(label)
+                .dropdown_menu_with_anchor(Anchor::TopRight, device_menu(record)),
+        )
 }
 
 /// Confirm before forgetting a device: the record, its custom name, and its

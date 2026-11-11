@@ -2106,3 +2106,60 @@ fn the_switcher_tab_keeps_its_toggles_inside_the_window(cx: &mut gpui::TestAppCo
     }
     assert_inside(cx, "detail-tab-body", &["mouse-desktop-switcher-sizes"]);
 }
+
+/// Clicking a grid card's "More actions" button opens its menu and stays on the
+/// Home grid. The card itself opens the device, so the button's click must not
+/// reach the card (V4).
+#[gpui::test]
+fn the_grid_card_menu_button_opens_its_menu_and_stays_on_home(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, Modifiers, px, size};
+    use gpui_component::Root;
+
+    use super::AppView;
+    use crate::services::{assets::AssetResolver, i18n::LOCALE_LOCK};
+    use crate::state::tests::direct_inventory;
+    use crate::state::{AgentLink, AppState, Sources};
+    use crate::test_support::assert_inside;
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    cx.update(gpui_component::init);
+    cx.update(|cx| {
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let resolver = AssetResolver::new();
+        let inventories = [direct_inventory([0xa3, 0x93, 0xca, 0x01])];
+        let state = cx.new(|_| {
+            let mut state = AppState::new(Sources {
+                inventories: &inventories,
+                ..Sources::in_memory(
+                    openlogi_core::config::Config::ephemeral(),
+                    &resolver,
+                    commands,
+                )
+            });
+            let _ = state.set_agent_link(AgentLink::Ready(status_with(
+                openlogi_ipc::SecureInput::Off,
+            )));
+            state
+        });
+        AppState::set_global(state, cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| AppView::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_inside(cx, "home-grid-card-0", &["device-menu-button"]);
+
+    let button = cx
+        .debug_bounds("device-menu-button")
+        .expect("the card shows its menu button");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert!(
+        cx.debug_bounds("home-grid-card-0").is_some(),
+        "the click on the menu button opened the device instead of its menu"
+    );
+}
