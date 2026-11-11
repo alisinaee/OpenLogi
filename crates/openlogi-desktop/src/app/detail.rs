@@ -1185,6 +1185,7 @@ fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoEleme
             h_flex()
                 .gap_2()
                 .pt_1()
+                .debug_selector(|| "device-configuration-actions".into())
                 .child(sidebar_action(
                     "right-panel-settings",
                     IconName::Settings,
@@ -1199,11 +1200,13 @@ fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoEleme
                 )),
         );
 
-    PanelCard::new(
-        tr!("device.configuration"),
-        Icon::new(IconName::Folder),
-        content,
-    )
+    gpui::div()
+        .debug_selector(|| "device-configuration-card".into())
+        .child(PanelCard::new(
+            tr!("device.configuration"),
+            Icon::new(IconName::Folder),
+            content,
+        ))
 }
 
 /// "Manage this device": the device-wide switch, labelled On/Off like every

@@ -2227,3 +2227,40 @@ fn the_device_carousel_arrows_move_the_selection(cx: &mut gpui::TestAppContext) 
     click_arrow(cx, "carousel-previous");
     assert_eq!(selected(cx), first, "Previous returns to the first device");
 }
+
+/// The Device tab's configuration card keeps its buttons clear of the card's
+/// bottom edge: the Settings and Config folder buttons sit at least the card's
+/// padding above it (V14).
+#[gpui::test]
+fn the_device_configuration_buttons_keep_the_card_padding(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, px, size};
+
+    use crate::services::i18n::LOCALE_LOCK;
+    use crate::state::tests::direct_inventory;
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    let (_view, cx) = open_device_detail(
+        cx,
+        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
+        openlogi_core::config::Config::ephemeral(),
+    );
+    cx.simulate_resize(size(px(1000.), px(640.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let device = cx
+        .debug_bounds("detail-navigation-Device")
+        .expect("the rail lists the Device tab");
+    cx.simulate_click(device.center(), Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let card = cx
+        .debug_bounds("device-configuration-card")
+        .expect("the Device tab shows its configuration card");
+    let actions = cx
+        .debug_bounds("device-configuration-actions")
+        .expect("the card offers its Settings and Config folder buttons");
+    assert!(
+        card.bottom() - actions.bottom() >= px(12.),
+        "the buttons {actions:?} sit on the card bottom {card:?}"
+    );
+}
