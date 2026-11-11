@@ -98,6 +98,7 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
                 h: 1,
                 content: TileContent::Slot,
                 locked: false,
+                look: TileLook::default(),
             }],
             locked: false,
             windows: WindowsMode::PerApp,
@@ -128,6 +129,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             h: 1,
             content: TileContent::Slot,
             locked: false,
+            look: TileLook::default(),
         },
         Tile {
             col: 0,
@@ -136,6 +138,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             h: 1,
             content: TileContent::Slot,
             locked: false,
+            look: TileLook::default(),
         },
     ];
     let view = layout.view(&sources_with_windows(&["com.a", "com.b", "com.c"]));
@@ -384,6 +387,31 @@ fn when_empty_keep_survives_a_toml_round_trip_and_hide_is_not_written() {
         1,
         "only the Keep row writes its setting: {text}"
     );
+}
+
+#[test]
+fn a_tile_look_is_stored_only_when_set_and_survives_a_round_trip() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout.place(2, (0, 0), (2, 1), app("com.a")).expect("fits");
+    let plain = toml::to_string(&layout).expect("serialize");
+    assert!(!plain.contains("look"), "an inheriting tile writes no look: {plain}");
+
+    let look = TileLook {
+        tint: Some(Accent::Custom(Rgb { r: 12, g: 200, b: 99 })),
+        style: Some(TileStyle::Outlined),
+    };
+    layout.set_tile_look(2, 0, look).expect("the tile exists");
+    let text = toml::to_string(&layout).expect("serialize");
+    let back: SwitcherLayout = toml::from_str(&text).expect("parse");
+    assert_eq!(back.rows[1].tiles[0].look, look);
+    assert_eq!(back, layout);
+}
+
+#[test]
+fn set_tile_look_refuses_a_tile_that_is_not_there() {
+    let mut layout = SwitcherLayout::default_layout();
+    assert!(layout.set_tile_look(2, 99, TileLook::default()).is_err());
+    assert!(layout.set_tile_look(999, 0, TileLook::default()).is_err());
 }
 
 #[test]
@@ -731,6 +759,7 @@ fn widgets_belong_in_list_rows_only() {
         h: 1,
         content: TileContent::Widget(Widget::Cpu),
         locked: false,
+        look: TileLook::default(),
     });
     assert_eq!(layout.validate(), Err(LayoutError::ItemInAutomaticRow));
 }
@@ -751,6 +780,7 @@ fn a_script_widget_needs_a_command_and_a_sane_interval() {
                 on_choose: String::new(),
             })),
             locked: false,
+            look: TileLook::default(),
         });
         layout.validate()
     };
@@ -1078,6 +1108,7 @@ fn wide_tile(col: u8, w: u8) -> Tile {
         h: 1,
         content: TileContent::App("a".to_owned()),
         locked: false,
+        look: TileLook::default(),
     }
 }
 

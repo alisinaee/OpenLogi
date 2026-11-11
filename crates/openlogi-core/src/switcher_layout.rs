@@ -298,6 +298,30 @@ pub struct Tile {
     /// A locked tile never moves, resizes or goes away until it is unlocked.
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
+    /// This tile's own colour and style, over the switcher-wide look. Appended
+    /// last, so older files load with every tile inheriting.
+    #[serde(default, skip_serializing_if = "TileLook::is_default")]
+    pub look: TileLook,
+}
+
+/// Per-tile overrides of the switcher-wide look. `None` inherits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TileLook {
+    /// The colour the tile's fill and selection ring take, in place of the
+    /// switcher's accent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<Accent>,
+    /// How the tile is drawn, in place of the switcher's tile style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<TileStyle>,
+}
+
+impl TileLook {
+    /// Whether this inherits everything, which is not written to the file.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        self.tint.is_none() && self.style.is_none()
+    }
 }
 
 /// Serde helper: omit a `false` flag from the stored config.
@@ -900,6 +924,7 @@ impl SwitcherLayout {
                             h: 1,
                             content: TileContent::Slot,
                             locked: false,
+                            look: TileLook::default(),
                         });
                     }
                 }
@@ -1074,6 +1099,7 @@ impl SwitcherLayout {
                         h: 1,
                         content: TileContent::App(id.clone()),
                         locked: false,
+                        look: TileLook::default(),
                     })
                 })
                 .collect();

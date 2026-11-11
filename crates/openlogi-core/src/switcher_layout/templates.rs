@@ -1,6 +1,7 @@
 //! Ready-made layouts the designer can load.
 
 use super::{
+    TileLook,
     CellSize, ClockStyle, Presentation, Row, RowKind, SwitcherLayout, Tile, TileContent,
     Visibility, Widget,
 };
@@ -78,6 +79,7 @@ fn status_row() -> Row {
         h: 2,
         content: TileContent::Widget(widget),
         locked: false,
+        look: TileLook::default(),
     })
     .collect();
     row

@@ -2,6 +2,7 @@
 //! then replaces the layout, so a rejected edit changes nothing.
 
 use super::{
+    TileLook,
     CellSize, Fill, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership, Presentation, Row,
     RowKind, SwitcherLayout, Tile, TileContent, Visibility, tiles_overlap,
 };
@@ -244,6 +245,7 @@ impl SwitcherLayout {
                 h,
                 content,
                 locked: false,
+                look: TileLook::default(),
             });
             Ok(())
         })
@@ -276,6 +278,7 @@ impl SwitcherLayout {
                         h,
                         content: TileContent::Slot,
                         locked: false,
+                        look: TileLook::default(),
                     };
                     u32::from(col) + u32::from(w) <= u32::from(columns)
                         && line + h <= lines
@@ -290,6 +293,7 @@ impl SwitcherLayout {
                 h,
                 content,
                 locked: false,
+                look: TileLook::default(),
             });
             Ok(cell)
         })
@@ -354,6 +358,7 @@ impl SwitcherLayout {
                 h,
                 content: TileContent::Slot,
                 locked: false,
+                look: TileLook::default(),
             };
             if row
                 .tiles
@@ -378,6 +383,7 @@ impl SwitcherLayout {
                 h,
                 content,
                 locked: false,
+                look: TileLook::default(),
             });
             Ok(())
         })
@@ -456,6 +462,24 @@ impl SwitcherLayout {
     ) -> Result<(), LayoutError> {
         self.transact(|layout| {
             tile_mut(layout, row_id, index)?.locked = locked;
+            Ok(())
+        })
+    }
+
+    /// Give a tile its own colour and style, or inherit both again with the
+    /// default [`TileLook`]. Undoable like any other edit.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row or the tile does not exist.
+    pub fn set_tile_look(
+        &mut self,
+        row_id: u16,
+        index: usize,
+        look: TileLook,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            tile_mut(layout, row_id, index)?.look = look;
             Ok(())
         })
     }
@@ -601,6 +625,7 @@ fn first_free_from(
                 h,
                 content: TileContent::Slot,
                 locked: false,
+                look: TileLook::default(),
             };
             u32::from(col) + u32::from(w) <= u32::from(columns)
                 && u32::from(line) + u32::from(h) <= u32::from(row.height)

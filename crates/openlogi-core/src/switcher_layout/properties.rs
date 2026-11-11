@@ -253,7 +253,7 @@ proptest! {
             if u32::from(col) + u32::from(w) > u32::from(columns) {
                 break;
             }
-            tiles.push(Tile { col, line: 0, w, h: 1, content: TileContent::App("a".to_owned()), locked: false });
+            tiles.push(Tile { col, line: 0, w, h: 1, content: TileContent::App("a".to_owned()), locked: false, look: TileLook::default()  });
             col = col.saturating_add(w).saturating_add(skip % 3);
         }
         prop_assume!(!tiles.is_empty());

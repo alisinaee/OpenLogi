@@ -2,7 +2,9 @@
 //! owner of switcher colours: nothing else in the workspace holds one.
 
 use gpui::{Hsla, Rgba};
-use openlogi_core::switcher_layout::{Accent, Appearance, Corners, Material, Rgb, Theme, TileStyle};
+use openlogi_core::switcher_layout::{
+    Accent, Appearance, Corners, Material, Rgb, Theme, TileLook, TileStyle,
+};
 
 /// The colours and shapes a card is drawn with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +169,24 @@ const ALERT: Hsla = hsl(0.0, 0.78, 0.52, 1.0);
 const WARNING: Hsla = hsl(38.0 / 360.0, 0.92, 0.52, 1.0);
 
 impl Palette {
+    /// This palette with one tile's own look over it: a tint takes the fill's
+    /// hue and the selection ring's colour, keeping each part's lightness and
+    /// saturation; a style replaces the switcher's tile style.
+    #[must_use]
+    pub fn with_tile_look(&self, look: &TileLook) -> Self {
+        let mut tinted = *self;
+        if let Some(tint) = look.tint {
+            let colour = accent_colour(tint);
+            tinted.tile = Hsla { h: colour.h, ..self.tile };
+            tinted.tile_selected = Hsla { h: colour.h, ..self.tile_selected };
+            tinted.accent = colour;
+        }
+        if let Some(style) = look.style {
+            tinted.tile_style = style;
+        }
+        tinted
+    }
+
     /// The palette `appearance` gives. The default appearance gives the colours
     /// the switcher has always used.
     #[must_use]
@@ -313,6 +333,45 @@ mod tests {
             a: 1.0,
         }
         .into()
+    }
+
+    #[test]
+    fn a_tinted_tile_keeps_its_label_readable_in_every_theme_and_accent() {
+        let accents = [
+            Accent::Blue,
+            Accent::Purple,
+            Accent::Pink,
+            Accent::Red,
+            Accent::Orange,
+            Accent::Yellow,
+        ];
+        for theme in [Theme::Graphite, Theme::Midnight, Theme::Slate, Theme::Paper, Theme::Mono] {
+            for tint in accents {
+                let appearance = Appearance {
+                    theme,
+                    ..Appearance::default()
+                };
+                let look = TileLook {
+                    tint: Some(tint),
+                    style: None,
+                };
+                let tinted = Palette::of(&appearance).with_tile_look(&look);
+                let text = contrast(opaque(tinted.text), opaque(tinted.tile));
+                assert!(text >= 4.5, "{theme:?} {tint:?}: label on a tinted tile {text:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tile_look_inherits_what_it_does_not_set() {
+        let base = Palette::of(&Appearance::default());
+        assert_eq!(base.with_tile_look(&TileLook::default()), base);
+        let styled = base.with_tile_look(&TileLook {
+            tint: None,
+            style: Some(TileStyle::Bare),
+        });
+        assert_eq!(styled.tile, base.tile, "no tint keeps the fill");
+        assert_eq!(styled.tile_style, TileStyle::Bare);
     }
 
     #[test]
