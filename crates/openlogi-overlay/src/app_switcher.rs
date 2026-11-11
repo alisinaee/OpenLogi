@@ -20,8 +20,8 @@ use gpui::{
 };
 use openlogi_core::switcher_layout::{
     Appearance, CLOSE_GLYPH, CLOSE_HIT_SLOP, CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale,
-    Material, Presentation, RowKind, SHADOW_MARGIN, ViewEntry, ViewRow, Widget, fit, fit_fill,
-    logical_px,
+    Material, Metrics, Presentation, RowKind, SHADOW_MARGIN, ViewEntry, ViewRow, Widget, fit,
+    fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
@@ -239,9 +239,26 @@ impl Panel {
     }
 }
 
+/// The Close button's tooltip: its localized label on the card's tile colour.
+struct CloseTip(SharedString, Palette);
+
+impl Render for CloseTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(self.1.tile)
+            .text_size(px(12.0))
+            .text_color(self.1.text)
+            .child(self.0.clone())
+    }
+}
+
 /// The Close button of a click-mode card, in its top-right corner: a disc with
-/// an ✕ glyph. Its click target reaches [`CLOSE_HIT_SLOP`] past the disc on
-/// every side. Everything is in card points, so it scales with the card.
+/// an ✕ glyph, centred on the tab row (its top is the density's padding, the
+/// same as the tabs' top). Its click target reaches [`CLOSE_HIT_SLOP`] past the
+/// disc on every side. Everything is in card points, so it scales with the card.
 fn close_button(
     commands: &UnboundedSender<OverlayCommand>,
     scale: f32,
@@ -253,9 +270,13 @@ fn close_button(
     let disc = logical_px(CLOSE_SIZE) * scale;
     let inset = logical_px(CLOSE_INSET) * scale;
     let glyph = logical_px(CLOSE_GLYPH) * scale;
+    // The tab row starts at the density's padding and is as tall as the disc,
+    // so the disc's top is that padding: its centre is the row's centre.
+    let row_top = logical_px(Metrics::of(appearance.density).pad) * scale;
+    let label = SharedString::from(rust_i18n::t!("app_switcher.close").into_owned());
     div()
         .absolute()
-        .top(px(inset - reach))
+        .top(px(row_top - reach))
         .right(px(inset - reach))
         .size(px(disc + 2.0 * reach))
         .flex()
@@ -265,6 +286,10 @@ fn close_button(
         .child(
             div()
                 .id("switcher-close-disc")
+                .tooltip(move |_, cx| {
+                    let text = label.clone();
+                    cx.new(|_| CloseTip(text, pal)).into()
+                })
                 .size(px(disc))
                 .flex()
                 .items_center()
@@ -505,7 +530,7 @@ mod tests {
         VisualTestContext, point,
     };
     use openlogi_core::switcher_layout::{
-        MAX_USABLE_SHARE, Presentation, SwitcherLayout, SwitcherSources,
+        Density, MAX_USABLE_SHARE, Presentation, SwitcherLayout, SwitcherSources,
     };
     use tokio::sync::mpsc::{self, UnboundedReceiver};
 
@@ -658,16 +683,42 @@ mod tests {
     }
 
     /// The Close button's disc centre, in window points at `scale`: the disc
-    /// sits its inset in from the top-right corner of the card, plus the margin.
+    /// sits its inset in from the top-right corner of the card, centred on the
+    /// tab row (which starts at the density's padding), plus the margin.
     fn close_centre(view: &CanvasView, scale: f32) -> Point<Pixels> {
         let margin = shadow_margin(view, scale);
         let inset = logical_px(CLOSE_INSET) * scale;
         let radius = logical_px(CLOSE_SIZE) * scale / 2.0;
+        let pad = logical_px(Metrics::of(view.appearance.density).pad) * scale;
         let card_w = logical_px(view.w) * scale;
         point(
             px(margin + card_w - inset - radius),
-            px(margin + inset + radius),
+            px(margin + pad + radius),
         )
+    }
+
+    #[test]
+    fn the_close_disc_is_centred_on_the_tab_row_at_every_density() {
+        for density in [Density::Compact, Density::Regular, Density::Roomy] {
+            let mut layout = SwitcherLayout::default_layout();
+            layout.presentation = Presentation::Card;
+            layout.density = density;
+            let mut view = layout.view_page(
+                &SwitcherSources::sample(),
+                &[String::new(), "Work".to_owned()],
+                0,
+            );
+            view.appearance.density = density;
+            for scale in [0.75_f32, 1.0, 1.5] {
+                let tab = view.tabs[0];
+                let row_mid = shadow_margin(&view, scale) + logical_px(tab.y + tab.h / 2) * scale;
+                let disc_mid = f32::from(close_centre(&view, scale).y);
+                assert!(
+                    (disc_mid - row_mid).abs() < 0.01,
+                    "{density:?} at {scale}: disc {disc_mid} vs row {row_mid}"
+                );
+            }
+        }
     }
 
     #[gpui::test]
