@@ -2163,3 +2163,67 @@ fn the_grid_card_menu_button_opens_its_menu_and_stays_on_home(cx: &mut gpui::Tes
         "the click on the menu button opened the device instead of its menu"
     );
 }
+
+/// With two devices in the carousel the Next arrow moves the selection to the
+/// second device, and Previous moves it back (V2). Clicking an arrow must
+/// change the selected device, not only draw.
+#[gpui::test]
+fn the_device_carousel_arrows_move_the_selection(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, Modifiers, px, size};
+    use gpui_component::Root;
+    use openlogi_core::config::DeviceViewMode;
+
+    use super::AppView;
+    use crate::services::{assets::AssetResolver, i18n::LOCALE_LOCK};
+    use crate::state::tests::direct_inventory;
+    use crate::state::{AgentLink, AppState, Sources};
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    cx.update(gpui_component::init);
+    cx.update(|cx| {
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let resolver = AssetResolver::new();
+        let inventories = [
+            direct_inventory([0xa3, 0x93, 0xca, 0x01]),
+            direct_inventory([0xa3, 0x93, 0xca, 0x02]),
+        ];
+        let mut config = openlogi_core::config::Config::ephemeral();
+        config.app_settings.device_view_mode = DeviceViewMode::Carousel;
+        let state = cx.new(|_| {
+            let mut state = AppState::new(Sources {
+                inventories: &inventories,
+                ..Sources::in_memory(config, &resolver, commands)
+            });
+            let _ = state.set_agent_link(AgentLink::Ready(status_with(
+                openlogi_ipc::SecureInput::Off,
+            )));
+            state
+        });
+        AppState::set_global(state, cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| AppView::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let selected = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| AppState::try_read(cx).and_then(AppState::selected_device_index))
+    };
+    let click_arrow = |cx: &mut gpui::VisualTestContext, arrow: &'static str| {
+        let bounds = cx
+            .debug_bounds(arrow)
+            .unwrap_or_else(|| panic!("the carousel shows its {arrow}"));
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+
+    let first = selected(cx);
+    click_arrow(cx, "carousel-next");
+    let after_next = selected(cx);
+    assert_ne!(first, after_next, "Next must select another device");
+    click_arrow(cx, "carousel-previous");
+    assert_eq!(selected(cx), first, "Previous returns to the first device");
+}
