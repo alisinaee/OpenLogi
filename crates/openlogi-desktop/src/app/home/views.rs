@@ -20,7 +20,7 @@ use openlogi_core::device::DeviceKind;
 
 use super::{
     AppView, connection_summary, connection_view, custom_model_subtitle, device_card, device_image,
-    device_menu, device_menu_button, device_ring, keyboard_glow, kind_badge,
+    device_menu, device_menu_button, device_name, device_ring, keyboard_glow, kind_badge,
 };
 use crate::state::{AppState, DeviceRecord};
 use crate::ui::battery::{BatteryIndicator, battery_charging_no_reading, value_label};
@@ -368,12 +368,7 @@ fn device_list_row(
                         .min_w_0()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_subheading()
-                                .child(record.display_name.clone()),
-                        )
+                        .child(device_name(record.record_key(), record.display_name.clone()))
                         .child(kind_badge(record.kind, pal)),
                 )
                 .when_some(custom_model_subtitle(record), |column, model| {

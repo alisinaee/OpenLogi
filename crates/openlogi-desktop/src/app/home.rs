@@ -242,10 +242,7 @@ fn device_card(
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        div()
-                                            .truncate()
-                                            .text_subheading()
-                                            .child(record.display_name.clone()),
+                                        device_name(record.record_key(), record.display_name.clone()),
                                     )
                                     .child(kind_badge(record.kind, pal)),
                             )
@@ -829,4 +826,16 @@ pub(super) fn device_empty_state(cx: &App) -> Div {
                 .text_color(pal.text_muted)
                 .child(tr!("device.quit_logi_options_hid_access")),
         )
+}
+
+/// A device name that shows its full value in a tooltip when it truncates
+/// (V21, V25).
+pub(super) fn device_name(record_key: String, name: String) -> impl IntoElement {
+    let full = SharedString::from(name.clone());
+    div()
+        .id((ElementId::from("device-name"), record_key))
+        .truncate()
+        .text_subheading()
+        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        .child(name)
 }
