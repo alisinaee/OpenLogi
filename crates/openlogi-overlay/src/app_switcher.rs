@@ -20,8 +20,8 @@ use gpui::{
     prelude::FluentBuilder as _, px, white,
 };
 use openlogi_core::switcher_layout::{
-    CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Material, Presentation, RowKind, ViewEntry,
-    ViewRow, Widget, fit, fit_fill, logical_px,
+    CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Material, Presentation, RowKind, SHADOW_MARGIN,
+    ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::switcher_card::{canvas_card, tile_radius, widget_title_key};
@@ -73,13 +73,13 @@ pub(crate) struct Panel {
 
 impl Render for Panel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = window_size(&self.view, self.scale);
+        let size = card_size(&self.view, self.scale);
         let mut layers: Vec<AnyElement> = Vec::new();
         if self.view.interactive {
             layers.extend(self.pick_targets(cx));
             layers.push(close_button(&self.commands));
         }
-        let full = self.frame != size;
+        let full = self.frame != window_size(&self.view, self.scale);
         let commands = self.commands.clone();
         let interactive = self.view.interactive;
         let wheel = cx.listener(|this, event: &ScrollWheelEvent, _, _| this.scroll_page(event));
@@ -316,11 +316,33 @@ fn open_windows(cx: &App) -> Vec<WindowHandle<Panel>> {
         .collect()
 }
 
-/// The window size of `view` at `scale`.
-fn window_size(view: &CanvasView, scale: f32) -> Size<Pixels> {
+/// The card's own size at `scale`: the layout's size.
+fn card_size(view: &CanvasView, scale: f32) -> Size<Pixels> {
     Size {
         width: px(logical_px(view.w) * scale),
         height: px(logical_px(view.h) * scale),
+    }
+}
+
+/// The room around a card, on every side, at `scale`, for its drop shadow.
+/// A frosted card has none: its blur would show a square around the rounded
+/// corners, so it keeps the window's own edge.
+fn shadow_margin(view: &CanvasView, scale: f32) -> f32 {
+    match (view.presentation, view.appearance.material) {
+        (Presentation::Card, Material::Frosted) | (Presentation::FullScreen, _) => 0.0,
+        (Presentation::Card, _) => logical_px(SHADOW_MARGIN) * scale,
+    }
+}
+
+/// The window size of `view` at `scale`: the card with its shadow margin on
+/// every side. The card is centred in the window, so a card point is a window
+/// point moved by the margin.
+fn window_size(view: &CanvasView, scale: f32) -> Size<Pixels> {
+    let card = card_size(view, scale);
+    let margin = shadow_margin(view, scale) * 2.0;
+    Size {
+        width: card.width + px(margin),
+        height: card.height + px(margin),
     }
 }
 
@@ -363,8 +385,9 @@ fn frame_in(view: &CanvasView, usable: Size<Pixels>) -> (f32, Size<Pixels>) {
 /// square corners around the rounded card. Elsewhere frosted is translucent.
 fn window_background(view: &CanvasView) -> WindowBackgroundAppearance {
     match (view.appearance.material, view.presentation) {
-        (Material::Solid, _) => WindowBackgroundAppearance::Opaque,
-        (Material::Translucent, _) => WindowBackgroundAppearance::Transparent,
+        // The card paints its own fill, and its corners and shadow sit on the
+        // window: an opaque window would show a black edge around them.
+        (Material::Solid | Material::Translucent, _) => WindowBackgroundAppearance::Transparent,
         (Material::Frosted, Presentation::FullScreen) if cfg!(target_os = "macos") => {
             WindowBackgroundAppearance::Blurred
         }
@@ -490,9 +513,28 @@ mod tests {
     fn a_card_is_capped_at_eighty_percent_of_the_usable_area() {
         let view = sample_view(Presentation::Card);
         let usable = Size::new(px(200.0), px(200.0));
-        let (_, size) = frame_in(&view, usable);
-        assert!(f32::from(size.width) <= 200.0 * MAX_USABLE_SHARE + 0.5);
-        assert!(f32::from(size.height) <= 200.0 * MAX_USABLE_SHARE + 0.5);
+        let (scale, size) = frame_in(&view, usable);
+        // The cap is on the card; its shadow margin is added on top of it.
+        let margin = 2.0 * shadow_margin(&view, scale);
+        assert!(f32::from(size.width) - margin <= 200.0 * MAX_USABLE_SHARE + 0.5);
+        assert!(f32::from(size.height) - margin <= 200.0 * MAX_USABLE_SHARE + 0.5);
+    }
+
+    #[test]
+    fn a_card_window_is_the_card_plus_the_shadow_margin_on_every_side() {
+        let view = sample_view(Presentation::Card);
+        let card = card_size(&view, 1.0);
+        let window = window_size(&view, 1.0);
+        let margin = logical_px(SHADOW_MARGIN);
+        assert_eq!(window.width, card.width + px(2.0 * margin));
+        assert_eq!(window.height, card.height + px(2.0 * margin));
+    }
+
+    #[test]
+    fn a_frosted_card_window_has_no_margin() {
+        let mut view = sample_view(Presentation::Card);
+        view.appearance.material = Material::Frosted;
+        assert_eq!(window_size(&view, 1.0), card_size(&view, 1.0));
     }
 
     #[test]
@@ -534,6 +576,12 @@ mod tests {
         (handle, received)
     }
 
+    /// A card point in the window: the card sits one shadow margin in from the
+    /// window's edge at scale 1.
+    fn in_window(at: Point<Pixels>) -> Point<Pixels> {
+        point(at.x + px(logical_px(SHADOW_MARGIN)), at.y + px(logical_px(SHADOW_MARGIN)))
+    }
+
     fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
         cx.run_until_parked();
         cx.simulate_click(at, Modifiers::default());
@@ -555,7 +603,7 @@ mod tests {
             px(logical_px(rect.x + rect.w / 2)),
             px(logical_px(rect.y + rect.h / 2)),
         );
-        click(&mut cx, centre);
+        click(&mut cx, in_window(centre));
         assert!(matches!(
             sent.try_recv(),
             Ok(OverlayCommand::PickSwitcherTile { row, slot: 0 }) if row == row_id
@@ -569,8 +617,20 @@ mod tests {
         let (window, mut sent) = open(cx, view);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         // The button sits 10 px in from the top-right corner and is 26 px wide.
-        click(&mut cx, point(px(width - 23.0), px(23.0)));
+        click(&mut cx, in_window(point(px(width - 23.0), px(23.0))));
         assert!(matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)));
+    }
+
+    #[gpui::test]
+    fn a_click_in_the_shadow_margin_hits_nothing(cx: &mut TestAppContext) {
+        let view = sample_view(Presentation::Card);
+        let window_width = f32::from(window_size(&view, 1.0).width);
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        // The window's top-right corner: inside the margin, outside the card.
+        let corner = point(px(window_width - 1.0), px(1.0));
+        click(&mut cx, corner);
+        assert!(sent.try_recv().is_err(), "the margin is not the card");
     }
 
     #[gpui::test]
@@ -583,7 +643,7 @@ mod tests {
             px(logical_px(tab.x + tab.w / 2)),
             px(logical_px(tab.y + tab.h / 2)),
         );
-        click(&mut cx, centre);
+        click(&mut cx, in_window(centre));
         assert!(matches!(
             sent.try_recv(),
             Ok(OverlayCommand::SwitcherPage { page: 1 })
@@ -628,7 +688,7 @@ mod tests {
     fn the_window_background_follows_the_material_and_presentation() {
         let mut view = sample_view(Presentation::Card);
         view.appearance.material = Material::Solid;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Opaque);
+        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
         view.appearance.material = Material::Translucent;
         assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
         view.appearance.material = Material::Frosted;

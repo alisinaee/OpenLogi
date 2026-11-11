@@ -105,6 +105,10 @@ pub const TAB_BAND_H: u32 = TITLE_H + 10;
 /// Gap between two page tabs, in logical px.
 const TAB_GAP: u32 = 6;
 
+/// The room a card keeps on every side of its window for its drop shadow, in
+/// logical px. The card is centred in its window, so this is also its inset.
+pub const SHADOW_MARGIN: u32 = 28;
+
 /// The Close button of a click-mode card: its inset from the top-right corner
 /// and its side, in logical px. The one owner of its geometry.
 pub const CLOSE_INSET: u32 = 10;
