@@ -534,7 +534,8 @@ fn tile_surface(p: &Palette, selected: bool, fill: Hsla) -> (Hsla, Hsla) {
         ),
         (_, true) => (fill, p.accent),
         (TileStyle::Filled, false) => (fill, fill),
-        (TileStyle::Outlined, false) => (clear, p.border),
+        // The outline is the label colour at 22%, as the plan's Outlined style sets.
+        (TileStyle::Outlined, false) => (clear, Hsla { a: 0.22, ..p.text }),
         (TileStyle::Bare, false) => (clear, clear),
     }
 }
@@ -869,5 +870,17 @@ mod tile_look_tests {
         assert!((tile_icon_px(60.0, true, 1.0) - 30.0).abs() < 0.01);
         assert!((tile_icon_px(400.0, false, 1.0) - 96.0).abs() < 0.01, "capped at 96");
         assert!((tile_icon_px(400.0, false, 1.5) - 144.0).abs() < 0.01, "cap scales");
+    }
+
+    #[test]
+    fn an_outlined_tile_has_no_fill_and_a_faint_label_coloured_outline() {
+        let p = Palette::of(&openlogi_core::switcher_layout::Appearance {
+            tiles: TileStyle::Outlined,
+            ..Default::default()
+        });
+        let (fill, outline) = tile_surface(&p, false, p.tile);
+        assert_eq!(fill, gpui::transparent_black());
+        assert!((outline.a - 0.22).abs() < f32::EPSILON);
+        assert!((outline.l - p.text.l).abs() < f32::EPSILON);
     }
 }
