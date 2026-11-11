@@ -31,6 +31,8 @@ mod platform;
 mod runtime;
 mod services;
 mod state;
+#[cfg(test)]
+mod test_support;
 mod ui;
 mod windows;
 
