@@ -55,6 +55,8 @@ pub struct Palette {
     pub widget_selected: Hsla,
     /// How round the card's corners are, relative to the default corners.
     pub radius_scale: f32,
+    /// The corner style the user picked, which tile radii follow.
+    pub corners: Corners,
     /// How a tile is drawn.
     pub tile_style: TileStyle,
     /// Padding inside a tile, in logical px at scale 1, from the density.
@@ -206,6 +208,7 @@ impl Palette {
             backdrop: hsl(0.0, 0.0, 0.0, 0.45),
             widget_selected: hsl(0.0, 0.0, 1.0, 0.08),
             radius_scale: radius_scale(appearance.corners),
+            corners: appearance.corners,
             tile_style: appearance.tiles,
             tile_pad: openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad
                 as f32,

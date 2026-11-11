@@ -15,7 +15,7 @@ use gpui::{
 use crate::switcher_palette::Palette;
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
-    CanvasView, Freshness, Reading, TileStyle, ViewEntry, ViewRow, Visibility, Widget, WidgetView,
+    CanvasView, Corners, Freshness, Reading, TileStyle, ViewEntry, ViewRow, Visibility, Widget, WidgetView,
     logical_px,
 };
 
@@ -227,7 +227,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         return div()
             .w(px(face.w))
             .h(px(face.h))
-            .rounded(tile_radius(face.w, face.h, face.scale))
+            .rounded(tile_corner_radius(p.corners, face.w, face.h, face.scale))
             .bg(p.widget_fill)
             .border_1()
             .border_color(p.widget_outline)
@@ -243,7 +243,8 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         running,
         glyph,
     } = describe(face.entry, face.icons);
-    let icon_px = (side * 0.55).clamp(4.0, 64.0 * face.scale);
+    let label_shown = face.labels && face.h >= 64.0 * face.scale;
+    let icon_px = tile_icon_px(side, label_shown, face.scale);
     let icon_el = icon_element(p, glyph, icon, &name, icon_px);
     let icon_el = match face.badge {
         Some(label) => div()
@@ -275,31 +276,34 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         .items_center()
         .justify_center()
         .gap(px(2.0 * face.scale))
-        .rounded(tile_radius(face.w, face.h, face.scale))
+        .rounded(tile_corner_radius(p.corners, face.w, face.h, face.scale))
         .border_2()
         .border_color(border)
         .bg(bg)
-        .opacity(if lit { 1.0 } else { 0.8 })
+        .opacity(if lit { 1.0 } else { 0.55 })
         .relative()
         .child(icon_el);
     if running {
+        // A pill centred on the bottom edge, three points above it, so it never
+        // shares a line with the name.
         root = root.child(
             div()
                 .absolute()
-                .bottom(px(1.0 * face.scale))
+                .bottom(px(3.0 * face.scale))
                 .left_0()
                 .w_full()
                 .flex()
                 .justify_center()
                 .child(
                     div()
-                        .size(px((4.0 * face.scale).max(1.0)))
+                        .w(px((10.0 * face.scale).max(2.0)))
+                        .h(px((3.0 * face.scale).max(1.0)))
                         .rounded_full()
                         .bg(p.accent),
                 ),
         );
     }
-    if face.labels && face.h >= 40.0 * face.scale {
+    if label_shown {
         root = root.child(
             div()
                 .max_w(px((face.w - 8.0 * face.scale).max(0.0)))
@@ -420,7 +424,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         .flex()
         .flex_col()
         .justify_between()
-        .rounded(tile_radius(face.w, face.h, scale))
+        .rounded(tile_corner_radius(p.corners, face.w, face.h, scale))
         .border_2()
         .border_color(if face.selected == Selected::Yes {
             p.accent
@@ -655,11 +659,26 @@ pub fn canvas_card(
         .children(children)
 }
 
-/// The corner radius of a tile `w` by `h` px drawn at `scale`, so a layer over
-/// the tile can follow its corners.
+/// The corner radius of a tile of `w`×`h` px at `scale`, from the card's corner
+/// style. The radius follows the tile's shorter side, with a cap: sharp is 4,
+/// soft is 22% of that side up to 14, round is 32% up to 22 (logical px).
 #[must_use]
-pub fn tile_radius(w: f32, h: f32, scale: f32) -> Pixels {
-    px((w.min(h) / 5.0).min(10.0 * scale))
+pub fn tile_corner_radius(corners: Corners, w: f32, h: f32, scale: f32) -> Pixels {
+    let side = w.min(h);
+    let logical = match corners {
+        Corners::Sharp => 4.0,
+        Corners::Soft => (side / scale * 0.22).min(14.0),
+        Corners::Round => (side / scale * 0.32).min(22.0),
+    };
+    px(logical * scale)
+}
+
+/// The icon's side in px in a tile whose shorter side is `side` px: 64% of it
+/// with no label, 50% with one, at most 96 logical px.
+#[must_use]
+pub fn tile_icon_px(side: f32, label_shown: bool, scale: f32) -> f32 {
+    let share = if label_shown { 0.50 } else { 0.64 };
+    (side * share).clamp(4.0, 96.0 * scale)
 }
 
 /// One cell plus one gap, in layout px: the stride a tile of width `w` cells spans.
@@ -799,5 +818,36 @@ mod widget_parts_tests {
         assert!((widget_parts(1.0, 1.0, 1.0).primary_px - 11.0).abs() < f32::EPSILON);
         assert!((widget_parts(1000.0, 1000.0, 1.0).primary_px - 34.0).abs() < f32::EPSILON);
         assert!((widget_parts(1000.0, 1000.0, 2.0).primary_px - 68.0).abs() < f32::EPSILON);
+    }
+}
+
+#[cfg(test)]
+mod tile_look_tests {
+    use super::*;
+
+    #[test]
+    fn corner_radius_follows_the_style_and_its_cap() {
+        // A 100×60 tile at scale 1: the shorter side is 60.
+        assert_eq!(tile_corner_radius(Corners::Sharp, 100.0, 60.0, 1.0), px(4.0));
+        assert!((f32::from(tile_corner_radius(Corners::Soft, 100.0, 60.0, 1.0)) - 13.2).abs() < 0.01);
+        assert!((f32::from(tile_corner_radius(Corners::Round, 100.0, 60.0, 1.0)) - 19.2).abs() < 0.01);
+        // Past the caps: a 100 px side is capped at 14 (soft) and 22 (round).
+        assert_eq!(tile_corner_radius(Corners::Soft, 100.0, 100.0, 1.0), px(14.0));
+        assert_eq!(tile_corner_radius(Corners::Round, 100.0, 100.0, 1.0), px(22.0));
+    }
+
+    #[test]
+    fn corner_radius_scales_with_the_card() {
+        let at_one = f32::from(tile_corner_radius(Corners::Soft, 100.0, 60.0, 1.0));
+        let at_one_and_a_half = f32::from(tile_corner_radius(Corners::Soft, 150.0, 90.0, 1.5));
+        assert!((at_one * 1.5 - at_one_and_a_half).abs() < 0.01);
+    }
+
+    #[test]
+    fn icon_is_larger_without_a_label_and_capped() {
+        assert!((tile_icon_px(60.0, false, 1.0) - 38.4).abs() < 0.01);
+        assert!((tile_icon_px(60.0, true, 1.0) - 30.0).abs() < 0.01);
+        assert!((tile_icon_px(400.0, false, 1.0) - 96.0).abs() < 0.01, "capped at 96");
+        assert!((tile_icon_px(400.0, false, 1.5) - 144.0).abs() < 0.01, "cap scales");
     }
 }

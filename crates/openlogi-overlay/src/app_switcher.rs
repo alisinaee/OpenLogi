@@ -24,7 +24,7 @@ use openlogi_core::switcher_layout::{
     ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::switcher_card::{canvas_card, tile_radius, widget_title_key};
+use openlogi_ui::switcher_card::{canvas_card, tile_corner_radius, widget_title_key};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
 use openlogi_ui::switcher_palette::Palette;
 use std::time::{Duration, Instant};
@@ -208,7 +208,8 @@ impl Panel {
                         .top(at(tile.rect.y))
                         .w(at(tile.rect.w))
                         .h(at(tile.rect.h))
-                        .rounded(tile_radius(
+                        .rounded(tile_corner_radius(
+                            Palette::of(&self.view.appearance).corners,
                             logical_px(tile.rect.w) * scale,
                             logical_px(tile.rect.h) * scale,
                             scale,
