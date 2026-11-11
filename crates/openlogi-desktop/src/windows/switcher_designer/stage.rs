@@ -41,6 +41,9 @@ const SIDEBAR_W: f32 = 320.0;
 /// Sizes offered in a tile's context menu, as `(columns, rows)`.
 const TILE_SIZES: [(u8, u8); 6] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 2)];
 
+/// The row visibility icons, from the lucide set the asset source bundles.
+const EYE_ICON: &str = "icons/eye.svg";
+const EYE_OFF_ICON: &str = "icons/eye-off.svg";
 /// The lock glyph, from the lucide set the asset source bundles.
 const LOCK_ICON: &str = "action-icons/lock.svg";
 pub(super) const PLUS_ICON: &str = "action-icons/plus.svg";
@@ -501,10 +504,15 @@ fn title_layers(
             })
             .child(
                 div().pr_1().child(
+                    // An eye icon, 16 px, centred in the 18 px band; its words are a tooltip.
                     Button::new(gpui::ElementId::Name(format!("row-toggle-{row_id}").into()))
                         .small()
                         .ghost()
-                        .label(if row.enabled {
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .px_0()
+                        .icon(lucide(if row.enabled { EYE_ICON } else { EYE_OFF_ICON }))
+                        .tooltip(if row.enabled {
                             tr!("switcher_designer.hide_row").to_string()
                         } else {
                             tr!("switcher_designer.show_row").to_string()
