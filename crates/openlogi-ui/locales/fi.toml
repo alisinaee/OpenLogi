@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Tarkistetaanko päivitykset?"
 update_consent_description = "OpenLogi voi tarkistaa uuden version %{host}ista kerran käynnistyksen aikana. Se ei lataa päivityksiä automaattisesti eikä lähetä telemetriatietoja. Asetusta voi muuttaa Asetuksissa."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Resurssit"
@@ -778,6 +779,8 @@ input_interception = "Syötteen sieppaus"
 input_interception_description = "Tunnistaa muut hiiren tapahtumavirtaa sieppaavat sovellukset, jotka ovat yleinen osoittimen viiveen syy."
 no_other_app_is_intercepting_mouse_input = "Mikään muu sovellus ei sieppaa hiiren syötettä."
 input_interception_detected = "Toinen sovellus sieppaa hiiren syötettä, mikä voi aiheuttaa osoittimen viivettä tai painikkeiden kaksoistoimintoja: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Kamera"

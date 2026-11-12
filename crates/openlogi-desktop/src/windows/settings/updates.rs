@@ -280,7 +280,7 @@ fn release_link(cx: &App) -> Link {
         .active(move |style| style.bg(pal.control))
         .focus_visible(move |style| style.focus_ring(pal))
         .debug_selector(|| "update-source-link".into())
-        .child(div().underline().child("GitHub Releases"))
+        .child(div().underline().child(tr!("updates.github_releases")))
         .child(gpui_component::Icon::new(IconName::ExternalLink).size_3p5())
 }
 

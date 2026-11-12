@@ -121,14 +121,14 @@ fn monitor_list(pal: Palette, cx: &mut App) -> impl IntoElement {
         div()
             .text_caption()
             .text_color(pal.text_muted)
-            .child("Live events (newest first)"),
+            .child(tr!("diagnostics.live_events")),
     );
     if lines.is_empty() {
         col = col.child(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("(click or scroll to see what the hook receives)"),
+                .child(tr!("diagnostics.live_events_hint")),
         );
     } else {
         for line in lines {

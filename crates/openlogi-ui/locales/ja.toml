@@ -718,6 +718,7 @@ channel_stable = "安定版"
 channel_beta = "ベータ版"
 check_for_updates_consent_title = "アップデートを確認しますか？"
 update_consent_description = "起動時に %{host} で新しいバージョンを一度確認できます。自動ダウンロードやテレメトリ送信は行いません。この設定は「設定」で変更できます。"
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "アセット"
@@ -778,6 +779,8 @@ input_interception = "入力の横取り"
 input_interception_description = "マウスイベントストリームを監視している他のアプリを検出します。ポインタ遅延のよくある原因です。"
 no_other_app_is_intercepting_mouse_input = "マウス入力を横取りしている他のアプリはありません。"
 input_interception_detected = "別のアプリがマウス入力を横取りしています。ポインタの遅延やボタンの二重動作の原因になることがあります：%{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "カメラ"

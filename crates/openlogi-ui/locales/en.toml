@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Check for updates?"
 update_consent_description = "OpenLogi can check %{host} for a new version once per launch. It does not download updates automatically or send telemetry. You can change this in Settings."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Assets"
@@ -778,6 +779,8 @@ input_interception = "Input interception"
 input_interception_description = "Detects other apps that intercept mouse input, which can cause pointer lag."
 no_other_app_is_intercepting_mouse_input = "No other app is intercepting mouse input."
 input_interception_detected = "Another app is intercepting mouse input, which can cause pointer lag or duplicated button actions: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Camera"

@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Nach Updates suchen?"
 update_consent_description = "OpenLogi kann bei jedem Start einmal auf %{host} nach einer neuen Version suchen. Updates werden weder automatisch heruntergeladen noch Telemetriedaten gesendet. Dies kannst du in den Einstellungen ändern."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Ressourcen"
@@ -778,6 +779,8 @@ input_interception = "Abfangen von Eingaben"
 input_interception_description = "Erkennt andere Apps, die den Maus-Ereignisstrom abgreifen – eine häufige Ursache für Zeigerverzögerung."
 no_other_app_is_intercepting_mouse_input = "Keine andere App fängt Mauseingaben ab."
 input_interception_detected = "Eine andere App fängt Mauseingaben ab, was zu Zeigerverzögerung oder doppelten Tastenaktionen führen kann: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Kamera"

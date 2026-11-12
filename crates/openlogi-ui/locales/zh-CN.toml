@@ -718,6 +718,7 @@ channel_stable = "稳定版"
 channel_beta = "Beta 版"
 check_for_updates_consent_title = "检查更新？"
 update_consent_description = "OpenLogi 可在每次启动时通过 %{host} 检查一次新版本。它不会自动下载更新或发送遥测数据。你可以随时在「设置」中更改此选项。"
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "资源"
@@ -778,6 +779,8 @@ input_interception = "输入拦截"
 input_interception_description = "检测其他正在监听鼠标事件流的应用，此类应用通常会导致指针卡顿。"
 no_other_app_is_intercepting_mouse_input = "没有其它应用在拦截鼠标输入。"
 input_interception_detected = "另一个应用正在拦截鼠标输入，可能导致指针卡顿或按键重复触发：%{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "摄像头"

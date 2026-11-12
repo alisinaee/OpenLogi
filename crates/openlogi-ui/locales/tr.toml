@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Güncellemeler denetlensin mi?"
 update_consent_description = "OpenLogi her başlatmada bir kez %{host} üzerinden yeni sürüm denetimi yapabilir. Güncellemeleri otomatik olarak indirmez ve telemetri göndermez. Bu ayarı Ayarlar bölümünden değiştirebilirsiniz."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Görseller"
@@ -778,6 +779,8 @@ input_interception = "Girdiye müdahale"
 input_interception_description = "Fare girdisine müdahale ederek imleç gecikmesine neden olabilecek diğer uygulamaları algılar."
 no_other_app_is_intercepting_mouse_input = "Başka hiçbir uygulama fare girdisine müdahale etmiyor."
 input_interception_detected = "Başka bir uygulama fare girdisine müdahale ediyor; bu, imleç gecikmesine veya düğme eylemlerinin yinelenmesine yol açabilir: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Kamera"

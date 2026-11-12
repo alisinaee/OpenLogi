@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Sprawdzić dostępność aktualizacji?"
 update_consent_description = "OpenLogi może raz przy każdym uruchomieniu sprawdzać w serwisie %{host} dostępność nowej wersji. Nie pobiera automatycznie aktualizacji ani nie wysyła telemetrii. Możesz to zmienić w Ustawieniach."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Zasoby"
@@ -778,6 +779,8 @@ input_interception = "Przechwytywanie danych wejściowych"
 input_interception_description = "Wykrywa inne aplikacje przechwytujące strumień zdarzeń myszy, co jest częstą przyczyną opóźnień wskaźnika."
 no_other_app_is_intercepting_mouse_input = "Żadna inna aplikacja nie przechwytuje danych wejściowych myszy."
 input_interception_detected = "Inna aplikacja przechwytuje dane wejściowe myszy, co może powodować opóźnienia wskaźnika lub zdublowane działania przycisków: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Kamera"

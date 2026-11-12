@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "업데이트를 확인할까요?"
 update_consent_description = "실행할 때마다 %{host}에서 새 버전을 한 번 확인할 수 있습니다. 업데이트를 자동으로 다운로드하거나 원격 측정 데이터를 보내지 않습니다. 설정에서 변경할 수 있습니다."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "리소스"
@@ -778,6 +779,8 @@ input_interception = "입력 가로채기"
 input_interception_description = "마우스 이벤트 스트림을 가로채는 다른 앱을 감지합니다. 포인터 지연의 흔한 원인입니다."
 no_other_app_is_intercepting_mouse_input = "마우스 입력을 가로채는 다른 앱이 없습니다."
 input_interception_detected = "다른 앱이 마우스 입력을 가로채고 있어 포인터 지연이나 버튼 중복 동작이 발생할 수 있습니다: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "카메라"

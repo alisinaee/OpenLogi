@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Søg efter opdateringer?"
 update_consent_description = "OpenLogi kan søge på %{host} efter en ny version én gang ved hver start. Programmet downloader ikke automatisk opdateringer og sender ikke telemetri. Du kan ændre dette i Indstillinger."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Ressourcer"
@@ -778,6 +779,8 @@ input_interception = "Opfangning af input"
 input_interception_description = "Registrerer andre apps, der opfanger musens hændelsesstrøm – en almindelig årsag til markørforsinkelse."
 no_other_app_is_intercepting_mouse_input = "Ingen anden app opfanger museinput."
 input_interception_detected = "En anden app opfanger museinput, hvilket kan forårsage markørforsinkelse eller dublerede knaphandlinger: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Kamera"

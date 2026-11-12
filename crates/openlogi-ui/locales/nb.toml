@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Se etter oppdateringer?"
 update_consent_description = "OpenLogi kan se etter en ny versjon på %{host} én gang per oppstart. Programmet laster ikke ned oppdateringer automatisk og sender ikke telemetri. Du kan endre dette i Innstillinger."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Ressurser"
@@ -778,6 +779,8 @@ input_interception = "Oppfanging av inndata"
 input_interception_description = "Oppdager andre apper som fanger opp musens hendelsesstrøm – en vanlig årsak til pekerforsinkelse."
 no_other_app_is_intercepting_mouse_input = "Ingen annen app fanger opp museinndata."
 input_interception_detected = "En annen app fanger opp museinndata, noe som kan føre til pekerforsinkelse eller dupliserte knappehandlinger: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Kamera"

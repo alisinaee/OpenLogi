@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Проверять обновления?"
 update_consent_description = "OpenLogi может раз при запуске проверять наличие новой версии на %{host}. Обновления не загружаются автоматически, телеметрия не отправляется. Это можно изменить в настройках."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Ресурсы"
@@ -778,6 +779,8 @@ input_interception = "Перехват ввода"
 input_interception_description = "Обнаруживает другие приложения, перехватывающие поток событий мыши, что часто вызывает задержку указателя."
 no_other_app_is_intercepting_mouse_input = "Никакое другое приложение не перехватывает ввод мыши."
 input_interception_detected = "Другое приложение перехватывает ввод мыши, что может вызывать задержку указателя или дублирование действий кнопок: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Камера"

@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Controleren op updates?"
 update_consent_description = "OpenLogi kan bij elke start eenmaal op %{host} controleren op een nieuwe versie. Updates worden niet automatisch gedownload en er wordt geen telemetrie verzonden. Dit kun je wijzigen in Instellingen."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Bronnen"
@@ -778,6 +779,8 @@ input_interception = "Invoeronderschepping"
 input_interception_description = "Detecteert andere apps die de muisgebeurtenissenstroom onderscheppen. Dit is een veelvoorkomende oorzaak van vertraging van de aanwijzer."
 no_other_app_is_intercepting_mouse_input = "Geen andere app onderschept muisinvoer."
 input_interception_detected = "Een andere app onderschept muisinvoer, wat kan leiden tot vertraging van de aanwijzer of dubbele knopacties: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Camera"

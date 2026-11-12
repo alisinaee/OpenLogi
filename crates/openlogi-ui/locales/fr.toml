@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Rechercher des mises à jour ?"
 update_consent_description = "OpenLogi peut rechercher une nouvelle version sur %{host} une fois par lancement. Il ne télécharge rien automatiquement et n’envoie aucune télémétrie. Vous pouvez modifier ce réglage."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Ressources"
@@ -778,6 +779,8 @@ input_interception = "Interception des entrées"
 input_interception_description = "Détecte les autres applications qui interceptent le flux d’événements de la souris, une cause fréquente de latence du pointeur."
 no_other_app_is_intercepting_mouse_input = "Aucune autre application n’intercepte les entrées de la souris."
 input_interception_detected = "Une autre application intercepte les entrées de la souris, ce qui peut provoquer une latence du pointeur ou des actions de bouton en double : %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Caméra"

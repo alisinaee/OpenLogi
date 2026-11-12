@@ -718,6 +718,7 @@ channel_stable = "Stable"
 channel_beta = "Beta"
 check_for_updates_consent_title = "Controllare gli aggiornamenti?"
 update_consent_description = "OpenLogi può verificare su %{host} la presenza di una nuova versione una volta per avvio. Non scarica automaticamente né invia telemetria. Puoi modificare questa opzione nelle Impostazioni."
+github_releases = "GitHub Releases"
 
 [assets]
 assets = "Risorse"
@@ -778,6 +779,8 @@ input_interception = "Intercettazione input"
 input_interception_description = "Rileva altre app che intercettano il flusso di eventi del mouse, una causa comune di lentezza del puntatore."
 no_other_app_is_intercepting_mouse_input = "Nessun'altra app sta intercettando l'input del mouse."
 input_interception_detected = "Un'altra app sta intercettando l'input del mouse, il che può causare lentezza del puntatore o azioni dei pulsanti duplicate: %{apps}"
+live_events = "Live events (newest first)"
+live_events_hint = "(click or scroll to see what the hook receives)"
 
 [camera]
 camera = "Fotocamera"
