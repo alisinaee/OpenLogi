@@ -17,7 +17,7 @@ use gpui::{
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
     CanvasView, Corners, Freshness, Reading, Rect, TITLE_H, TileStyle, ViewEntry, ViewRow,
-    ViewTile, Visibility, Widget, WidgetView, label_width_estimate, logical_px,
+    ViewTile, Visibility, Widget, WidgetView, logical_px,
 };
 
 /// Muted hues for the letter a tile falls back to when it has no icon.
@@ -708,13 +708,19 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
 
 /// Horizontal padding on each side of a row title's pill, in logical px at scale 1.
 const ROW_PILL_PAD: f32 = 6.0;
+/// The row title's font size, in logical px at scale 1.
+const ROW_TITLE_PX: f32 = 11.0;
+/// An upper bound, in em, of one uppercase character of a row title with its
+/// letter spacing. An undershoot would cut the title, so the bound is generous.
+const ROW_TITLE_CHAR_EM: f32 = 0.72;
 
-/// The width of a row title's pill, in px at `scale`: its label as the layout
-/// estimates it, plus the padding on each side, and never wider than the title
-/// band `band_w` (logical px).
+/// The width of a row title's pill, in px at `scale`: an upper bound of its
+/// uppercase text plus the padding on each side, and never wider than the title
+/// band `band_w` (logical px). Text wider than the pill is truncated.
 pub(crate) fn row_title_pill_w(label: &str, band_w: u32, scale: f32) -> f32 {
     let chars = u32::try_from(label.chars().count()).unwrap_or(u32::MAX);
-    let text = f32::from(u16::try_from(label_width_estimate(chars)).unwrap_or(u16::MAX));
+    let chars = f32::from(u16::try_from(chars).unwrap_or(u16::MAX));
+    let text = chars * ROW_TITLE_CHAR_EM * ROW_TITLE_PX;
     let band = f32::from(u16::try_from(band_w).unwrap_or(u16::MAX));
     (text + 2.0 * ROW_PILL_PAD).min(band) * scale
 }
@@ -1271,24 +1277,23 @@ mod row_pill_tests {
     use super::*;
 
     #[test]
-    fn a_row_title_pill_hugs_its_text_plus_padding() {
-        // "PINNED" is six characters: 39 px of text at the estimate, plus 6 px a side.
-        assert!((row_title_pill_w("PINNED", 400, 1.0) - 51.0).abs() < f32::EPSILON);
-        assert!((row_title_pill_w("PINNED", 400, 1.5) - 76.5).abs() < 1e-3);
+    fn a_row_title_pill_is_at_least_an_uppercase_bound_of_its_text_plus_padding() {
+        let labels = ["PINNED", "WINDOWS", "RECENT", "MOST USED", "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"];
+        assert_eq!(labels[4].chars().count(), 32);
+        for label in labels {
+            let chars = f32::from(u16::try_from(label.chars().count()).unwrap_or(u16::MAX));
+            for scale in [0.75_f32, 1.0, 1.5] {
+                let bound = (chars * 0.72 * 11.0 + 2.0 * 6.0) * scale;
+                let width = row_title_pill_w(label, 400, scale);
+                assert!(width + 1e-3 >= bound, "{label} at {scale}: {width} < bound {bound}");
+            }
+        }
     }
 
     #[test]
-    fn a_row_title_pill_is_never_wider_than_its_text_and_padding_or_its_band() {
-        let labels = ["PINNED", "WINDOWS", "RECENT", "MOST USED", "A", "A LONG LIST TITLE"];
-        for label in labels {
-            let chars = u32::try_from(label.chars().count()).unwrap_or(u32::MAX);
+    fn a_row_title_pill_is_never_wider_than_its_band() {
+        for label in ["PINNED", "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"] {
             for scale in [0.75_f32, 1.0, 1.5] {
-                let estimate = f32::from(u16::try_from(label_width_estimate(chars)).unwrap_or(0));
-                let width = row_title_pill_w(label, 400, scale);
-                assert!(
-                    width <= (estimate + 2.0 * ROW_PILL_PAD) * scale + 1e-3,
-                    "{label} at {scale}: {width} wider than text plus padding"
-                );
                 let narrow = row_title_pill_w(label, 30, scale);
                 assert!(narrow <= 30.0 * scale + 1e-3, "{label}: wider than its band");
             }
