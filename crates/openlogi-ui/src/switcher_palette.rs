@@ -49,8 +49,12 @@ pub struct Palette {
     pub tile_highlight: Hsla,
     /// The soft drop shadow under a filled tile.
     pub tile_shadow: Hsla,
-    /// A selected page tab's fill, and an unselected one's.
+    /// A selected page tab's fill: the accent, opaque enough to stand out on a
+    /// see-through card (at least [`SELECTED_TAB_ALPHA`]).
     pub tab_current: Hsla,
+    /// The name on the selected tab, black or white, whichever reads better on
+    /// [`tab_current`](Self::tab_current) over the card.
+    pub tab_current_text: Hsla,
     /// See [`tab_current`](Self::tab_current).
     pub tab_fill: Hsla,
     /// The pill behind text drawn straight on the card (unselected tab names,
@@ -186,6 +190,9 @@ pub const PILL_BELOW: f32 = 0.7;
 /// The alpha of that pill, the least that keeps its text readable over a
 /// see-through card.
 const PILL_ALPHA: f32 = 0.6;
+/// The alpha of the selected tab's accent fill, opaque enough to stay the most
+/// prominent tab on a see-through card.
+pub const SELECTED_TAB_ALPHA: f32 = 0.9;
 
 /// How close, in degrees of hue, a normal bar's accent may sit to the alert or
 /// warning hue before the bar goes neutral.
@@ -357,6 +364,17 @@ impl Palette {
                 base.label
             }
         });
+        let tab_current = Hsla {
+            a: SELECTED_TAB_ALPHA,
+            ..accent_colour(appearance.accent)
+        };
+        let tab_current_text = [hsl(0.0, 0.0, 0.0, 1.0), hsl(0.0, 0.0, 1.0, 1.0)]
+            .into_iter()
+            .max_by(|a, b| {
+                let backdrop = over(tab_current, card);
+                contrast(opaque(*a), backdrop).total_cmp(&contrast(opaque(*b), backdrop))
+            })
+            .unwrap_or(text);
         let outline = if base.light {
             hsl(0.0, 0.0, 0.0, 0.08)
         } else {
@@ -404,7 +422,8 @@ impl Palette {
             widget_outline: hsl(0.0, 0.0, 1.0, 0.08),
             tile_highlight: hsl(0.0, 0.0, 1.0, 0.06),
             tile_shadow: hsl(0.0, 0.0, 0.0, 0.22),
-            tab_current: hsl(0.0, 0.0, 1.0, 0.16),
+            tab_current,
+            tab_current_text,
             tab_fill: hsl(0.0, 0.0, 1.0, 0.06),
             pill,
             pill_text,
@@ -507,7 +526,7 @@ mod tests {
                     "label on tab",
                 ),
                 (
-                    opaque(palette.text),
+                    opaque(palette.tab_current_text),
                     over(palette.tab_current, card),
                     "text on current tab",
                 ),
@@ -657,6 +676,44 @@ mod tests {
     fn hue_distance_takes_the_short_way_round() {
         assert!((hue_distance_degrees(0.99, 0.01) - 7.2).abs() < 0.01);
         assert!((hue_distance_degrees(0.0, 0.5) - 180.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_selected_tab_reads_on_every_material_opacity_theme_and_accent() {
+        for theme in [
+            Theme::Graphite,
+            Theme::Midnight,
+            Theme::Slate,
+            Theme::Paper,
+            Theme::Mono,
+        ] {
+            for material in [Material::Translucent, Material::Frosted] {
+                for opacity in [20_u8, 50, 100] {
+                    for accent in every_accent() {
+                        let appearance = Appearance {
+                            theme,
+                            material,
+                            opacity,
+                            accent,
+                            ..Appearance::default()
+                        };
+                        let palette = Palette::of(&appearance);
+                        let context =
+                            format!("{theme:?} {material:?} {opacity} {accent:?} selected tab");
+                        assert!(
+                            palette.tab_current.a >= 0.85,
+                            "{context}: fill alpha {}",
+                            palette.tab_current.a
+                        );
+                        let ratio = contrast(
+                            opaque(palette.tab_current_text),
+                            over(palette.tab_current, opaque(palette.card)),
+                        );
+                        assert!(ratio >= 4.5, "{context}: {ratio:.2}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

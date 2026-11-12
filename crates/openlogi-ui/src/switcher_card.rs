@@ -753,7 +753,11 @@ fn page_tabs(
                 .overflow_hidden()
                 .text_size(px((11.0 * scale).max(4.0)))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if current { p.text } else { p.card_text() })
+                .text_color(if current {
+                    p.tab_current_text
+                } else {
+                    p.card_text()
+                })
                 .child(div().truncate().child(page_title(index, name)))
                 .into_any_element(),
         );
