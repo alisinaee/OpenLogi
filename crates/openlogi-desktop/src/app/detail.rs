@@ -242,7 +242,7 @@ fn detail_navigation(
                         .size_4()
                         .flex_none(),
                 )
-                .child(tab.label())
+                .child(truncated(tab.label()).flex_1())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.active_tab = tab;
                     if tab == DetailTab::Pointer {
