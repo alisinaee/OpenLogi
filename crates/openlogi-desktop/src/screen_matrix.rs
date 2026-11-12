@@ -245,7 +245,8 @@ fn the_add_device_window_stays_inside_at_every_frame(cx: &mut TestAppContext) {
             install_state(cx, scale, false);
             let (_, mut visual) = host(cx, AddDeviceView::new);
             draw_at(&mut visual, scale, client);
-            assert_in_window(&mut visual, &["add-device-window"]);
+            assert_in_window(&mut visual, &["add-device-window", "pairing-cancel"]);
+            assert_inside(&mut visual, "add-device-window", &["pairing-cancel"]);
         }
     }
     rust_i18n::set_locale("en");
@@ -284,7 +285,8 @@ fn the_any_mouse_window_stays_inside_at_every_frame(cx: &mut TestAppContext) {
             install_state(cx, scale, false);
             let (_, mut visual) = host(cx, GenericInputView::new);
             draw_at(&mut visual, scale, client);
-            assert_in_window(&mut visual, &["any-mouse-window"]);
+            assert_in_window(&mut visual, &["any-mouse-window", "any-mouse-shortcut-field"]);
+            assert_inside(&mut visual, "any-mouse-window", &["any-mouse-shortcut-field"]);
         }
     }
     rust_i18n::set_locale("en");
