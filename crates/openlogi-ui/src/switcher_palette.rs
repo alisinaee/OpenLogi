@@ -53,6 +53,12 @@ pub struct Palette {
     pub tab_current: Hsla,
     /// See [`tab_current`](Self::tab_current).
     pub tab_fill: Hsla,
+    /// The pill behind text drawn straight on the card (unselected tab names,
+    /// row titles). Present only when the card is see-through enough, below
+    /// [`PILL_BELOW`], that the label colours alone would not read.
+    pub pill: Option<Hsla>,
+    /// The colour of text on [`pill`](Self::pill), picked for contrast against it.
+    pub pill_text: Hsla,
     /// The dimming behind a full-screen card.
     pub backdrop: Hsla,
     /// A selected widget's fill.
@@ -175,6 +181,49 @@ pub enum TileState {
     Pressed,
 }
 
+/// The card's effective opacity below which text drawn straight on it gets a pill.
+pub const PILL_BELOW: f32 = 0.7;
+/// The alpha of that pill, the least that keeps its text readable over a
+/// see-through card.
+const PILL_ALPHA: f32 = 0.6;
+
+/// The WCAG 2.x contrast ratio of two colours.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    fn luminance(colour: Hsla) -> f32 {
+        let rgb = colour.to_rgb();
+        let lin = |c: f32| {
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// `colour` with its alpha taken as 1, so a comparison ignores transparency.
+fn opaque(mut colour: Hsla) -> Hsla {
+    colour.a = 1.0;
+    colour
+}
+
+/// `top` painted over `bottom`, as an opaque colour.
+fn over(top: Hsla, bottom: Hsla) -> Hsla {
+    let (t, b) = (top.to_rgb(), opaque(bottom).to_rgb());
+    let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
+    gpui::Rgba {
+        r: mix(t.r, b.r),
+        g: mix(t.g, b.g),
+        b: mix(t.b, b.b),
+        a: 1.0,
+    }
+    .into()
+}
+
 /// The action tile's fill, the same in every theme.
 const ACTION: Hsla = hsl(150.0 / 360.0, 0.10, 0.19, 1.0);
 /// Red of a bar at its limit, and of a badge.
@@ -213,6 +262,13 @@ impl Palette {
     #[must_use]
     pub fn tile_edge(&self, fill: Hsla) -> Hsla {
         self.shifted(fill, 0.06)
+    }
+
+    /// The colour of an unselected tab name or row title: the pill's text when a
+    /// pill is drawn behind it, otherwise the label colour.
+    #[must_use]
+    pub fn card_text(&self) -> Hsla {
+        self.pill.map_or(self.label, |_| self.pill_text)
     }
 
     /// The glow round a selected tile: the accent at 35%.
@@ -258,6 +314,18 @@ impl Palette {
         card.a = card_alpha(appearance);
         let tile = base.tile;
         let text = base.text;
+        let pill = (card.a < PILL_BELOW).then(|| Hsla {
+            a: PILL_ALPHA,
+            ..tile
+        });
+        let pill_text = pill.map_or(text, |pill| {
+            let backdrop = over(pill, card);
+            if contrast(opaque(text), backdrop) >= contrast(opaque(base.label), backdrop) {
+                text
+            } else {
+                base.label
+            }
+        });
         let outline = if base.light {
             hsl(0.0, 0.0, 0.0, 0.08)
         } else {
@@ -307,6 +375,8 @@ impl Palette {
             tile_shadow: hsl(0.0, 0.0, 0.0, 0.22),
             tab_current: hsl(0.0, 0.0, 1.0, 0.16),
             tab_fill: hsl(0.0, 0.0, 1.0, 0.06),
+            pill,
+            pill_text,
             backdrop: hsl(0.0, 0.0, 0.0, 0.45),
             widget_selected: hsl(0.0, 0.0, 1.0, 0.08),
             radius_scale: radius_scale(appearance.corners),
@@ -322,29 +392,6 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The WCAG 2.x contrast ratio of two colours.
-    fn contrast(a: Hsla, b: Hsla) -> f32 {
-        fn luminance(colour: Hsla) -> f32 {
-            let rgb = colour.to_rgb();
-            let lin = |c: f32| {
-                if c <= 0.03928 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
-        }
-        let (la, lb) = (luminance(a), luminance(b));
-        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
-        (hi + 0.05) / (lo + 0.05)
-    }
-
-    fn opaque(mut colour: Hsla) -> Hsla {
-        colour.a = 1.0;
-        colour
-    }
 
     #[test]
     fn the_default_appearance_keeps_the_original_colours() {
@@ -448,17 +495,50 @@ mod tests {
         }
     }
 
-    /// `top` painted over `bottom`, as an opaque colour.
-    fn over(top: Hsla, bottom: Hsla) -> Hsla {
-        let (t, b) = (top.to_rgb(), opaque(bottom).to_rgb());
-        let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
-        gpui::Rgba {
-            r: mix(t.r, b.r),
-            g: mix(t.g, b.g),
-            b: mix(t.b, b.b),
-            a: 1.0,
+    #[test]
+    fn see_through_cards_put_a_pill_behind_unselected_card_text() {
+        for theme in [
+            Theme::Graphite,
+            Theme::Midnight,
+            Theme::Slate,
+            Theme::Paper,
+            Theme::Mono,
+        ] {
+            for material in [Material::Translucent, Material::Frosted] {
+                for opacity in [20_u8, 50, 100] {
+                    let appearance = Appearance {
+                        theme,
+                        material,
+                        opacity,
+                        ..Appearance::default()
+                    };
+                    let palette = Palette::of(&appearance);
+                    let context = format!("{theme:?} {material:?} opacity {opacity}");
+                    let text = palette.card_text();
+                    let card = opaque(palette.card);
+                    if let Some(pill) = palette.pill {
+                        assert!(palette.card.a < PILL_BELOW, "{context}: pill on a dense card");
+                        assert!(pill.a >= 0.6, "{context}: pill alpha {}", pill.a);
+                        let ratio = contrast(opaque(text), over(pill, card));
+                        assert!(ratio >= 4.5, "{context}: card text on pill {ratio:.2}");
+                    } else {
+                        assert!(
+                            palette.card.a >= PILL_BELOW,
+                            "{context}: no pill on a see-through card"
+                        );
+                        let ratio = contrast(opaque(text), card);
+                        assert!(ratio >= 4.5, "{context}: card text on card {ratio:.2}");
+                    }
+                }
+            }
         }
-        .into()
+    }
+
+    #[test]
+    fn an_opaque_card_draws_no_pill_and_keeps_the_label_colour() {
+        let palette = Palette::of(&Appearance::default());
+        assert!(palette.pill.is_none());
+        assert_eq!(palette.card_text(), palette.label);
     }
 
     #[test]

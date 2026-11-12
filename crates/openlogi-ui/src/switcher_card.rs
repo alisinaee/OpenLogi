@@ -614,7 +614,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     };
     let parts = widget_parts(face.w, face.h, scale);
     let pad = TILE_PAD * scale;
-    let mut root = div()
+    let root = div()
         .w(px(face.w))
         .h(px(face.h))
         .p(px(pad))
@@ -745,11 +745,15 @@ fn page_tabs(
                 } else {
                     gpui::transparent_black()
                 })
-                .bg(if current { p.tab_current } else { p.tab_fill })
+                .bg(if current {
+                    p.tab_current
+                } else {
+                    p.pill.unwrap_or(p.tab_fill)
+                })
                 .overflow_hidden()
                 .text_size(px((11.0 * scale).max(4.0)))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if current { p.text } else { p.label })
+                .text_color(if current { p.text } else { p.card_text() })
                 .child(div().truncate().child(page_title(index, name)))
                 .into_any_element(),
         );
@@ -867,10 +871,20 @@ pub fn canvas_card_pressed(
                     .top(at(title.y))
                     .w(at(title.w))
                     .h(at(title.h))
+                    .flex()
+                    .items_center()
+                    .px(px(4.0 * scale))
+                    .rounded(px(6.0 * scale))
+                    .overflow_hidden()
+                    .when_some(p.pill, |band, pill| band.bg(pill))
                     .text_size(px((11.0 * scale).max(4.0)))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.label)
-                    .child(SharedString::from(row_title(row).to_uppercase()))
+                    .text_color(p.card_text())
+                    .child(
+                        div()
+                            .truncate()
+                            .child(SharedString::from(row_title(row).to_uppercase())),
+                    )
                     .into_any_element(),
             );
         }
