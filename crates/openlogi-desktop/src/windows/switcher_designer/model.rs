@@ -434,7 +434,9 @@ pub fn unique_copy_name(base: &str, names: &[String], copy: impl Fn(&str) -> Str
 }
 
 fn is_taken(candidate: &str, names: &[String]) -> bool {
-    names.iter().any(|name| name.eq_ignore_ascii_case(candidate))
+    names
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(candidate))
 }
 
 #[cfg(test)]
@@ -455,7 +457,10 @@ mod name_tests {
     #[test]
     fn a_copy_is_x_copy_then_x_copy_2() {
         let copy = |base: &str| format!("{base} copy");
-        assert_eq!(unique_copy_name("Work", &names(&["Work"]), copy), "Work copy");
+        assert_eq!(
+            unique_copy_name("Work", &names(&["Work"]), copy),
+            "Work copy"
+        );
         let with_one = names(&["Work", "Work copy"]);
         assert_eq!(unique_copy_name("Work", &with_one, copy), "Work copy 2");
         let with_two = names(&["Work", "Work copy", "work copy 2"]);

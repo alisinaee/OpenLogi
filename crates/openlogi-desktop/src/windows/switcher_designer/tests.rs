@@ -641,6 +641,62 @@ mod layout {
     }
 
     #[gpui::test]
+    fn a_reset_offers_undo_and_undo_brings_the_layout_back(cx: &mut TestAppContext) {
+        use gpui::SharedString;
+        use openlogi_core::switcher_layout::{MIN_COLUMNS, SwitcherLayout};
+
+        let (view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
+        let default_columns = SwitcherLayout::default_layout().columns;
+        let other = if default_columns > MIN_COLUMNS {
+            default_columns - 1
+        } else {
+            default_columns + 1
+        };
+        view.update(&mut cx, |designer, cx| {
+            let _ = designer.edit(cx, |layout| layout.set_columns(other));
+        });
+        view.update(&mut cx, |designer, cx| {
+            designer.edit_with_undo_notice(
+                cx,
+                SharedString::from("reset"),
+                |layout| {
+                    *layout = SwitcherLayout::default_layout();
+                    Ok(())
+                },
+            );
+        });
+        let offers_undo = view.read_with(&cx, |designer, _| {
+            designer.notice.as_ref().map(|notice| notice.undo)
+        });
+        assert_eq!(offers_undo, Some(true));
+        view.update(&mut cx, |designer, cx| designer.step_history(false, cx));
+        let (columns, notice) = view.read_with(&cx, |designer, _| {
+            (designer.model.draft().columns, designer.notice.is_some())
+        });
+        assert_eq!(columns, other);
+        assert!(!notice, "Undo clears the notice");
+    }
+
+    #[gpui::test]
+    fn a_reset_that_changes_nothing_shows_no_notice(cx: &mut TestAppContext) {
+        use gpui::SharedString;
+        use openlogi_core::switcher_layout::SwitcherLayout;
+
+        let (view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
+        view.update(&mut cx, |designer, cx| {
+            designer.edit_with_undo_notice(
+                cx,
+                SharedString::from("reset"),
+                |layout| {
+                    *layout = SwitcherLayout::default_layout();
+                    Ok(())
+                },
+            );
+        });
+        assert!(view.read_with(&cx, |designer, _| designer.notice.is_none()));
+    }
+
+    #[gpui::test]
     fn the_stage_and_sidebar_stay_inside_the_window_at_the_floor(cx: &mut TestAppContext) {
         let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_MAX_W);
         assert_inside(&mut cx, "designer-toolbar", &["designer-history"]);

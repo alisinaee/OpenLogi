@@ -436,12 +436,7 @@ fn templates_section(
                 .w_full()
                 .label(template_name(template))
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        let _ = this.edit(cx, |layout| {
-                            *layout = template.layout();
-                            Ok(())
-                        });
-                    });
+                    let _ = weak.update(cx, |this, cx| replace_with_template(this, template, cx));
                 }),
         );
     }
@@ -524,16 +519,27 @@ fn templates_menu(cx: &mut Context<SwitcherDesignerView>) -> impl IntoElement {
                 let weak = weak.clone();
                 menu.item(
                     PopupMenuItem::new(template_name(template)).on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            let _ = this.edit(cx, |layout| {
-                                *layout = template.layout();
-                                Ok(())
-                            });
-                        });
+                        let _ =
+                            weak.update(cx, |this, cx| replace_with_template(this, template, cx));
                     }),
                 )
             })
         })
+}
+
+/// Replace the draft with `template`, with a notice that offers Undo.
+fn replace_with_template(
+    this: &mut SwitcherDesignerView,
+    template: Template,
+    cx: &mut Context<SwitcherDesignerView>,
+) {
+    let text = SharedString::from(
+        tr!("switcher_designer.notice_template", name => template_name(template)).to_string(),
+    );
+    this.edit_with_undo_notice(cx, text, |layout| {
+        *layout = template.layout();
+        Ok(())
+    });
 }
 
 /// The localized name of a template.
@@ -619,10 +625,14 @@ fn history_controls(
             icon_button("reset-layout", RESET_ICON, &reset)
                 .ghost()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    let _ = this.edit(cx, |layout| {
-                        *layout = SwitcherLayout::default_layout();
-                        Ok(())
-                    });
+                    this.edit_with_undo_notice(
+                        cx,
+                        SharedString::from(tr!("switcher_designer.notice_reset").to_string()),
+                        |layout| {
+                            *layout = SwitcherLayout::default_layout();
+                            Ok(())
+                        },
+                    );
                 })),
         )
 }

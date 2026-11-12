@@ -21,9 +21,9 @@ use gpui_component::{
 };
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::switcher_layout::{
-    CanvasView, Fit, Geometry, LayoutError, common_frame, MAX_COLUMNS, MAX_ROW_HEIGHT, MAX_TILE_SPAN, MIN_COLUMNS,
-    Membership, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, Tile, TileContent,
-    ViewEntry, ViewRow, Visibility, WidgetView, fit, logical_px,
+    CanvasView, Fit, Geometry, LayoutError, MAX_COLUMNS, MAX_ROW_HEIGHT, MAX_TILE_SPAN,
+    MIN_COLUMNS, Membership, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, Tile,
+    TileContent, ViewEntry, ViewRow, Visibility, WidgetView, common_frame, fit, logical_px,
 };
 use openlogi_core::switcher_rows::RowApp;
 use openlogi_ui::switcher_card::canvas_card;
@@ -31,7 +31,8 @@ use openlogi_ui::switcher_card::{Face, Selected, tile_face};
 use openlogi_ui::switcher_palette::TileState;
 
 use super::model::Selection;
-use super::{Gesture, SwitcherDesignerView, row_title, tile_key};
+use super::{Gesture, Notice, SwitcherDesignerView, row_title, tile_key};
+use crate::ui::components::control_button;
 use crate::ui::theme;
 
 /// Room kept free around the overlay on the stage, in drawn px.
@@ -40,7 +41,8 @@ const MARGIN: f32 = 60.0;
 const TOOLBAR_H: f32 = 52.0;
 /// The tile sizes the designer offers, as `(columns, rows)`: the tile's context
 /// menu and the inspector's size buttons both read this list.
-pub(super) const TILE_SIZES: [(u8, u8); 7] = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (3, 2), (4, 2)];
+pub(super) const TILE_SIZES: [(u8, u8); 7] =
+    [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (3, 2), (4, 2)];
 
 /// The row visibility icons, from the lucide set the asset source bundles.
 const EYE_ICON: &str = "icons/eye.svg";
@@ -366,7 +368,7 @@ pub(super) fn stage(
         );
     }
     if let Some(notice) = &view.notice {
-        column = column.child(notice_line(notice, pal.text_danger));
+        column = column.child(notice_line(notice, cx));
     }
     if fit.capped {
         column = column.child(
@@ -416,13 +418,32 @@ fn frame_of(view: &SwitcherDesignerView, shown: &SwitcherLayout, current: usize)
     common_frame(&views)
 }
 
-/// Why the last edit was refused.
-fn notice_line(notice: &SharedString, color: gpui::Hsla) -> gpui::AnyElement {
-    div()
-        .mt_2()
+/// The line under the stage. A notice that reports a big edit offers Undo; a
+/// refused edit only says why.
+fn notice_line(notice: &Notice, cx: &mut Context<SwitcherDesignerView>) -> gpui::AnyElement {
+    let pal = theme::palette(cx);
+    let text = div()
         .text_size(px(12.0))
-        .text_color(color)
-        .child(notice.clone())
+        .text_color(if notice.undo {
+            pal.text_muted
+        } else {
+            pal.text_danger
+        })
+        .child(notice.text.clone());
+    if !notice.undo {
+        return text.mt_2().into_any_element();
+    }
+    h_flex()
+        .mt_2()
+        .gap_2()
+        .items_center()
+        .child(text)
+        .child(
+            control_button("notice-undo")
+                .small()
+                .label(tr!("switcher_designer.undo").to_string())
+                .on_click(cx.listener(|this, _, _, cx| this.step_history(false, cx))),
+        )
         .into_any_element()
 }
 

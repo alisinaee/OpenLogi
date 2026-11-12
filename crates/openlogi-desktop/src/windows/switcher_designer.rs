@@ -171,9 +171,9 @@ pub struct SwitcherDesignerView {
     /// elsewhere cannot leave a move armed.
     _activation_obs: Subscription,
     _poll: Task<()>,
-    /// Why the last edit was refused, shown under the stage until it times out
-    /// or the next edit succeeds.
-    pub(super) notice: Option<SharedString>,
+    /// Why the last edit was refused, or what a big edit did and how to take it
+    /// back. Shown under the stage until it times out or the next edit succeeds.
+    pub(super) notice: Option<Notice>,
     /// Clears `notice`; replacing it cancels the previous timer.
     notice_timer: Option<Task<()>>,
 }
@@ -400,9 +400,34 @@ pub(super) fn preview_overlay(&self, cx: &App) {
         Ok(out)
     }
 
+    /// Apply an edit that replaces a lot at once (reset, a template). When it
+    /// changes the draft, the notice reports `text` and offers Undo.
+    pub(super) fn edit_with_undo_notice(
+        &mut self,
+        cx: &mut Context<Self>,
+        text: SharedString,
+        edit: impl FnOnce(&mut SwitcherLayout) -> Result<(), LayoutError>,
+    ) {
+        let before = self.model.draft().clone();
+        if self.edit(cx, edit).is_ok() && *self.model.draft() != before {
+            self.post_notice(Notice { text, undo: true }, cx);
+        }
+    }
+
     /// Tell the user why an edit was refused, for a few seconds.
     pub(super) fn show_notice(&mut self, error: LayoutError, cx: &mut Context<Self>) {
-        self.notice = Some(SharedString::from(error.to_string()));
+        self.post_notice(
+            Notice {
+                text: SharedString::from(error.to_string()),
+                undo: false,
+            },
+            cx,
+        );
+    }
+
+    /// Show `notice` under the stage for a few seconds, replacing any before it.
+    fn post_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        self.notice = Some(notice);
         self.notice_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE_FOR).await;
             let _ = this.update(cx, |this, cx| {
@@ -421,6 +446,7 @@ pub(super) fn preview_overlay(&self, cx: &App) {
             self.model.undo()
         };
         if moved {
+            self.notice = None;
             self.refresh_motion();
             self.save(cx);
             // Undo and redo can bring back a Look change too.
@@ -1034,6 +1060,15 @@ fn clamp_cells(value: f32, min: u8, max: u8) -> u8 {
 }
 
 /// How long a tile takes to slide to its new place.
+/// A line under the stage: why an edit was refused, or what a big edit did.
+#[derive(Clone, Debug)]
+pub(super) struct Notice {
+    /// The words shown.
+    pub(super) text: SharedString,
+    /// Whether the line offers Undo for the edit it reports.
+    pub(super) undo: bool,
+}
+
 /// How long a refused edit's notice stays under the stage.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 

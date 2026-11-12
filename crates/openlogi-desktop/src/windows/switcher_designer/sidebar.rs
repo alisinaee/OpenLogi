@@ -10,12 +10,8 @@ use gpui::{
     img, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
-    button::ButtonVariants as _,
-    h_flex,
-    scroll::ScrollableElement as _,
-    tooltip::Tooltip,
-    v_flex,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex,
+    scroll::ScrollableElement as _, tooltip::Tooltip, v_flex,
 };
 use openlogi_core::switcher_layout::{
     Accent, ClockStyle, Fill, Membership, Presentation, RowKind, TileContent, TileLook, TileStyle,
@@ -76,11 +72,31 @@ pub(super) fn sidebar(
 
 /// The sidebar's tabs in strip order: the tab, its glyph and its name's key.
 const SIDEBAR_TABS: [(SidebarTab, &str, &str); 5] = [
-    (SidebarTab::Apps, "action-icons/layout-grid.svg", "switcher_designer.tab_apps"),
-    (SidebarTab::Actions, "action-icons/keyboard.svg", "switcher_designer.tab_actions"),
-    (SidebarTab::Widgets, "action-icons/gauge.svg", "switcher_designer.tab_widgets"),
-    (SidebarTab::Inspector, "action-icons/sliders-horizontal.svg", "switcher_designer.tab_inspector"),
-    (SidebarTab::Look, "action-icons/palette.svg", "switcher_designer.tab_look"),
+    (
+        SidebarTab::Apps,
+        "action-icons/layout-grid.svg",
+        "switcher_designer.tab_apps",
+    ),
+    (
+        SidebarTab::Actions,
+        "action-icons/keyboard.svg",
+        "switcher_designer.tab_actions",
+    ),
+    (
+        SidebarTab::Widgets,
+        "action-icons/gauge.svg",
+        "switcher_designer.tab_widgets",
+    ),
+    (
+        SidebarTab::Inspector,
+        "action-icons/sliders-horizontal.svg",
+        "switcher_designer.tab_inspector",
+    ),
+    (
+        SidebarTab::Look,
+        "action-icons/palette.svg",
+        "switcher_designer.tab_look",
+    ),
 ];
 
 /// The tag a tab carries for layout tests: `sidebar-tab-<name>`.
@@ -130,8 +146,16 @@ fn tab_strip(
                 .justify_center()
                 .cursor_pointer()
                 .border_b_2()
-                .border_color(if selected { accent } else { gpui::transparent_black() })
-                .text_color(if selected { pal.text_primary } else { pal.text_muted })
+                .border_color(if selected {
+                    accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .text_color(if selected {
+                    pal.text_primary
+                } else {
+                    pal.text_muted
+                })
                 .child(gpui::svg().path(icon).size(px(16.0)))
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -637,7 +661,10 @@ fn look_body(
     ];
     let materials = [
         (Material::Solid, "switcher_designer.material_solid"),
-        (Material::Translucent, "switcher_designer.material_translucent"),
+        (
+            Material::Translucent,
+            "switcher_designer.material_translucent",
+        ),
         (Material::Frosted, "switcher_designer.material_frosted"),
     ];
     let corners = [
@@ -656,12 +683,24 @@ fn look_body(
         (Density::Roomy, "switcher_designer.density_roomy"),
     ];
 
-    let mut column = v_flex()
-        .gap_4()
-        .child(title_line("look-title", tr!("switcher_designer.look_title")));
+    let mut column = v_flex().gap_4().child(title_line(
+        "look-title",
+        tr!("switcher_designer.look_title"),
+    ));
 
-    let theme_row = choice_buttons(cx, "look-theme", &current, &themes, |a| a.theme, |a, v| a.theme = v);
-    column = column.child(field(pal, tr!("switcher_designer.look_theme").to_string(), theme_row));
+    let theme_row = choice_buttons(
+        cx,
+        "look-theme",
+        &current,
+        &themes,
+        |a| a.theme,
+        |a, v| a.theme = v,
+    );
+    column = column.child(field(
+        pal,
+        tr!("switcher_designer.look_theme").to_string(),
+        theme_row,
+    ));
 
     let mut accent_row = h_flex().gap_2().flex_wrap();
     for (index, (accent, _)) in accents.iter().enumerate() {
@@ -687,15 +726,31 @@ fn look_body(
                 })),
         );
     }
-    column = column.child(field(pal, tr!("switcher_designer.look_accent").to_string(), accent_row));
+    column = column.child(field(
+        pal,
+        tr!("switcher_designer.look_accent").to_string(),
+        accent_row,
+    ));
 
-    let material_row = choice_buttons(cx, "look-material", &current, &materials, |a| a.material, |a, v| a.material = v);
-    column = column.child(field(pal, tr!("switcher_designer.look_material").to_string(), material_row));
+    let material_row = choice_buttons(
+        cx,
+        "look-material",
+        &current,
+        &materials,
+        |a| a.material,
+        |a, v| a.material = v,
+    );
+    column = column.child(field(
+        pal,
+        tr!("switcher_designer.look_material").to_string(),
+        material_row,
+    ));
 
     if current.material != Material::Solid {
         let lower = current.clone();
         let higher = current.clone();
-        let opacity_title = tr!("switcher_designer.look_opacity", value => current.opacity.to_string());
+        let opacity_title =
+            tr!("switcher_designer.look_opacity", value => current.opacity.to_string());
         let opacity_tip = opacity_title.to_string();
         column = column.child(field(
             pal,
@@ -709,7 +764,13 @@ fn look_body(
                         .tooltip(opacity_tip.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let opacity = lower.opacity.saturating_sub(10).max(MIN_OPACITY);
-                            this.change_appearance(Appearance { opacity, ..lower.clone() }, cx);
+                            this.change_appearance(
+                                Appearance {
+                                    opacity,
+                                    ..lower.clone()
+                                },
+                                cx,
+                            );
                         })),
                 )
                 .child(
@@ -719,20 +780,59 @@ fn look_body(
                         .tooltip(opacity_tip.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let opacity = higher.opacity.saturating_add(10).min(MAX_OPACITY);
-                            this.change_appearance(Appearance { opacity, ..higher.clone() }, cx);
+                            this.change_appearance(
+                                Appearance {
+                                    opacity,
+                                    ..higher.clone()
+                                },
+                                cx,
+                            );
                         })),
                 ),
         ));
     }
 
-    let corner_row = choice_buttons(cx, "look-corners", &current, &corners, |a| a.corners, |a, v| a.corners = v);
-    column = column.child(field(pal, tr!("switcher_designer.look_corners").to_string(), corner_row));
+    let corner_row = choice_buttons(
+        cx,
+        "look-corners",
+        &current,
+        &corners,
+        |a| a.corners,
+        |a, v| a.corners = v,
+    );
+    column = column.child(field(
+        pal,
+        tr!("switcher_designer.look_corners").to_string(),
+        corner_row,
+    ));
 
-    let style_row = choice_buttons(cx, "look-tiles", &current, &styles, |a| a.tiles, |a, v| a.tiles = v);
-    column = column.child(field(pal, tr!("switcher_designer.look_tiles").to_string(), style_row));
+    let style_row = choice_buttons(
+        cx,
+        "look-tiles",
+        &current,
+        &styles,
+        |a| a.tiles,
+        |a, v| a.tiles = v,
+    );
+    column = column.child(field(
+        pal,
+        tr!("switcher_designer.look_tiles").to_string(),
+        style_row,
+    ));
 
-    let density_row = choice_buttons(cx, "look-density", &current, &densities, |a| a.density, |a, v| a.density = v);
-    column = column.child(field(pal, tr!("switcher_designer.look_density").to_string(), density_row));
+    let density_row = choice_buttons(
+        cx,
+        "look-density",
+        &current,
+        &densities,
+        |a| a.density,
+        |a, v| a.density = v,
+    );
+    column = column.child(field(
+        pal,
+        tr!("switcher_designer.look_density").to_string(),
+        density_row,
+    ));
 
     // Undo covers Look changes too, so the Look tab has only Reset here.
     let actions = h_flex().gap_2().child(
@@ -833,7 +933,10 @@ fn tile_look_fields(
                 .tooltip(tr!(key).to_string())
                 .selected(look.tint == Some(accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let next = TileLook { tint: Some(accent), ..look };
+                    let next = TileLook {
+                        tint: Some(accent),
+                        ..look
+                    };
                     let _ = this.edit(cx, |layout| layout.set_tile_look(row_id, index, next));
                 })),
         );
@@ -845,7 +948,10 @@ fn tile_look_fields(
             .tooltip(inherit)
             .selected(look.style.is_none())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let next = TileLook { style: None, ..look };
+                let next = TileLook {
+                    style: None,
+                    ..look
+                };
                 let _ = this.edit(cx, |layout| layout.set_tile_look(row_id, index, next));
             })),
     );
@@ -856,15 +962,26 @@ fn tile_look_fields(
                 .label(tr!(key).to_string())
                 .selected(look.style == Some(style))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let next = TileLook { style: Some(style), ..look };
+                    let next = TileLook {
+                        style: Some(style),
+                        ..look
+                    };
                     let _ = this.edit(cx, |layout| layout.set_tile_look(row_id, index, next));
                 })),
         );
     }
     v_flex()
         .gap_3()
-        .child(field(pal, tr!("switcher_designer.look_colour").to_string(), colours))
-        .child(field(pal, tr!("switcher_designer.look_style").to_string(), style_row))
+        .child(field(
+            pal,
+            tr!("switcher_designer.look_colour").to_string(),
+            colours,
+        ))
+        .child(field(
+            pal,
+            tr!("switcher_designer.look_style").to_string(),
+            style_row,
+        ))
         .into_any_element()
 }
 
@@ -1109,7 +1226,11 @@ fn row_inspector(
                     .label(tr!("switcher_designer.hide_when_empty").to_string())
                     .selected(hides)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = if hides { WhenEmpty::Keep } else { WhenEmpty::Hide };
+                        let next = if hides {
+                            WhenEmpty::Keep
+                        } else {
+                            WhenEmpty::Hide
+                        };
                         let _ = this.edit(cx, |layout| layout.set_row_when_empty(row_id, next));
                     })),
             )
