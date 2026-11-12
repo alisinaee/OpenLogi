@@ -43,7 +43,7 @@ use crate::services::ipc::UnpairFailure;
 use crate::state::{AppState, Attachment, DeviceRecord, ObservedConnection};
 use crate::ui::battery::{BatteryIndicator, glance_hint};
 use crate::ui::components::{control_input, save_cancel_footer, truncated, truncated_with_id};
-use crate::ui::theme::{self, ContentWidth, HEADER_H, Palette, Typography as _};
+use crate::ui::theme::{self, ContentWidth, Palette, Typography as _};
 use crate::windows::add_device::pairing_failure_text;
 
 /// Window width under which the Home header keeps only icons on its buttons
@@ -71,7 +71,7 @@ pub(super) fn home_header(window: &Window, cx: &mut Context<AppView>) -> impl In
     };
     h_flex()
         .debug_selector(|| "home-header".into())
-        .h(px(HEADER_H))
+        .h(theme::header_h())
         .w_full()
         .px_5()
         .gap_3()

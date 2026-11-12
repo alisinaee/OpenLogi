@@ -51,6 +51,28 @@ pub const CONTROL_H: f32 = 30.;
 
 const BASE_REM_SIZE: f32 = 16.;
 
+/// Standalone control height in rems, so it follows the interface scale with
+/// the text. Use this where the value is a layout length; a `const` context
+/// still needs the pixel constant above.
+pub const fn control_h() -> Rems {
+    rems(CONTROL_H / BASE_REM_SIZE)
+}
+
+/// Header band height in rems (see [`control_h`]).
+pub const fn header_h() -> Rems {
+    rems(HEADER_H / BASE_REM_SIZE)
+}
+
+/// Footer height in rems (see [`control_h`]).
+pub const fn footer_h() -> Rems {
+    rems(FOOTER_H / BASE_REM_SIZE)
+}
+
+/// Detail rail width in rems (see [`control_h`]).
+pub const fn detail_rail_w() -> Rems {
+    rems(DETAIL_RAIL_W / BASE_REM_SIZE)
+}
+
 /// Maximum-width scale for detail-tab content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentWidth {

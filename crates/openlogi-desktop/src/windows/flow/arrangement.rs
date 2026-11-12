@@ -370,7 +370,7 @@ fn tray_chip(
         .selected(is_selected)
         .on_click(cx.listener(move |this, _, _, cx| this.select(host.clone(), cx)))
         .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-        .h(px(theme::CONTROL_H))
+        .h(theme::control_h())
         .px_3()
         .flex()
         .items_center()

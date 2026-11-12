@@ -101,7 +101,7 @@ fn separator(color: Hsla) -> impl IntoElement {
 /// An icon-only button at the house height, with its tooltip as its name too.
 fn icon_button(id: impl Into<ElementId>, icon: &'static str, tip: &SharedString) -> Button {
     control_button(id)
-        .w(px(theme::CONTROL_H))
+        .w(theme::control_h())
         .icon(lucide(icon))
         .accessibility_label(tip.clone())
         .tooltip(tip.clone())
@@ -245,7 +245,7 @@ fn add_row_button(narrow: bool, cx: &mut Context<SwitcherDesignerView>) -> impl 
             }
         }));
     if narrow {
-        add_button.w(px(theme::CONTROL_H))
+        add_button.w(theme::control_h())
     } else {
         add_button.label(add)
     }
@@ -263,7 +263,7 @@ fn view_menu(
         .icon(lucide(VIEW_ICON))
         .tooltip(tr!("switcher_designer.view").to_string());
     let trigger = if narrow {
-        trigger.w(px(theme::CONTROL_H))
+        trigger.w(theme::control_h())
     } else {
         trigger.label(tr!("switcher_designer.view").to_string())
     };
@@ -350,7 +350,7 @@ fn templates_menu(narrow: bool, cx: &mut Context<SwitcherDesignerView>) -> impl 
         .icon(lucide(TEMPLATES_ICON))
         .tooltip(label.clone());
     let button = if narrow {
-        button.w(px(theme::CONTROL_H))
+        button.w(theme::control_h())
     } else {
         button.label(label)
     };

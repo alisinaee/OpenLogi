@@ -115,7 +115,7 @@ pub(super) fn profiles_menu(
         .icon(lucide(PROFILES_ICON))
         .tooltip(label.clone());
     let button = if narrow {
-        button.w(px(theme::CONTROL_H))
+        button.w(theme::control_h())
     } else {
         button.label(label)
     };

@@ -124,7 +124,7 @@ fn tab_strip(
                 .debug_selector(move || tab_tag(tab).into())
                 .flex_1()
                 .min_w_0()
-                .h(px(theme::CONTROL_H))
+                .h(theme::control_h())
                 .flex()
                 .items_center()
                 .justify_center()

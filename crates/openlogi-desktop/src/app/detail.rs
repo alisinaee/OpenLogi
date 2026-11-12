@@ -44,7 +44,7 @@ use crate::state::{AppState, BindingLayer, DeviceRecord, Load, StateEvents};
 use crate::ui::battery::BatteryIndicator;
 use crate::ui::components::{PanelCard, Toggle, toggle_row, truncated};
 use crate::ui::theme::{
-    self, ContentWidth, DETAIL_RAIL_W, HEADER_H, Palette, SCREEN_PAD, Typography as _,
+    self, ContentWidth, Palette, SCREEN_PAD, Typography as _,
 };
 
 mod backlight;
@@ -75,7 +75,7 @@ pub(super) fn detail_header(
         .and_then(|r| r.battery.as_ref())
         .map(BatteryIndicator::inline);
     h_flex()
-        .h(px(HEADER_H))
+        .h(theme::header_h())
         .flex_shrink_0()
         .w_full()
         .px_5()
@@ -196,7 +196,7 @@ fn detail_navigation(
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
     v_flex()
-        .w(px(DETAIL_RAIL_W))
+        .w(theme::detail_rail_w())
         .h_full()
         .flex_shrink_0()
         .gap_1()

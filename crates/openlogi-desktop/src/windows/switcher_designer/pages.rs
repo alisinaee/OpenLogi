@@ -323,7 +323,7 @@ pub(super) fn page_strip(
         .child(
             control_button("designer-page-add")
                 .ghost()
-                .w(px(theme::CONTROL_H))
+                .w(theme::control_h())
                 .icon(lucide(PLUS_ICON))
                 .accessibility_label(add.clone())
                 .tooltip(add)

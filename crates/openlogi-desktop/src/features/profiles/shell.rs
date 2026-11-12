@@ -169,7 +169,7 @@ fn profile_tab(
         .flex_none()
         .items_center()
         .gap_1p5()
-        .h(px(theme::CONTROL_H))
+        .h(theme::control_h())
         .px_2p5()
         .rounded(pal.control_radius)
         .cursor_pointer()
