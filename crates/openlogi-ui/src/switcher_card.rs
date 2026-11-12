@@ -17,7 +17,7 @@ use gpui::{
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
     CanvasView, Corners, Freshness, Reading, Rect, TITLE_H, TileStyle, ViewEntry, ViewRow,
-    ViewTile, Visibility, Widget, WidgetView, logical_px,
+    ViewTile, Visibility, Widget, WidgetView, label_width_estimate, logical_px,
 };
 
 /// Muted hues for the letter a tile falls back to when it has no icon.
@@ -706,6 +706,19 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     root.into_any_element()
 }
 
+/// Horizontal padding on each side of a row title's pill, in logical px at scale 1.
+const ROW_PILL_PAD: f32 = 6.0;
+
+/// The width of a row title's pill, in px at `scale`: its label as the layout
+/// estimates it, plus the padding on each side, and never wider than the title
+/// band `band_w` (logical px).
+pub(crate) fn row_title_pill_w(label: &str, band_w: u32, scale: f32) -> f32 {
+    let chars = u32::try_from(label.chars().count()).unwrap_or(u32::MAX);
+    let text = f32::from(u16::try_from(label_width_estimate(chars)).unwrap_or(u16::MAX));
+    let band = f32::from(u16::try_from(band_w).unwrap_or(u16::MAX));
+    (text + 2.0 * ROW_PILL_PAD).min(band) * scale
+}
+
 /// The page tabs in their strip: one small tile per page, placed at its strip
 /// rectangle less the scroll, the strip clipped at its edges, and a soft fade on
 /// each side that has tabs scrolled out of view. The shown page is lit and the
@@ -868,16 +881,17 @@ pub fn canvas_card_pressed(
     let gap = logical_px(view.cell.gap());
     for row in &view.rows {
         if let Some(title) = row.title {
+            let label = row_title(row).to_uppercase();
             children.push(
                 div()
                     .absolute()
                     .left(at(title.x))
                     .top(at(title.y))
-                    .w(at(title.w))
+                    .w(px(row_title_pill_w(&label, title.w, scale)))
                     .h(at(title.h))
                     .flex()
                     .items_center()
-                    .px(px(4.0 * scale))
+                    .px(px(ROW_PILL_PAD * scale))
                     .rounded(px(6.0 * scale))
                     .overflow_hidden()
                     .when_some(p.pill, |band, pill| band.bg(pill))
@@ -887,7 +901,7 @@ pub fn canvas_card_pressed(
                     .child(
                         div()
                             .truncate()
-                            .child(SharedString::from(row_title(row).to_uppercase())),
+                            .child(SharedString::from(label)),
                     )
                     .into_any_element(),
             );
@@ -1247,6 +1261,36 @@ mod render_tests {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod row_pill_tests {
+    use super::*;
+
+    #[test]
+    fn a_row_title_pill_hugs_its_text_plus_padding() {
+        // "PINNED" is six characters: 39 px of text at the estimate, plus 6 px a side.
+        assert!((row_title_pill_w("PINNED", 400, 1.0) - 51.0).abs() < f32::EPSILON);
+        assert!((row_title_pill_w("PINNED", 400, 1.5) - 76.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_row_title_pill_is_never_wider_than_its_text_and_padding_or_its_band() {
+        let labels = ["PINNED", "WINDOWS", "RECENT", "MOST USED", "A", "A LONG LIST TITLE"];
+        for label in labels {
+            let chars = u32::try_from(label.chars().count()).unwrap_or(u32::MAX);
+            for scale in [0.75_f32, 1.0, 1.5] {
+                let estimate = f32::from(u16::try_from(label_width_estimate(chars)).unwrap_or(0));
+                let width = row_title_pill_w(label, 400, scale);
+                assert!(
+                    width <= (estimate + 2.0 * ROW_PILL_PAD) * scale + 1e-3,
+                    "{label} at {scale}: {width} wider than text plus padding"
+                );
+                let narrow = row_title_pill_w(label, 30, scale);
+                assert!(narrow <= 30.0 * scale + 1e-3, "{label}: wider than its band");
             }
         }
     }

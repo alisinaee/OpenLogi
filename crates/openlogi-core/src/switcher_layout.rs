@@ -1162,6 +1162,14 @@ fn tiles_overlap(a: &Tile, b: &Tile) -> bool {
         && u16::from(b.line) < a_bottom
 }
 
+/// The estimated width, in logical px, of a label `chars` characters long at
+/// the switcher's 11 px label size: about 6.5 px a character. Tabs and row titles
+/// size their pills from this one estimate.
+#[must_use]
+pub const fn label_width_estimate(chars: u32) -> u32 {
+    chars.saturating_mul(13) / 2
+}
+
 /// The height of a page tab, in logical px.
 pub const TAB_H: u32 = 22;
 /// The narrowest a tab is, in logical px: a tab named by its text is never
@@ -1211,7 +1219,7 @@ pub fn tab_layout(names: &[String], body_w: u32, pad: u32, selected: usize) -> T
         } else {
             u32::try_from(name.chars().count()).unwrap_or(u32::MAX)
         };
-        let wanted = (chars.saturating_mul(13) / 2 + 20).clamp(TAB_NAMED_MIN_W, TAB_MAX_W);
+        let wanted = (label_width_estimate(chars) + 20).clamp(TAB_NAMED_MIN_W, TAB_MAX_W);
         let w = wanted.min(visible.w);
         tabs.push(Rect {
             x,
