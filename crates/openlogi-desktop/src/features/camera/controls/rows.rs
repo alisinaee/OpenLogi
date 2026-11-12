@@ -15,6 +15,14 @@ use openlogi_camera::CameraControl;
 
 use super::{BUILTIN_PROFILES, CameraControlsPanel, ControlSlider};
 
+/// Narrowest a control's label column gets before it cuts its text; wider
+/// labels take the room the slider leaves.
+const LABEL_MIN_W: f32 = 96.;
+/// Narrowest the value column gets; the value grows with its digits.
+const VALUE_MIN_W: f32 = 36.;
+/// Width of the Auto column, kept so sliders line up across rows.
+const AUTO_MIN_W: f32 = 46.;
+
 /// Indices of the lens (camera-terminal) or image (processing-unit) sliders,
 /// preserving [`CameraControl::ALL`] order.
 pub(super) fn section_indices(sliders: &[ControlSlider], lens: bool) -> Vec<usize> {
@@ -126,8 +134,7 @@ pub(super) fn control_row(
         ))
         .child(
             truncated(slider.label.clone())
-                .w(px(96.))
-                .flex_shrink_0()
+                .min_w(px(LABEL_MIN_W))
                 .text_body()
                 .text_color(pal.text_muted),
         )
@@ -141,7 +148,7 @@ pub(super) fn control_row(
         )
         .child(
             BaseButton::new(("camera-control-value", ix))
-                .w(px(36.))
+                .min_w(px(VALUE_MIN_W))
                 .flex_shrink_0()
                 .justify_end()
                 .text_body()
@@ -159,7 +166,11 @@ pub(super) fn control_row(
 
     // Every row carries the trailing Auto column — empty for controls without
     // an auto mode — so the sliders and values align across the whole panel.
-    let mut auto_cell = div().w(px(46.)).flex_shrink_0().flex().justify_end();
+    let mut auto_cell = div()
+        .min_w(px(AUTO_MIN_W))
+        .flex_shrink_0()
+        .flex()
+        .justify_end();
     if let Some(on) = auto_on
         && let Some(toggle) = slider.control.auto_toggle()
         && let Some(auto_ix) = panel.autos.iter().position(|a| a.toggle == toggle)
@@ -286,8 +297,7 @@ fn choice_row(
         .items_center()
         .child(
             truncated(slider.label.clone())
-                .w(px(96.))
-                .flex_shrink_0()
+                .min_w(px(LABEL_MIN_W))
                 .text_body()
                 .text_color(pal.text_muted),
         )
@@ -313,8 +323,7 @@ fn binary_control_row(
         .items_center()
         .child(
             truncated(slider.label.clone())
-                .w(px(96.))
-                .flex_shrink_0()
+                .min_w(px(LABEL_MIN_W))
                 .text_body()
                 .text_color(pal.text_muted),
         )
