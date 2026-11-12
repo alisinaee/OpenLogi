@@ -51,7 +51,7 @@ use crate::features::profiles::profile_name;
 use crate::services::assets::{GlowGeometry, ResolvedAsset};
 use crate::state::{AppState, DeviceKey, DeviceRecord, StateEvent, StateEvents};
 use crate::ui::action::localized_action_label;
-use crate::ui::components::MenuRow;
+use crate::ui::components::{MenuRow, truncated};
 use crate::ui::theme::{self, ACCENT_BLUE, Palette, Typography as _};
 use gpui::{Animation, AnimationExt, ease_out_quint, img};
 
@@ -714,12 +714,9 @@ fn key_overview(
             .selected(hovered == Some(idx))
             .aria_label(slot.summary())
             .child(
-                div()
+                truncated(slot.label.clone())
                     .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_caption()
-                    .child(slot.label.clone()),
+                    .text_caption(),
             )
             .child(
                 h_flex()
@@ -735,13 +732,10 @@ fn key_overview(
                             .text_color(binding_color),
                     )
                     .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
+                        truncated(slot.binding.clone())
                             .text_caption()
                             .text_color(binding_color)
-                            .when(slot.bound, |text| text.font_weight(FontWeight::MEDIUM))
-                            .child(slot.binding.clone()),
+                            .when(slot.bound, |text| text.font_weight(FontWeight::MEDIUM)),
                     ),
             )
             .on_hover(move |hovered, _window, cx| {

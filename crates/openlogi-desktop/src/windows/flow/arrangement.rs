@@ -21,6 +21,7 @@ use openlogi_core::config::{FlowEdge, FlowPeerName};
 use super::{FlowModel, FlowView, PeerModel, link_dot, link_label};
 use crate::state::{AppState, FlowHost};
 use crate::ui::theme::{self, Palette, Typography as _};
+use crate::ui::components::truncated;
 
 const TILE_W: f32 = 136.;
 const SCREEN_W: f32 = 120.;
@@ -62,11 +63,9 @@ impl Render for DraggedPeer {
             .opacity(0.85)
             .shadow_md()
             .child(
-                div()
+                truncated(SharedString::from(self.name.to_string()))
                     .px_2()
-                    .text_caption()
-                    .truncate()
-                    .child(SharedString::from(self.name.to_string())),
+                    .text_caption(),
             )
     }
 }
@@ -288,12 +287,10 @@ fn this_tile(selected: bool, pal: Palette, cx: &Context<FlowView>) -> BaseButton
         // bottom edge goes.
         .child(
             screen(pal, true, selected, false).child(
-                div()
+                truncated(tr!("flow.this_computer"))
                     .px_2()
-                    .truncate()
                     .text_caption()
-                    .text_color(theme::accent())
-                    .child(tr!("flow.this_computer")),
+                    .text_color(theme::accent()),
             ),
         )
 }
@@ -325,11 +322,9 @@ fn peer_tile(
         .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
         .child(screen(pal, false, is_selected, quiet).child(monitor_icon(pal)))
         .child(
-            div()
+            truncated(name)
                 .max_w(px(TILE_W))
-                .truncate()
-                .text_caption()
-                .child(name),
+                .text_caption(),
         )
         .child(
             h_flex()
@@ -399,7 +394,7 @@ fn tray_chip(
                 .size_3p5()
                 .text_color(pal.text_muted),
         )
-        .child(div().min_w_0().truncate().child(name))
+        .child(truncated(name))
         .child(
             div()
                 .flex_none()

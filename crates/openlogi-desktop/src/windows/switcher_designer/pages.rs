@@ -22,7 +22,7 @@ use openlogi_core::switcher_layout::{LayoutError, MAX_NAME_CHARS, MAX_PAGES};
 use super::SwitcherDesignerView;
 use super::model::{default_page_name, first_free_page_name, unique_copy_name};
 use super::stage::{PLUS_ICON, lucide};
-use crate::ui::components::{control_button, control_input, save_cancel_footer};
+use crate::ui::components::{control_button, control_input, save_cancel_footer, truncated};
 use crate::ui::theme;
 
 /// Height the page strip takes above the stage, in px.
@@ -299,7 +299,7 @@ pub(super) fn page_strip(
                 .when(!selected, |tab| tab.hover(|s| s.bg(pal.control_hover)))
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_page(index, cx)))
-                .child(div().max_w(px(NAME_MAX_W)).min_w_0().truncate().child(name))
+                .child(truncated(name).max_w(px(NAME_MAX_W)))
                 .child(
                     div()
                         .text_size(px(12.0))

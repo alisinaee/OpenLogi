@@ -9,6 +9,7 @@ use super::{
 use crate::platform::installation::{HomebrewCask, Installation, InstallationSource, LinuxPackage};
 use crate::ui::theme::FocusRingStyle as _;
 use crate::ui::theme::Typography as _;
+use crate::ui::components::truncated;
 use gpui_base::Link;
 use gpui_component::ActiveTheme as _;
 use openlogi_core::update_feed::UpdateChannel;
@@ -180,11 +181,9 @@ fn update_hero(updater: &Entity<Updater>, cx: &mut App) -> gpui::Div {
                                 .children(pill.map(|tag| tag.small().rounded_full())),
                         )
                         .child(
-                            div()
+                            truncated(message.unwrap_or_else(|| channel_label(channel)))
                                 .text_caption()
-                                .text_color(pal.text_muted)
-                                .truncate()
-                                .child(message.unwrap_or_else(|| channel_label(channel))),
+                                .text_color(pal.text_muted),
                         ),
                 ),
         )

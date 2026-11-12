@@ -42,7 +42,7 @@ use crate::services::assets::GlowGeometry;
 use crate::services::ipc::UnpairFailure;
 use crate::state::{AppState, Attachment, DeviceRecord, ObservedConnection};
 use crate::ui::battery::{BatteryIndicator, glance_hint};
-use crate::ui::components::{control_input, save_cancel_footer};
+use crate::ui::components::{control_input, save_cancel_footer, truncated, truncated_with_id};
 use crate::ui::theme::{self, ContentWidth, HEADER_H, Palette, Typography as _};
 use crate::windows::add_device::pairing_failure_text;
 
@@ -258,11 +258,9 @@ fn device_card(
                             )
                             .when_some(custom_model_subtitle(record), |column, model| {
                                 column.child(
-                                    div()
-                                        .truncate()
+                                    truncated(model)
                                         .text_caption()
-                                        .text_color(pal.text_muted)
-                                        .child(model),
+                                        .text_color(pal.text_muted),
                                 )
                             }),
                     )
@@ -630,7 +628,7 @@ fn connection_view(
         })
         .child("·")
         .child(transport_icon(record, saved_transport, pal).size_3())
-        .child(div().min_w_0().truncate().child(connection_summary(record)))
+        .child(truncated(connection_summary(record)))
 }
 
 /// The device photo, scaled to fit its container (object-fit contain), or a
@@ -841,11 +839,5 @@ pub(super) fn device_empty_state(cx: &App) -> Div {
 /// A device name that shows its full value in a tooltip when it truncates
 /// (V21, V25).
 pub(super) fn device_name(record_key: String, name: String) -> impl IntoElement {
-    let full = SharedString::from(name.clone());
-    div()
-        .id((ElementId::from("device-name"), record_key))
-        .truncate()
-        .text_subheading()
-        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
-        .child(name)
+    truncated_with_id((ElementId::from("device-name"), record_key), name).text_subheading()
 }

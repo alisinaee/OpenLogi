@@ -32,7 +32,7 @@ use crate::features::binding_editor::{
 use crate::state::{AppOverrides, AppState};
 use crate::ui::action::localized_action_label;
 use crate::ui::commit_slider::{CommitSlider, SliderRange};
-use crate::ui::components::{MenuRow, Toggle, control_button, control_input, toggle_row};
+use crate::ui::components::{control_button, control_input, MenuRow, Toggle, toggle_row, truncated};
 use crate::ui::slider_row::SliderRow;
 use crate::ui::theme::{self, ACCENT_BLUE, Palette, Typography as _};
 
@@ -909,11 +909,9 @@ fn gesture_directions(
                                                 .child(tr!(direction.translation_key())),
                                         )
                                         .child(
-                                            div()
-                                                .truncate()
+                                            truncated(caption)
                                                 .text_caption()
-                                                .text_color(pal.text_muted)
-                                                .child(caption),
+                                                .text_color(pal.text_muted),
                                         ),
                                 ),
                         )
@@ -1155,7 +1153,7 @@ fn selection_card(
                                 .flex_none()
                                 .text_color(pal.text_muted),
                         )
-                        .child(div().min_w_0().truncate().text_body().child(value)),
+                        .child(truncated(value).text_body()),
                 )
                 .child(
                     svg()

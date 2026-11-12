@@ -27,7 +27,7 @@ use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction
 use super::model::Selection;
 use super::stage::{PLUS_ICON, lucide};
 use super::{PathChoice, SidebarTab, SwitcherDesignerView};
-use crate::ui::components::{control_button, control_input};
+use crate::ui::components::{control_button, control_input, truncated_with_id};
 use crate::ui::theme::{self, Palette};
 
 /// The sidebar element: its icon tabs, the open tab's title and body, and a handle
@@ -411,15 +411,7 @@ pub(super) fn line(
     text: impl Into<SharedString>,
     size: f32,
 ) -> Stateful<gpui::Div> {
-    let text: SharedString = text.into();
-    let tip = text.clone();
-    div()
-        .id(id)
-        .min_w_0()
-        .truncate()
-        .text_size(px(size))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(text)
+    truncated_with_id(id, text).text_size(px(size))
 }
 
 /// A small section heading in the sidebar: 12 px, muted, one line.

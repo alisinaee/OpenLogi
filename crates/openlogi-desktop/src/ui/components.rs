@@ -6,9 +6,9 @@
 
 use super::theme::FocusRingStyle as _;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement, Interactivity, IntoElement,
-    ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, InteractiveElement, Interactivity,
+    IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_base::Button as BaseButton;
 use gpui_component::{
@@ -25,6 +25,33 @@ use gpui_component::{
 };
 
 use super::theme::{self, ACCENT_BLUE, SelectableStyle as _, Typography as _};
+
+/// User-readable text that ends in an ellipsis when its box is too narrow, and
+/// shows the full value in a tooltip (plan 5.2). Callers style the returned
+/// element like any `div`, and give it its width or `min_w_0` as the layout needs.
+///
+/// The element id is the text itself, so two identical strings in one parent
+/// share tooltip state; that is harmless because they show the same value.
+pub(crate) fn truncated(text: impl Into<SharedString>) -> gpui::Stateful<Div> {
+    let text: SharedString = text.into();
+    truncated_with_id(ElementId::Name(text.clone()), text)
+}
+
+/// [`truncated`] under a caller-chosen element id, for a row whose id must stay
+/// unique among siblings that show the same text.
+pub(crate) fn truncated_with_id(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> gpui::Stateful<Div> {
+    let text: SharedString = text.into();
+    let full = text.clone();
+    div()
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        .child(text)
+}
 
 /// A gpui-component button at the house control height.
 ///

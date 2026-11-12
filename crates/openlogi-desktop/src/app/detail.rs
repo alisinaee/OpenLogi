@@ -42,7 +42,7 @@ use crate::features::profiles::{
 };
 use crate::state::{AppState, BindingLayer, DeviceRecord, Load, StateEvents};
 use crate::ui::battery::BatteryIndicator;
-use crate::ui::components::{PanelCard, Toggle, toggle_row};
+use crate::ui::components::{PanelCard, Toggle, toggle_row, truncated};
 use crate::ui::theme::{
     self, ContentWidth, DETAIL_RAIL_W, HEADER_H, Palette, SCREEN_PAD, Typography as _,
 };
@@ -85,12 +85,9 @@ pub(super) fn detail_header(
         .border_color(pal.border)
         .child(back_button(cx))
         .child(
-            div()
-                .min_w_0()
+            truncated(name)
                 .max_w(px(220.))
-                .truncate()
-                .text_heading()
-                .child(name),
+                .text_heading(),
         )
         .child(div().flex_1())
         .children(battery)

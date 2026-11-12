@@ -1,7 +1,7 @@
 //! The rows the camera controls panel renders: the profile chips, one slider or chip row per control, and the reset button.
 
 use crate::state::AppState;
-use crate::ui::components::ProfileTab;
+use crate::ui::components::{ProfileTab, truncated};
 use crate::ui::theme::FocusRingStyle as _;
 use crate::ui::theme::{self, ACCENT_BLUE, Palette, Typography as _};
 use gpui::{
@@ -125,13 +125,11 @@ pub(super) fn control_row(
             },
         ))
         .child(
-            div()
+            truncated(slider.label.clone())
                 .w(px(96.))
                 .flex_shrink_0()
-                .truncate()
                 .text_body()
-                .text_color(pal.text_muted)
-                .child(slider.label.clone()),
+                .text_color(pal.text_muted),
         )
         .child(
             div()
@@ -287,13 +285,11 @@ fn choice_row(
         .gap_3()
         .items_center()
         .child(
-            div()
+            truncated(slider.label.clone())
                 .w(px(96.))
                 .flex_shrink_0()
-                .truncate()
                 .text_body()
-                .text_color(pal.text_muted)
-                .child(slider.label.clone()),
+                .text_color(pal.text_muted),
         )
         .child(chips)
 }
@@ -316,13 +312,11 @@ fn binary_control_row(
         .gap_3()
         .items_center()
         .child(
-            div()
+            truncated(slider.label.clone())
                 .w(px(96.))
                 .flex_shrink_0()
-                .truncate()
                 .text_body()
-                .text_color(pal.text_muted)
-                .child(slider.label.clone()),
+                .text_color(pal.text_muted),
         )
         .child(div().flex_1())
         .child(

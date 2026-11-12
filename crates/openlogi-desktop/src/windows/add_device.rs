@@ -36,7 +36,7 @@ use openlogi_ipc::{FoundDevice, PairingFailure, PairingPhase};
 use crate::app::menu::{CloseWindow, DIALOG_KEY_CONTEXT, Dismiss, Minimize, Zoom};
 use crate::services::ipc::{CancelPairing, Command, PairDevice, StartPairing};
 use crate::state::{AppState, StateEvent};
-use crate::ui::components::control_button;
+use crate::ui::components::{control_button, truncated};
 use crate::ui::theme::{self, Palette, Typography as _};
 use crate::windows::{self, AuxWindow};
 
@@ -496,7 +496,7 @@ fn choice_row(id: impl Into<ElementId>, label: SharedString, pal: Palette) -> Ba
         .cursor_pointer()
         .hover(|s| s.bg(pal.control_hover))
         .focus_visible(move |s| s.focus_ring(pal))
-        .child(div().flex_1().min_w_0().truncate().text_body().child(label))
+        .child(truncated(label).flex_1().text_body())
         .child(
             Icon::new(IconName::ChevronRight)
                 .size_4()

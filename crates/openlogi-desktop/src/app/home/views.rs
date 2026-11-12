@@ -26,6 +26,7 @@ use crate::state::{AppState, DeviceRecord};
 use crate::ui::battery::{BatteryIndicator, battery_charging_no_reading, value_label};
 use crate::ui::carousel::Carousel;
 use crate::ui::theme::{self, ContentWidth, Palette, SelectableStyle as _, Typography as _};
+use crate::ui::components::truncated;
 
 pub(super) fn device_view_switcher(
     current: DeviceViewMode,
@@ -373,11 +374,9 @@ fn device_list_row(
                 )
                 .when_some(custom_model_subtitle(record), |column, model| {
                     column.child(
-                        div()
-                            .truncate()
+                        truncated(model)
                             .text_caption()
-                            .text_color(pal.text_muted)
-                            .child(model),
+                            .text_color(pal.text_muted),
                     )
                 })
                 .child(connection_view(

@@ -3,9 +3,8 @@
 //! draft as one undo step; the profiles themselves live in `config.toml`.
 
 use gpui::{
-    Anchor, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    Window, div, px,
+    Anchor, App, AppContext as _, Context, IntoElement, ParentElement as _, Styled as _,
+    WeakEntity, Window, px,
 };
 use gpui_component::{
     WindowExt as _,
@@ -13,14 +12,13 @@ use gpui_component::{
     dialog::DialogButtonProps,
     input::InputState,
     menu::{DropdownMenu as _, PopupMenuItem},
-    tooltip::Tooltip,
 };
 use openlogi_core::switcher_layout::{LayoutError, SwitcherProfile};
 
 use super::SwitcherDesignerView;
 use super::stage::lucide;
 use crate::state::AppState;
-use crate::ui::components::{control_button, control_input, save_cancel_footer};
+use crate::ui::components::{control_button, control_input, save_cancel_footer, truncated_with_id};
 use crate::ui::theme;
 
 const PROFILES_ICON: &str = "action-icons/bookmark.svg";
@@ -199,15 +197,8 @@ fn profile_item(
     name: String,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> PopupMenuItem {
-    let tip = SharedString::from(name.clone());
     PopupMenuItem::element(move |_, _| {
-        let tip = tip.clone();
-        div()
-            .id((id, 0usize))
-            .max_w(px(NAME_MAX_W))
-            .truncate()
-            .child(name.clone())
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        truncated_with_id((id, 0usize), name.clone()).max_w(px(NAME_MAX_W))
     })
     .on_click(move |_, window, cx| on_click(window, cx))
 }

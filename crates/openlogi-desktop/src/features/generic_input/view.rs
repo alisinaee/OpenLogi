@@ -22,7 +22,7 @@ use crate::features::binding_editor::{
 };
 use crate::state::{AppState, StateEvent};
 use crate::ui::action::localized_action_label;
-use crate::ui::components::{control_button, control_input};
+use crate::ui::components::{control_button, control_input, truncated};
 use crate::ui::theme::{self, Palette, Typography as _};
 use crate::windows::{self, AuxWindow};
 
@@ -516,13 +516,11 @@ pub(crate) fn entry(cx: &App) -> impl IntoElement {
                 .flex_1()
                 .min_w_0()
                 .gap_0p5()
-                .child(div().text_body().truncate().child(tr!("generic_input.entry")))
+                .child(truncated(tr!("generic_input.entry")).text_body())
                 .child(
-                    div()
+                    truncated(tr!("generic_input.entry_hint"))
                         .text_color(pal.text_muted)
-                        .text_caption()
-                        .truncate()
-                        .child(tr!("generic_input.entry_hint")),
+                        .text_caption(),
                 ),
         )
         .child(
