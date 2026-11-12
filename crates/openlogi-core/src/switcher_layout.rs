@@ -664,6 +664,35 @@ pub struct SwitcherPage {
     pub layout: SwitcherLayout,
 }
 
+/// Whether `name` still holds the raw page-number template an old build saved,
+/// such as `Page {number}`, instead of a page name.
+#[must_use]
+pub fn is_template_name(name: &str) -> bool {
+    name.contains("{number}")
+}
+
+/// The text a page tab shows, for the page at tab position `index` (0 is the
+/// first page) stored as `name`. The first page with no name shows `main`, the
+/// caller's localized title. A template name shows `numbered` for the page's
+/// 1-based tab position, so `Page {number}` on the third tab reads "Page 3".
+/// Any other name shows as stored. Both the agent's tab list and the designer
+/// read their titles here, so they agree.
+#[must_use]
+pub fn page_display_name(
+    index: usize,
+    name: &str,
+    main: &str,
+    numbered: impl Fn(usize) -> String,
+) -> String {
+    if index == 0 && name.is_empty() {
+        main.to_owned()
+    } else if is_template_name(name) {
+        numbered(index + 1)
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Check the extra pages: at most `MAX_PAGES - 1`, each named and valid.
 ///
 /// # Errors

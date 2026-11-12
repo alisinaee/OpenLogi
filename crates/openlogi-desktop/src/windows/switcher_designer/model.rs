@@ -4,7 +4,8 @@
 use std::mem;
 
 use openlogi_core::switcher_layout::{
-    Appearance, LayoutError, SwitcherLayout, SwitcherPage, validate_pages,
+    Appearance, LayoutError, SwitcherLayout, SwitcherPage, is_template_name, page_display_name,
+    validate_pages,
 };
 
 /// Most undo steps kept.
@@ -63,11 +64,11 @@ impl DesignerModel {
             names.push(page.name);
             layouts.push(page.layout);
         }
-        // A name saved with the raw template text (an old bug) is replaced by
-        // the first free "Page N".
+        // A name saved with the raw template text (an old bug) is replaced by the
+        // name the overlay shows for it, which the core decides.
         for index in 1..names.len() {
-            if names[index].contains("{number}") || names[index].contains("%{number}") {
-                names[index] = first_free_page_name(&names, default_page_name);
+            if is_template_name(&names[index]) {
+                names[index] = page_display_name(index, &names[index], "", default_page_name);
             }
         }
         Self {
@@ -470,11 +471,19 @@ mod name_tests {
     #[test]
     fn a_page_saved_with_the_raw_template_gets_a_real_name() {
         use openlogi_core::switcher_layout::{SwitcherLayout, SwitcherPage};
-        let extra = vec![SwitcherPage {
-            name: "Page {number}".to_owned(),
-            layout: SwitcherLayout::default_layout(),
-        }];
+        let extra = vec![
+            SwitcherPage {
+                name: "Page {number}".to_owned(),
+                layout: SwitcherLayout::default_layout(),
+            },
+            SwitcherPage {
+                name: "Work".to_owned(),
+                layout: SwitcherLayout::default_layout(),
+            },
+        ];
         let model = DesignerModel::with_pages(SwitcherLayout::default_layout(), extra);
-        assert_eq!(model.page_names()[1], "Page 1");
+        // The first extra page is the second tab, so it is "Page 2".
+        assert_eq!(model.page_names()[1], "Page 2");
+        assert_eq!(model.page_names()[2], "Work", "real names are kept");
     }
 }

@@ -1159,3 +1159,20 @@ fn density_sets_the_padding_of_the_rows() {
     assert!(Metrics::of(Density::Compact).pad < Metrics::of(Density::Regular).pad);
     assert!(Metrics::of(Density::Roomy).pad > Metrics::of(Density::Regular).pad);
 }
+
+#[test]
+fn a_template_page_name_shows_its_one_based_tab_number() {
+    let numbered = |n: usize| format!("Page {n}");
+    assert_eq!(page_display_name(2, "Page {number}", "", numbered), "Page 3");
+    assert_eq!(page_display_name(1, "Page %{number}", "", numbered), "Page 2");
+    assert!(is_template_name("Page {number}"));
+    assert!(!is_template_name("Page 2"));
+}
+
+#[test]
+fn a_real_name_and_the_main_page_show_as_stored() {
+    let numbered = |n: usize| format!("Page {n}");
+    assert_eq!(page_display_name(1, "Work", "", numbered), "Work");
+    assert_eq!(page_display_name(0, "", "Main", numbered), "Main");
+    assert_eq!(page_display_name(0, "", "", numbered), "");
+}

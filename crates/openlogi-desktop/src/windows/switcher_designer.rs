@@ -34,7 +34,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
     LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
-    TileContent, ViewRow, Widget, logical_px, validate_pages,
+    TileContent, ViewRow, Widget, logical_px, page_display_name, validate_pages,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -74,11 +74,12 @@ pub(crate) fn row_title(row: &ViewRow) -> SharedString {
 /// The text of a page tab in the app's language: the first page has no name of
 /// its own and shows "Main".
 pub(crate) fn page_title(index: usize, name: &str) -> SharedString {
-    if index == 0 && name.is_empty() {
-        SharedString::from(tr!("app_switcher.page_main").to_string())
-    } else {
-        SharedString::from(name.to_owned())
-    }
+    SharedString::from(page_display_name(
+        index,
+        name,
+        &tr!("app_switcher.page_main").to_string(),
+        model::default_page_name,
+    ))
 }
 
 /// The title of a widget tile in the app's language; a script widget shows its own.
@@ -202,8 +203,8 @@ impl SwitcherDesignerView {
                 this.commit_label(cx);
             }
         });
-        let (layout, extra) = AppState::try_read(cx).map_or_else(
-            || (SwitcherLayout::default(), Vec::new()),
+        let (layout, extra, stored_first) = AppState::try_read(cx).map_or_else(
+            || (SwitcherLayout::default(), Vec::new(), None),
             |state| {
                 let settings = state.app_settings();
                 (
@@ -213,6 +214,7 @@ impl SwitcherDesignerView {
                         &settings.app_switcher_rules,
                     ),
                     settings.app_switcher_pages.clone(),
+                    Some(settings.app_switcher_layout.clone()),
                 )
             },
         );
@@ -227,8 +229,19 @@ impl SwitcherDesignerView {
         let appearance = AppState::try_read(cx).map_or_else(Default::default, |state| {
             state.app_settings().app_switcher_appearance.clone()
         });
+        let model = DesignerModel::with_pages(layout, extra.clone()).with_appearance(appearance);
+        // A page saved with the raw "Page {number}" template is repaired on load;
+        // the repaired pages are stored once, behind the first layout as it was.
+        let (_, repaired) = model.stored();
+        if let Some(first) = stored_first.filter(|_| repaired != extra) {
+            cx.defer(move |cx| {
+                AppState::apply(cx, move |state| {
+                    state.commit_switcher_pages(first, repaired)
+                });
+            });
+        }
         Self {
-            model: DesignerModel::with_pages(layout, extra).with_appearance(appearance),
+            model,
             sources: sources::with_sample_readings(SwitcherSources::sample()),
             live: false,
             installed: Vec::new(),
