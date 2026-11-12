@@ -187,6 +187,19 @@ pub const PILL_BELOW: f32 = 0.7;
 /// see-through card.
 const PILL_ALPHA: f32 = 0.6;
 
+/// How close, in degrees of hue, a normal bar's accent may sit to the alert or
+/// warning hue before the bar goes neutral.
+pub const BAR_HUE_GAP: f32 = 45.0;
+/// The alpha of the neutral normal bar: the text colour at about 55%.
+pub const NEUTRAL_BAR_ALPHA: f32 = 0.55;
+
+/// The distance between two hues, both as fractions of the colour wheel, in
+/// degrees, going the short way round.
+fn hue_distance_degrees(a: f32, b: f32) -> f32 {
+    let apart = (a - b).abs().fract();
+    apart.min(1.0 - apart) * 360.0
+}
+
 /// The WCAG 2.x contrast ratio of two colours.
 fn contrast(a: Hsla, b: Hsla) -> f32 {
     fn luminance(colour: Hsla) -> f32 {
@@ -269,6 +282,24 @@ impl Palette {
     #[must_use]
     pub fn card_text(&self) -> Hsla {
         self.pill.map_or(self.label, |_| self.pill_text)
+    }
+
+    /// The colour of a bar that is not at its limit. It is the accent, unless the
+    /// accent's hue is within [`BAR_HUE_GAP`] of the alert or the warning hue, so
+    /// a red or amber accent cannot pass for an alert. Then it is the text colour
+    /// at [`NEUTRAL_BAR_ALPHA`]. The running-app mark and the selection ring keep
+    /// the accent regardless.
+    #[must_use]
+    pub fn normal_bar(&self) -> Hsla {
+        let near = |hue: f32| hue_distance_degrees(self.accent.h, hue) < BAR_HUE_GAP;
+        if near(self.alert.h) || near(self.warning.h) {
+            Hsla {
+                a: NEUTRAL_BAR_ALPHA,
+                ..self.text
+            }
+        } else {
+            self.accent
+        }
     }
 
     /// The glow round a selected tile: the accent at 35%.
@@ -532,6 +563,100 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn every_accent() -> Vec<Accent> {
+        let mut accents = vec![
+            Accent::Blue,
+            Accent::Purple,
+            Accent::Pink,
+            Accent::Red,
+            Accent::Orange,
+            Accent::Yellow,
+            Accent::Green,
+            Accent::Teal,
+            Accent::Graphite,
+        ];
+        for rgb in [
+            Rgb { r: 255, g: 0, b: 0 },
+            Rgb { r: 255, g: 140, b: 0 },
+            Rgb { r: 255, g: 255, b: 0 },
+            Rgb { r: 0, g: 120, b: 255 },
+            Rgb { r: 30, g: 30, b: 30 },
+        ] {
+            accents.push(Accent::Custom(rgb));
+        }
+        accents
+    }
+
+    #[test]
+    fn a_normal_bar_never_reads_as_an_alert_or_a_warning() {
+        for theme in [Theme::Graphite, Theme::Paper, Theme::Mono] {
+            for accent in every_accent() {
+                let appearance = Appearance {
+                    theme,
+                    accent,
+                    ..Appearance::default()
+                };
+                let palette = Palette::of(&appearance);
+                let bar = palette.normal_bar();
+                let context = format!("{theme:?} {accent:?}");
+                if bar.a < 1.0 {
+                    assert!(
+                        (bar.a - NEUTRAL_BAR_ALPHA).abs() < 1e-3,
+                        "{context}: neutral bar alpha {}",
+                        bar.a
+                    );
+                    assert!(
+                        (bar.l - palette.text.l).abs() < 1e-3,
+                        "{context}: neutral bar is not the text colour"
+                    );
+                } else {
+                    let to_alert = hue_distance_degrees(bar.h, palette.alert.h);
+                    let to_warning = hue_distance_degrees(bar.h, palette.warning.h);
+                    assert!(to_alert >= BAR_HUE_GAP, "{context}: {to_alert:.1} deg from alert");
+                    assert!(
+                        to_warning >= BAR_HUE_GAP,
+                        "{context}: {to_warning:.1} deg from warning"
+                    );
+                }
+                assert_ne!(bar, palette.alert, "{context}");
+                assert_ne!(bar, palette.warning, "{context}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_red_or_amber_accent_makes_the_normal_bar_neutral_and_others_keep_it() {
+        let bar_for = |accent| {
+            Palette::of(&Appearance {
+                accent,
+                ..Appearance::default()
+            })
+            .normal_bar()
+        };
+        assert!(bar_for(Accent::Red).a < 1.0, "red accent");
+        assert!(bar_for(Accent::Orange).a < 1.0, "orange accent");
+        assert!(bar_for(Accent::Pink).a < 1.0, "pink accent");
+        assert!(bar_for(Accent::Yellow).a < 1.0, "yellow accent is near amber");
+        assert!((bar_for(Accent::Blue).a - 1.0).abs() < f32::EPSILON, "blue keeps the accent");
+        assert!((bar_for(Accent::Teal).a - 1.0).abs() < f32::EPSILON, "teal keeps the accent");
+    }
+
+    #[test]
+    fn the_selection_ring_keeps_the_accent_when_bars_go_neutral() {
+        let palette = Palette::of(&Appearance {
+            accent: Accent::Red,
+            ..Appearance::default()
+        });
+        assert!(palette.normal_bar().a < 1.0);
+        assert_eq!(palette.accent, accent_colour(Accent::Red));
+    }
+
+    #[test]
+    fn hue_distance_takes_the_short_way_round() {
+        assert!((hue_distance_degrees(0.99, 0.01) - 7.2).abs() < 0.01);
+        assert!((hue_distance_degrees(0.0, 0.5) - 180.0).abs() < 0.01);
     }
 
     #[test]

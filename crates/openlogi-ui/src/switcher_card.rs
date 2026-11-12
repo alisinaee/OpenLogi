@@ -474,9 +474,9 @@ fn bar_tone(widget: &Widget, percent: u8) -> BarTone {
 }
 
 /// The colour a bar of `tone` is drawn in.
-const fn bar_colour(p: &Palette, tone: BarTone) -> Hsla {
+fn bar_colour(p: &Palette, tone: BarTone) -> Hsla {
     match tone {
-        BarTone::Accent => p.accent,
+        BarTone::Accent => p.normal_bar(),
         BarTone::Warning => p.warning,
         BarTone::Alert => p.alert,
     }
