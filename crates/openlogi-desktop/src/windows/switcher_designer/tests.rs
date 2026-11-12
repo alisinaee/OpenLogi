@@ -566,6 +566,37 @@ mod layout {
     }
 
     #[gpui::test]
+    fn six_long_page_names_scroll_in_the_strip_and_add_stays_visible(cx: &mut TestAppContext) {
+        let (view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
+        cx.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                // Six pages (the cap), each name 32 characters long.
+                for n in 1..6 {
+                    let _ = this.model.add_page(format!("{n:x<32}"));
+                }
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_inside(
+            &mut cx,
+            "designer-page-strip",
+            &["designer-page-tabs-area", "designer-page-add"],
+        );
+        let area = cx
+            .debug_bounds("designer-page-tabs-area")
+            .expect("the tabs area is drawn");
+        let last = cx
+            .debug_bounds("designer-page-5")
+            .expect("the sixth page is drawn");
+        assert!(
+            last.right() > area.right(),
+            "the tabs run past the area, so the strip must scroll them: {last:?} in {area:?}"
+        );
+    }
+
+    #[gpui::test]
     fn the_stage_and_sidebar_stay_inside_the_window_at_the_floor(cx: &mut TestAppContext) {
         let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_MAX_W);
         assert_inside(&mut cx, "designer-toolbar", &["designer-history"]);

@@ -15,6 +15,7 @@ use gpui_component::{
     h_flex,
     input::InputState,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement as _,
     tooltip::Tooltip,
 };
 use openlogi_core::switcher_layout::{LayoutError, MAX_NAME_CHARS, MAX_PAGES};
@@ -259,12 +260,14 @@ pub(super) fn page_strip(
     let current = view.model.current_page();
     let names = view.model.page_names();
     let weak = cx.entity().downgrade();
+    // The tabs scroll sideways when they are wider than the strip; the Add
+    // button sits beside that area and is never scrolled away.
     let mut tabs = h_flex()
+        .id("designer-page-tabs")
         .h_full()
         .gap_2()
         .items_center()
-        .min_w_0()
-        .overflow_hidden();
+        .flex_none();
     for index in 0..names.len() {
         let name = page_name(index, names);
         let count = view.model.tile_count(index);
@@ -278,6 +281,7 @@ pub(super) fn page_strip(
         tabs = tabs.child(
             h_flex()
                 .id(("designer-page", index))
+                .debug_selector(move || format!("designer-page-{index}"))
                 .h_full()
                 .px_3()
                 .gap_2()
@@ -311,6 +315,7 @@ pub(super) fn page_strip(
     }
     let add = SharedString::from(tr!("switcher_designer.page_add").to_string());
     h_flex()
+        .debug_selector(|| "designer-page-strip".into())
         .w_full()
         .h(px(STRIP_H))
         .flex_none()
@@ -319,9 +324,17 @@ pub(super) fn page_strip(
         .items_center()
         .border_b_1()
         .border_color(pal.border)
-        .child(tabs)
+        .child(
+            div()
+                .debug_selector(|| "designer-page-tabs-area".into())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(tabs.overflow_x_scrollbar()),
+        )
         .child(
             control_button("designer-page-add")
+                .debug_selector(|| "designer-page-add".into())
                 .ghost()
                 .w(theme::control_h())
                 .icon(lucide(PLUS_ICON))
