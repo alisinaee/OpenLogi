@@ -228,12 +228,12 @@ pub(super) fn stage(
     let pal = theme::palette(cx);
     let shown = view.preview_layout();
     let layout = &shown;
-    let names = view.model.page_names();
+    let names = view.model.page_titles();
     let geometry = layout.geometry_paged(RowFilter::All, names.len());
     let current = view.model.current_page();
     let mut overlay = layout.view_for_designer_page(
         &view.sources,
-        names,
+        &names,
         u8::try_from(current).unwrap_or_default(),
     );
     overlay.appearance = view.model.appearance().clone();
@@ -400,7 +400,7 @@ pub(super) fn stage(
 /// The frame every page of the switcher is drawn in: the largest page over all
 /// pages, with the page being edited as previewed.
 fn frame_of(view: &SwitcherDesignerView, shown: &SwitcherLayout, current: usize) -> (u32, u32) {
-    let names = view.model.page_names();
+    let names = view.model.page_titles();
     let views: Vec<CanvasView> = view
         .model
         .layouts()
@@ -410,7 +410,7 @@ fn frame_of(view: &SwitcherDesignerView, shown: &SwitcherLayout, current: usize)
             let layout = if index == current { shown } else { page };
             layout.view_for_designer_page(
                 &view.sources,
-                names,
+                &names,
                 u8::try_from(index).unwrap_or_default(),
             )
         })

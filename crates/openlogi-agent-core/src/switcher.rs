@@ -11,7 +11,7 @@ use std::sync::{Arc, PoisonError};
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::switcher_layout::{
     CanvasView, CellSize, Header, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent,
-    ViewEntry, Visibility, Widget, common_frame, page_display_name,
+    ViewEntry, Visibility, Widget, common_frame, page_display_names,
 };
 use openlogi_core::brand::is_openlogi_foreground_id;
 use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow};
@@ -229,13 +229,10 @@ impl ObservableSwitcher {
                 .collect();
             // The first tab's title is the overlay's, in its language; the agent
             // has no catalog, so a template name reads in English here.
-            let names: Vec<String> = std::iter::once(String::new())
-                .chain(inputs.pages.iter().enumerate().map(|(index, page)| {
-                    page_display_name(index + 1, &page.name, "", |number| {
-                        format!("Page {number}")
-                    })
-                }))
+            let stored: Vec<String> = std::iter::once(String::new())
+                .chain(inputs.pages.iter().map(|page| page.name.clone()))
                 .collect();
+            let names = page_display_names(&stored, "", |number| format!("Page {number}"));
             (
                 layouts,
                 names,

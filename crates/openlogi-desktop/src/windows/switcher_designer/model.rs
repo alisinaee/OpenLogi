@@ -4,8 +4,7 @@
 use std::mem;
 
 use openlogi_core::switcher_layout::{
-    Appearance, LayoutError, SwitcherLayout, SwitcherPage, is_template_name, page_display_name,
-    validate_pages,
+    Appearance, LayoutError, SwitcherLayout, SwitcherPage, page_display_names, validate_pages,
 };
 
 /// Most undo steps kept.
@@ -64,13 +63,9 @@ impl DesignerModel {
             names.push(page.name);
             layouts.push(page.layout);
         }
-        // A name saved with the raw template text (an old bug) is replaced by the
-        // name the overlay shows for it, which the core decides.
-        for index in 1..names.len() {
-            if is_template_name(&names[index]) {
-                names[index] = page_display_name(index, &names[index], "", default_page_name);
-            }
-        }
+        // Names an old build saved badly (raw template text, repeats) are repaired
+        // to the names the overlay shows for them, which the core decides.
+        let names = page_display_names(&names, "", default_page_name);
         Self {
             pages: PageSet {
                 layouts,
@@ -135,6 +130,14 @@ impl DesignerModel {
     #[must_use]
     pub fn page_names(&self) -> &[String] {
         &self.pages.names
+    }
+
+    /// The tab titles of the pages, as the overlay shows them: a template name is
+    /// numbered and a repeated name gets a suffix. The first is empty (the caller
+    /// localizes it).
+    #[must_use]
+    pub fn page_titles(&self) -> Vec<String> {
+        page_display_names(&self.pages.names, "", default_page_name)
     }
 
     /// How many tiles page `index` holds, 0 for an unknown page.
@@ -485,5 +488,18 @@ mod name_tests {
         // The first extra page is the second tab, so it is "Page 2".
         assert_eq!(model.page_names()[1], "Page 2");
         assert_eq!(model.page_names()[2], "Work", "real names are kept");
+    }
+
+    #[test]
+    fn repeated_page_names_are_suffixed_on_load_and_shown_the_same() {
+        use openlogi_core::switcher_layout::{SwitcherLayout, SwitcherPage};
+        let page = |name: &str| SwitcherPage {
+            name: name.to_owned(),
+            layout: SwitcherLayout::default_layout(),
+        };
+        let extra = vec![page("Work copy"), page("Work copy"), page("Work copy")];
+        let model = DesignerModel::with_pages(SwitcherLayout::default_layout(), extra);
+        assert_eq!(model.page_names(), ["", "Work copy", "Work copy 2", "Work copy 3"]);
+        assert_eq!(model.page_titles(), model.page_names());
     }
 }

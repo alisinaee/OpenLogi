@@ -34,7 +34,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
     LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
-    TileContent, ViewRow, Widget, logical_px, page_display_name, validate_pages,
+    TileContent, ViewRow, Widget, logical_px, validate_pages,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -74,12 +74,11 @@ pub(crate) fn row_title(row: &ViewRow) -> SharedString {
 /// The text of a page tab in the app's language: the first page has no name of
 /// its own and shows "Main".
 pub(crate) fn page_title(index: usize, name: &str) -> SharedString {
-    SharedString::from(page_display_name(
-        index,
-        name,
-        &tr!("app_switcher.page_main").to_string(),
-        model::default_page_name,
-    ))
+    if index == 0 && name.is_empty() {
+        SharedString::from(tr!("app_switcher.page_main").to_string())
+    } else {
+        SharedString::from(name.to_owned())
+    }
 }
 
 /// The title of a widget tile in the app's language; a script widget shows its own.

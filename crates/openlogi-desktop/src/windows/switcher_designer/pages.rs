@@ -48,7 +48,8 @@ impl SwitcherDesignerView {
 
     /// Copy page `index` right after itself and show the copy.
     fn duplicate_page(&mut self, index: usize, cx: &mut Context<Self>) {
-        let title = page_name(index, self.model.page_names());
+        let titles = self.model.page_titles();
+        let title = page_name(index, &titles);
         let name: String = unique_copy_name(&title, self.model.page_names(), |base| {
             tr!("switcher_designer.page_copy_name", name => base).to_string()
         })
@@ -258,7 +259,7 @@ pub(super) fn page_strip(
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
     let current = view.model.current_page();
-    let names = view.model.page_names();
+    let names = view.model.page_titles();
     let weak = cx.entity().downgrade();
     // The tabs scroll sideways when they are wider than the strip; the Add
     // button sits beside that area and is never scrolled away.
@@ -269,7 +270,7 @@ pub(super) fn page_strip(
         .items_center()
         .flex_none();
     for index in 0..names.len() {
-        let name = page_name(index, names);
+        let name = page_name(index, &names);
         let count = view.model.tile_count(index);
         let selected = index == current;
         let tip = SharedString::from(name.clone());

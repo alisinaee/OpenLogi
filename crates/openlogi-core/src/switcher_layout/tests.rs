@@ -1160,19 +1160,70 @@ fn density_sets_the_padding_of_the_rows() {
     assert!(Metrics::of(Density::Roomy).pad > Metrics::of(Density::Regular).pad);
 }
 
+fn names_of(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn numbered(n: usize) -> String {
+    format!("Page {n}")
+}
+
 #[test]
 fn a_template_page_name_shows_its_one_based_tab_number() {
-    let numbered = |n: usize| format!("Page {n}");
-    assert_eq!(page_display_name(2, "Page {number}", "", numbered), "Page 3");
-    assert_eq!(page_display_name(1, "Page %{number}", "", numbered), "Page 2");
+    let shown = page_display_names(&names_of(&["", "A", "Page {number}"]), "Main", numbered);
+    assert_eq!(shown, ["Main", "A", "Page 3"]);
     assert!(is_template_name("Page {number}"));
+    assert!(is_template_name("Page %{number}"));
     assert!(!is_template_name("Page 2"));
 }
 
 #[test]
-fn a_real_name_and_the_main_page_show_as_stored() {
-    let numbered = |n: usize| format!("Page {n}");
-    assert_eq!(page_display_name(1, "Work", "", numbered), "Work");
-    assert_eq!(page_display_name(0, "", "Main", numbered), "Main");
-    assert_eq!(page_display_name(0, "", "", numbered), "");
+fn a_template_name_skips_a_number_a_later_page_already_has() {
+    // The fifth tab would be "Page 5", but the sixth page keeps that name.
+    let names = names_of(&["", "A", "B", "C", "Page {number}", "Page 5"]);
+    let shown = page_display_names(&names, "Main", numbered);
+    assert_eq!(shown, ["Main", "A", "B", "C", "Page 6", "Page 5"]);
+}
+
+#[test]
+fn a_template_name_skips_a_number_an_earlier_page_already_shows() {
+    let names = names_of(&["", "Page 3", "Page {number}"]);
+    let shown = page_display_names(&names, "Main", numbered);
+    assert_eq!(shown, ["Main", "Page 3", "Page 4"]);
+}
+
+#[test]
+fn two_identical_names_get_the_second_one_a_suffix() {
+    let names = names_of(&["", "Work copy", "Work copy"]);
+    let shown = page_display_names(&names, "Main", numbered);
+    assert_eq!(shown, ["Main", "Work copy", "Work copy 2"]);
+}
+
+#[test]
+fn three_identical_names_get_two_and_three() {
+    let names = names_of(&["", "Work copy", "Work copy", "Work copy"]);
+    let shown = page_display_names(&names, "Main", numbered);
+    assert_eq!(shown, ["Main", "Work copy", "Work copy 2", "Work copy 3"]);
+}
+
+#[test]
+fn a_suffix_skips_a_name_a_later_page_keeps() {
+    let names = names_of(&["", "Work", "Work", "Work 2"]);
+    let shown = page_display_names(&names, "Main", numbered);
+    assert_eq!(shown, ["Main", "Work", "Work 3", "Work 2"]);
+}
+
+#[test]
+fn names_repeat_ignoring_case() {
+    let names = names_of(&["", "work", "Work"]);
+    let shown = page_display_names(&names, "Main", numbered);
+    assert_eq!(shown, ["Main", "work", "Work 2"]);
+}
+
+#[test]
+fn an_empty_first_name_shows_the_main_title_and_real_names_stay() {
+    let names = names_of(&["", "Work"]);
+    assert_eq!(page_display_names(&names, "Main", numbered), ["Main", "Work"]);
+    assert_eq!(page_display_names(&names, "", numbered), ["", "Work"]);
+    assert!(page_display_names(&[], "Main", numbered).is_empty());
 }

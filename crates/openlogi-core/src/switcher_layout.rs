@@ -7,6 +7,8 @@
 //! it. Pure data: no I/O, no GPUI, no platform calls. Coordinates are logical
 //! pixels, origin at the top left.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::binding::ActionRingEntry;
@@ -671,26 +673,67 @@ pub fn is_template_name(name: &str) -> bool {
     name.contains("{number}")
 }
 
-/// The text a page tab shows, for the page at tab position `index` (0 is the
-/// first page) stored as `name`. The first page with no name shows `main`, the
-/// caller's localized title. A template name shows `numbered` for the page's
-/// 1-based tab position, so `Page {number}` on the third tab reads "Page 3".
-/// Any other name shows as stored. Both the agent's tab list and the designer
-/// read their titles here, so they agree.
+/// The text every page tab shows, for the pages whose stored names are `names`,
+/// the first page first. The one owner of page titles: the agent's tab list and
+/// the designer both read their titles here, so they agree.
+///
+/// - The first page with no name shows `main`, the caller's localized title.
+/// - A template name (`Page {number}`) shows `numbered(K)` for its 1-based tab
+///   position K, or for the first later K that no other page shows.
+/// - Any other name is shown as stored, except that a later page repeating an
+///   earlier name (ignoring case) gets the first free " 2", " 3", … suffix. A
+///   name is free when no other page's name, as stored or shown, uses it.
+///
+/// The result has one entry per page, in order.
 #[must_use]
-pub fn page_display_name(
-    index: usize,
-    name: &str,
+pub fn page_display_names(
+    names: &[String],
     main: &str,
     numbered: impl Fn(usize) -> String,
-) -> String {
-    if index == 0 && name.is_empty() {
-        main.to_owned()
-    } else if is_template_name(name) {
-        numbered(index + 1)
-    } else {
-        name.to_owned()
+) -> Vec<String> {
+    // Every real name is reserved from the start, so a suffix or a number never
+    // takes the name of a page further along.
+    let reserved: BTreeSet<String> = names
+        .iter()
+        .enumerate()
+        .filter(|(index, name)| !(*index == 0 && name.is_empty()) && !is_template_name(name))
+        .map(|(_, name)| name.to_lowercase())
+        .collect();
+    let mut shown: BTreeSet<String> = BTreeSet::new();
+    let mut out = vec![String::new(); names.len()];
+    // Real names first, so a template never takes a name a later page keeps.
+    for (index, name) in names.iter().enumerate() {
+        if index == 0 && name.is_empty() {
+            out[index] = main.to_owned();
+        } else if !is_template_name(name) {
+            let mut candidate = name.clone();
+            let mut suffix = 2_usize;
+            while shown.contains(&candidate.to_lowercase())
+                || (candidate.to_lowercase() != name.to_lowercase()
+                    && reserved.contains(&candidate.to_lowercase()))
+            {
+                candidate = format!("{name} {suffix}");
+                suffix += 1;
+            }
+            shown.insert(candidate.to_lowercase());
+            out[index] = candidate;
+        }
     }
+    for (index, name) in names.iter().enumerate() {
+        if is_template_name(name) {
+            let mut number = index + 1;
+            let mut candidate = numbered(number);
+            while shown.contains(&candidate.to_lowercase())
+                || reserved.contains(&candidate.to_lowercase())
+            {
+                number += 1;
+                candidate = numbered(number);
+            }
+            shown.insert(candidate.to_lowercase());
+            out[index] = candidate;
+        }
+    }
+    out
 }
 
 /// Check the extra pages: at most `MAX_PAGES - 1`, each named and valid.
