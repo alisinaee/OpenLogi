@@ -158,9 +158,11 @@ fn validate_ring_action(action: &Action) -> Result<(), RingActionError> {
 #[serde(deny_unknown_fields)]
 pub struct ActionRingEntry {
     action: RingAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Not skipped on serialize: the entry rides the bincode canvas view.
+    #[serde(default)]
     icon: Option<ActionRingIcon>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Not skipped on serialize: the entry rides the bincode canvas view.
+    #[serde(default)]
     label: Option<String>,
 }
 

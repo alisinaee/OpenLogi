@@ -104,7 +104,8 @@ pub struct ViewTile {
     /// What the tile shows.
     pub entry: ViewEntry,
     /// The tile's own colour and style over the switcher's look. Appended last.
-    #[serde(default, skip_serializing_if = "TileLook::is_default")]
+    /// Not skipped on serialize: the canvas rides bincode, see [`TileLook`].
+    #[serde(default)]
     pub look: TileLook,
 }
 

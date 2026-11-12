@@ -105,6 +105,14 @@ where
         hex, re_hex,
         "wire round-trip failed — re-encoded bytes differ"
     );
+    // Re-encoding can agree while the decoder misread fields a skipped
+    // encoder dropped, so the decoded value itself must match too.
+    // Debug equality: not every golden type derives PartialEq.
+    assert_eq!(
+        format!("{decoded:?}"),
+        format!("{value:?}"),
+        "wire decode differs from the encoded value — a field is skipped on serialize"
+    );
 }
 
 fn representative_smartshift_status() -> SmartShiftStatus {

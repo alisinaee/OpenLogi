@@ -308,11 +308,12 @@ pub struct Tile {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TileLook {
     /// The colour the tile's fill and selection ring take, in place of the
-    /// switcher's accent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// switcher's accent. Never skipped on serialize: this type also rides the
+    /// bincode IPC, where a skipped field misaligns every later field.
+    #[serde(default)]
     pub tint: Option<Accent>,
     /// How the tile is drawn, in place of the switcher's tile style.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub style: Option<TileStyle>,
 }
 

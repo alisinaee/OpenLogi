@@ -223,6 +223,11 @@ pub use succession::Identity;
 ///      last: the card's theme, accent, material, corners, tiles and density.
 ///      `switcher_preview` is appended after `switcher_page`: open the
 ///      click-mode canvas on a page without a mouse button.
+///      Wire fix, same version: `TileLook::{tint, style}`, `ViewTile::look`,
+///      `ScriptWidget::on_choose` and `ActionRingEntry::{icon, label}` were
+///      `skip_serializing_if` fields. bincode always decodes them, so a skipped
+///      default misaligned every later field (`tag for enum is not valid`).
+///      They are now always encoded; TOML still reads absent fields as defaults.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the

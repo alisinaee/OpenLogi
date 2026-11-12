@@ -75,7 +75,9 @@ pub struct ScriptWidget {
     /// Title drawn on the tile, at most `MAX_NAME_CHARS` characters.
     pub title: String,
     /// Command run when the tile is chosen. Empty for none.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Never skipped on serialize: a `Widget` is a key of the bincode IPC's
+    /// `readings` map, so its fields must always be encoded.
+    #[serde(default)]
     pub on_choose: String,
 }
 
