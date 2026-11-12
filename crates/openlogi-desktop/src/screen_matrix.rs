@@ -131,7 +131,6 @@ fn frame(window: &str, locale: &str, scale: UiScale, client: Size<Pixels>) {
 }
 
 #[gpui::test]
-#[ignore = "header-add-device leaves home-header at 720x680 in de at ExtraLarge (125%); fails until phase 5.3 (home header buttons go icon-only under 900 px)"]
 fn the_main_window_keeps_its_header_inside_at_every_frame(cx: &mut TestAppContext) {
     let _locale = LOCALE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for locale in LOCALES {

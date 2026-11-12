@@ -34,7 +34,7 @@ use openlogi_ipc::PairingFailure;
 use super::AppView;
 use super::status::{loading_body, notice_body};
 use super::widgets::{
-    add_device_button, connection_summary, connectivity_dot, flow_button, kind_label,
+    HeaderLabels, add_device_button, connection_summary, connectivity_dot, flow_button, kind_label,
     receiver_slot_label, settings_button,
 };
 use crate::features::lighting::visual as light_visual;
@@ -46,10 +46,19 @@ use crate::ui::components::{control_input, save_cancel_footer};
 use crate::ui::theme::{self, ContentWidth, HEADER_H, Palette, Typography as _};
 use crate::windows::add_device::pairing_failure_text;
 
+/// Window width under which the Home header keeps only icons on its buttons
+/// (plan 5.3). The title beside them gives way first.
+const HEADER_LABELS_MIN_W: gpui::Pixels = px(900.);
+
 /// Home (gallery) top bar: title/count, the persisted layout switcher, Settings,
 /// and Add Device.
-pub(super) fn home_header(cx: &mut Context<AppView>) -> impl IntoElement {
+pub(super) fn home_header(window: &Window, cx: &mut Context<AppView>) -> impl IntoElement {
     let pal = theme::palette(cx);
+    let labels = if window.viewport_size().width < HEADER_LABELS_MIN_W {
+        HeaderLabels::IconOnly
+    } else {
+        HeaderLabels::Shown
+    };
     let device_count = AppState::try_read(cx).map_or(0, |state| state.devices().len());
     let current_mode = AppState::try_read(cx).map_or(DeviceViewMode::Grid, |state| {
         state.app_settings().device_view_mode
@@ -84,9 +93,9 @@ pub(super) fn home_header(cx: &mut Context<AppView>) -> impl IntoElement {
         )
         .child(views::device_view_switcher(current_mode, view))
         // Header buttons keep their width; the title beside them gives way.
-        .child(div().flex_none().child(flow_button()))
-        .child(div().flex_none().child(settings_button()))
-        .child(div().flex_none().child(add_device_button()))
+        .child(div().flex_none().child(flow_button(labels)))
+        .child(div().flex_none().child(settings_button(labels)))
+        .child(div().flex_none().child(add_device_button(labels)))
 }
 
 /// Opacity the lighting colour is painted at over the device image, in both the

@@ -31,13 +31,25 @@ pub(super) fn back_button(cx: &mut Context<AppView>) -> impl IntoElement {
         .on_click(move |_, _, cx| view.update(cx, AppView::go_home))
 }
 
+/// Whether a Home header button shows its text beside its icon. Narrow headers
+/// keep the icon alone; the tooltip still names the action.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HeaderLabels {
+    /// Icon and text.
+    Shown,
+    /// Icon only, with the tooltip carrying the name.
+    IconOnly,
+}
+
 /// Settings button in the Home header: opens the Settings window. The visible
 /// label keeps the action discoverable without requiring hover.
-pub(super) fn settings_button() -> impl IntoElement {
+pub(super) fn settings_button(labels: HeaderLabels) -> impl IntoElement {
     Button::new("home-settings")
         .outline()
         .icon(IconName::Settings)
-        .label(tr!("app.settings"))
+        .when(labels == HeaderLabels::Shown, |button| {
+            button.label(tr!("app.settings"))
+        })
         .tooltip(tr!("app.settings"))
         .debug_selector(|| "home-settings".into())
         .on_click(|_, _, cx| crate::windows::settings::open(cx))
@@ -46,12 +58,14 @@ pub(super) fn settings_button() -> impl IntoElement {
 /// Opens the Flow window. Its dot repeats Flow's status — green when the
 /// pointer can cross to a peer, amber when something blocks it — and the
 /// tooltip and accessible label say it in words.
-pub(super) fn flow_button() -> impl IntoElement {
-    FlowButton
+pub(super) fn flow_button(labels: HeaderLabels) -> impl IntoElement {
+    FlowButton { labels }
 }
 
 #[derive(IntoElement)]
-struct FlowButton;
+struct FlowButton {
+    labels: HeaderLabels,
+}
 
 impl RenderOnce for FlowButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -67,7 +81,9 @@ impl RenderOnce for FlowButton {
         Button::new("home-flow")
             .outline()
             .icon(Icon::empty().path("action-icons/arrow-left-right.svg"))
-            .label(tr!("flow.title"))
+            .when(self.labels == HeaderLabels::Shown, |button| {
+                button.label(tr!("flow.title"))
+            })
             .when_some(color, |button, color| {
                 button.child(div().size(px(8.)).rounded_full().bg(color))
             })
@@ -79,14 +95,16 @@ impl RenderOnce for FlowButton {
 
 /// Primary action that opens the pairing window. The empty state carries its
 /// own equivalent CTA, so this never floats alone in an empty header.
-pub(super) fn add_device_button() -> impl IntoElement {
-    AddDeviceButton
+pub(super) fn add_device_button(labels: HeaderLabels) -> impl IntoElement {
+    AddDeviceButton { labels }
 }
 
 /// [`add_device_button`]: pairing runs in the agent, so without a live
 /// connection the button is disabled and its tooltip says why.
 #[derive(IntoElement)]
-struct AddDeviceButton;
+struct AddDeviceButton {
+    labels: HeaderLabels,
+}
 
 impl RenderOnce for AddDeviceButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -94,7 +112,9 @@ impl RenderOnce for AddDeviceButton {
         Button::new("header-add-device")
             .primary()
             .icon(IconName::Plus)
-            .label(tr!("pairing.add_device"))
+            .when(self.labels == HeaderLabels::Shown, |button| {
+                button.label(tr!("pairing.add_device"))
+            })
             .disabled(!connected)
             .tooltip(if connected {
                 tr!("pairing.add_device")

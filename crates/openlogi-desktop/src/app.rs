@@ -668,7 +668,7 @@ impl AppView {
             AgentLink::Unreachable { retrying } => {
                 window.set_window_title("OpenLogi");
                 return root
-                    .child(home::home_header(cx))
+                    .child(home::home_header(window, cx))
                     .child(status::unreachable_body(retrying, cx))
                     .into_any_element();
             }
@@ -766,7 +766,7 @@ impl AppView {
             self.camera_preview
                 .update(cx, |preview, cx| preview.set_target(None, cx));
             (
-                home::home_header(cx).into_any_element(),
+                home::home_header(window, cx).into_any_element(),
                 if has_device {
                     home::device_gallery(window, cx).into_any_element()
                 } else {
