@@ -3,7 +3,7 @@
 //!
 //! The agent decides what the card holds and which tile the pointer is on; this
 //! module only places the card. The card is drawn by
-//! [`openlogi_ui::switcher_card::canvas_card`], which the designer's preview also
+//! [`openlogi_ui::switcher_card::canvas_card_pressed`], which the designer's preview also
 //! uses, so the two stay identical. The card is shown at the layout's size,
 //! capped at 80% of the display's usable area, and centred. A full-screen
 //! layout scales up to fill that 80% instead, in a window over the whole usable
@@ -25,7 +25,7 @@ use openlogi_core::switcher_layout::{
 };
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
-use openlogi_ui::switcher_card::{canvas_card, tile_corner_radius, widget_title_key};
+use openlogi_ui::switcher_card::{canvas_card_pressed, tile_corner_radius, widget_title_key};
 use openlogi_ui::switcher_palette::Palette;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
@@ -65,6 +65,9 @@ pub(crate) struct Panel {
     commands: UnboundedSender<OverlayCommand>,
     /// The tile under the pointer, by row id and slot, on a click-mode card.
     hovered: Option<(u16, u16)>,
+    /// The tile whose button is held down. It is picked on the release over the
+    /// same tile; a release elsewhere cancels the press.
+    pressed: Option<(u16, u16)>,
     /// When the last wheel page step was sent; see [`PAGE_STEP`].
     page_step_at: Option<Instant>,
 }
@@ -110,10 +113,11 @@ impl Render for Panel {
                     .when(full && interactive, |card| {
                         card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     })
-                    .child(canvas_card(
+                    .child(canvas_card_pressed(
                         &self.view,
                         self.scale,
                         self.hovered,
+                        self.pressed,
                         &row_title,
                         &widget_title,
                         &widget_note,
@@ -171,8 +175,13 @@ impl Panel {
         let scale = self.scale;
         let at = |v: u32| px(logical_px(v) * scale);
         let mut targets = Vec::new();
-        for (index, rect) in self.view.tabs.iter().enumerate() {
+        for index in 0..self.view.tabs.len() {
             let Ok(page) = u8::try_from(index) else {
+                continue;
+            };
+            // Only the part of a tab inside the strip is a target: the rest is
+            // scrolled out of sight.
+            let Some(rect) = self.view.tab_hit(index) else {
                 continue;
             };
             let commands = self.commands.clone();
@@ -200,7 +209,6 @@ impl Panel {
                     continue;
                 };
                 let key = (row.id, slot);
-                let commands = self.commands.clone();
                 targets.push(
                     div()
                         .id(("switcher-tile", u32::from(row.id) << 16 | u32::from(slot)))
@@ -225,12 +233,34 @@ impl Panel {
                                 cx.notify();
                             }
                         }))
-                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                            let _ = commands.send(OverlayCommand::PickSwitcherTile {
-                                row: key.0,
-                                slot: key.1,
-                            });
-                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.pressed = Some(key);
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if this.pressed.take() == Some(key) {
+                                    let _ = this.commands.send(OverlayCommand::PickSwitcherTile {
+                                        row: key.0,
+                                        slot: key.1,
+                                    });
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_up_out(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if this.pressed == Some(key) {
+                                    this.pressed = None;
+                                    cx.notify();
+                                }
+                            }),
+                        )
                         .into_any_element(),
                 );
             }
@@ -505,6 +535,7 @@ pub(crate) fn present(
                 frame: wanted,
                 commands: commands.clone(),
                 hovered: None,
+                pressed: None,
                 page_step_at: None,
             })
         })
@@ -603,6 +634,7 @@ mod tests {
             },
             commands,
             hovered: None,
+            pressed: None,
             page_step_at: None,
         }
     }
@@ -710,7 +742,7 @@ mod tests {
             );
             view.appearance.density = density;
             for scale in [0.75_f32, 1.0, 1.5] {
-                let tab = view.tabs[0];
+                let tab = view.tab_hit(0).expect("the first tab is in view");
                 let row_mid = shadow_margin(&view, scale) + logical_px(tab.y + tab.h / 2) * scale;
                 let disc_mid = f32::from(close_centre(&view, scale).y);
                 assert!(
@@ -748,10 +780,62 @@ mod tests {
         assert!(sent.try_recv().is_err(), "the margin is not the card");
     }
 
+    /// The first tile of the sample view and its centre in window px.
+    fn first_tile_centre(view: &CanvasView) -> Point<Pixels> {
+        let rect = view
+            .rows
+            .iter()
+            .flat_map(|row| row.tiles.iter())
+            .next()
+            .expect("the sample view has a tile")
+            .rect;
+        in_window(point(
+            px(logical_px(rect.x + rect.w / 2)),
+            px(logical_px(rect.y + rect.h / 2)),
+        ))
+    }
+
+    #[gpui::test]
+    fn a_tile_is_picked_on_the_release_over_it(cx: &mut TestAppContext) {
+        let view = sample_view(Presentation::Card);
+        let at = first_tile_centre(&view);
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(sent.try_recv().is_err(), "a press alone picks nothing");
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(matches!(
+            sent.try_recv(),
+            Ok(OverlayCommand::PickSwitcherTile { .. })
+        ));
+    }
+
+    #[gpui::test]
+    fn a_press_released_off_the_tile_cancels(cx: &mut TestAppContext) {
+        let view = sample_view(Presentation::Card);
+        let at = first_tile_centre(&view);
+        // The Close disc is off every tile: releasing there must not pick.
+        let away = close_centre(&view, 1.0);
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(away, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            sent.try_recv().is_err(),
+            "a release elsewhere cancels the press"
+        );
+    }
+
     #[gpui::test]
     fn clicking_a_tab_sends_its_page(cx: &mut TestAppContext) {
         let view = sample_view(Presentation::Card);
-        let tab = view.tabs[1];
+        let tab = view.tab_hit(1).expect("the second tab is in view");
         let (window, mut sent) = open(cx, view);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         let centre = point(
@@ -763,6 +847,75 @@ mod tests {
             sent.try_recv(),
             Ok(OverlayCommand::SwitcherPage { page: 1 })
         ));
+    }
+
+    /// Six pages with long names, page `page` shown: the strip scrolls.
+    fn long_view(page: u8) -> CanvasView {
+        let mut layout = SwitcherLayout::default_layout();
+        layout.presentation = Presentation::Card;
+        let names: Vec<String> = std::iter::once(String::new())
+            .chain((1..6).map(|index| format!("{index}{}", "W".repeat(31))))
+            .collect();
+        let mut view = layout.view_page(&SwitcherSources::sample(), &names, page);
+        view.interactive = true;
+        view
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_visible_tab_picks_that_page_after_scrolling(cx: &mut TestAppContext) {
+        let view = long_view(5);
+        assert!(view.tab_scroll > 0, "the strip scrolled to show page 5");
+        let shown = (0..view.tabs.len())
+            .rev()
+            .find(|&index| view.tab_hit(index).is_some())
+            .expect("a tab is in view after scrolling");
+        assert!(
+            shown > 0,
+            "the first tab is scrolled out, the last one shown"
+        );
+        let clipped = shown;
+        let hit = view.tab_hit(clipped).expect("the tab is in view");
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let centre = point(
+            px(logical_px(hit.x + hit.w / 2)),
+            px(logical_px(hit.y + hit.h / 2)),
+        );
+        click(&mut cx, in_window(centre));
+        assert!(matches!(
+            sent.try_recv(),
+            Ok(OverlayCommand::SwitcherPage { page }) if usize::from(page) == clipped
+        ));
+    }
+
+    #[gpui::test]
+    fn a_click_where_a_tab_is_clipped_at_the_close_side_does_nothing(cx: &mut TestAppContext) {
+        let view = long_view(0);
+        let strip = view.tab_strip;
+        let x = strip.x + strip.w + 2;
+        let y = strip.y + 5;
+        let covered = (0..view.tabs.len()).any(|index| {
+            let left =
+                i64::from(strip.x) + i64::from(view.tabs[index].x) - i64::from(view.tab_scroll);
+            let right = left + i64::from(view.tabs[index].w);
+            left <= i64::from(x) && i64::from(x) < right
+        });
+        assert!(covered, "a tab runs under the point past the strip");
+        assert_eq!(
+            view.tab_at(x, y),
+            None,
+            "the clipped part of a tab is no target"
+        );
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        click(
+            &mut cx,
+            in_window(point(px(logical_px(x)), px(logical_px(y)))),
+        );
+        assert!(
+            sent.try_recv().is_err(),
+            "nothing is picked by the clipped part"
+        );
     }
 
     #[gpui::test]

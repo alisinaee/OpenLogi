@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use crate::switcher_palette::{Palette, TileState};
 use gpui::{
     AbsoluteLength, AnyElement, BoxShadow, EdgesRefinement, FontWeight, Hsla, IntoElement,
-    ParentElement, Pixels, SharedString, Styled, div, img, point, prelude::FluentBuilder as _, px,
-    svg,
+    ParentElement, Pixels, SharedString, Styled, div, img, linear_color_stop, linear_gradient,
+    point, prelude::FluentBuilder as _, px, svg,
 };
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
@@ -638,15 +638,22 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     root.into_any_element()
 }
 
-/// One small tile per page, at its tab rectangle: the shown page lit, the one
-/// under the pointer outlined.
+/// The page tabs in their strip: one small tile per page, placed at its strip
+/// rectangle less the scroll, the strip clipped at its edges, and a soft fade on
+/// each side that has tabs scrolled out of view. The shown page is lit and the
+/// one under the pointer outlined.
 fn page_tabs(
     p: &Palette,
     view: &CanvasView,
     scale: f32,
     page_title: &dyn Fn(usize, &str) -> SharedString,
 ) -> Vec<AnyElement> {
-    let at = |v: u32| px(logical_px(v) * scale);
+    let at = |v: f32| px(v * scale);
+    if view.tabs.is_empty() || view.tab_strip.w == 0 {
+        return Vec::new();
+    }
+    let strip = view.tab_strip;
+    let scroll = logical_px(view.tab_scroll);
     let mut tabs: Vec<AnyElement> = Vec::new();
     for (index, rect) in view.tabs.iter().enumerate() {
         let current = usize::from(view.page) == index;
@@ -655,10 +662,10 @@ fn page_tabs(
         tabs.push(
             div()
                 .absolute()
-                .left(at(rect.x))
-                .top(at(rect.y))
-                .w(at(rect.w))
-                .h(at(rect.h))
+                .left(at(logical_px(rect.x) - scroll))
+                .top(at(logical_px(rect.y)))
+                .w(at(logical_px(rect.w)))
+                .h(at(logical_px(rect.h)))
                 .px(px(4.0 * scale))
                 .flex()
                 .items_center()
@@ -679,19 +686,97 @@ fn page_tabs(
                 .into_any_element(),
         );
     }
-    tabs
+    let mut out: Vec<AnyElement> = vec![
+        div()
+            .absolute()
+            .left(at(logical_px(strip.x)))
+            .top(at(logical_px(strip.y)))
+            .w(at(logical_px(strip.w)))
+            .h(at(logical_px(strip.h)))
+            .overflow_hidden()
+            .children(tabs)
+            .into_any_element(),
+    ];
+    let (left_clipped, right_clipped) = view.tab_fades();
+    let fade = px(STRIP_FADE * scale);
+    let clear = p.card.opacity(0.0);
+    if left_clipped {
+        out.push(
+            div()
+                .absolute()
+                .left(at(logical_px(strip.x)))
+                .top(at(logical_px(strip.y)))
+                .w(fade)
+                .h(at(logical_px(strip.h)))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(p.card, 0.),
+                    linear_color_stop(clear, 1.),
+                ))
+                .into_any_element(),
+        );
+    }
+    if right_clipped {
+        out.push(
+            div()
+                .absolute()
+                .left(at(logical_px(strip.x + strip.w)) - fade)
+                .top(at(logical_px(strip.y)))
+                .w(fade)
+                .h(at(logical_px(strip.h)))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(clear, 0.),
+                    linear_color_stop(p.card, 1.),
+                ))
+                .into_any_element(),
+        );
+    }
+    out
 }
 
-/// Draw the card for `view` at `scale`: each row's title, then each tile at its
-/// rectangle, then the name chip of a selected small tile. `hovered` is the
-/// tile under the pointer, by row id and slot, lit at its hover state. `row_title`
-/// names each row, `widget_title` each widget and `page_title` each page tab
-/// (given its index and the name in the view; the first page's name is empty)
-/// in the caller's locale.
+/// The width of the soft fade at a clipped side of the tab strip, in logical px.
+const STRIP_FADE: f32 = 12.0;
+
+/// Draw the card for `view` at `scale`, with no tile pressed. See
+/// [`canvas_card_pressed`], which this calls with `pressed` unset.
 pub fn canvas_card(
     view: &CanvasView,
     scale: f32,
     hovered: Option<(u16, u16)>,
+    row_title: &dyn Fn(&ViewRow) -> SharedString,
+    widget_title: &dyn Fn(&Widget) -> SharedString,
+    widget_note: &dyn Fn(&Widget) -> SharedString,
+    page_title: &dyn Fn(usize, &str) -> SharedString,
+) -> impl IntoElement + use<> {
+    canvas_card_pressed(
+        view,
+        scale,
+        hovered,
+        None,
+        row_title,
+        widget_title,
+        widget_note,
+        page_title,
+    )
+}
+
+/// Draw the card for `view` at `scale`: each row's title, then each tile at its
+/// rectangle, then the name chip of a selected small tile. `hovered` is the
+/// tile under the pointer, by row id and slot, lit at its hover state; `pressed`
+/// is the tile whose button is held, drawn at its pressed state and taking
+/// precedence over the hover. `row_title` names each row, `widget_title` each
+/// widget and `page_title` each page tab (given its index and the name in the
+/// view; the first page's name is empty) in the caller's locale.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the card takes its view, scale, two pointer states and three label reader closures"
+)]
+pub fn canvas_card_pressed(
+    view: &CanvasView,
+    scale: f32,
+    hovered: Option<(u16, u16)>,
+    pressed: Option<(u16, u16)>,
     row_title: &dyn Fn(&ViewRow) -> SharedString,
     widget_title: &dyn Fn(&Widget) -> SharedString,
     widget_note: &dyn Fn(&Widget) -> SharedString,
@@ -730,12 +815,14 @@ pub fn canvas_card(
             } else {
                 Selected::No
             };
-            let state =
-                if hovered.is_some_and(|(id, slot)| id == row.id && usize::from(slot) == index) {
-                    TileState::Hover
-                } else {
-                    TileState::Rest
-                };
+            let key = (row.id, u16::try_from(index).unwrap_or(u16::MAX));
+            let state = if pressed == Some(key) {
+                TileState::Pressed
+            } else if hovered == Some(key) {
+                TileState::Hover
+            } else {
+                TileState::Rest
+            };
             if selected == Selected::Yes {
                 chips.extend(selected_chip(view, tile, &p, scale));
             }
@@ -979,7 +1066,9 @@ mod tests {
 #[cfg(test)]
 mod render_tests {
     use gpui::{Context, IntoElement, Render, TestAppContext, Window, div};
-    use openlogi_core::switcher_layout::{Appearance, SwitcherSources, Template, Theme, TileStyle};
+    use openlogi_core::switcher_layout::{
+        Appearance, Header, SwitcherLayout, SwitcherSources, Template, Theme, TileStyle,
+    };
 
     use super::*;
 
@@ -1001,6 +1090,35 @@ mod render_tests {
                 &|_: &Widget| SharedString::from("unavailable"),
                 &|index: usize, name: &str| SharedString::from(format!("{index} {name}")),
             ))
+        }
+    }
+
+    #[gpui::test]
+    fn six_long_named_pages_scroll_in_a_strip_at_three_scales(cx: &mut TestAppContext) {
+        let names: Vec<String> = std::iter::once(String::new())
+            .chain((1..6).map(|page| format!("Page {page} {}", "W".repeat(25))))
+            .collect();
+        let layout = SwitcherLayout::default_layout();
+        for selected in 0..names.len() {
+            for scale in [0.75_f32, 1.0, 1.5] {
+                let view = layout.view_page_with_header(
+                    &SwitcherSources::sample(),
+                    &names,
+                    u8::try_from(selected).unwrap_or(0),
+                    Header::Band,
+                );
+                assert_eq!(view.tabs.len(), names.len());
+                let window = cx.add_window(move |_, _| CardHost {
+                    view,
+                    scale,
+                    hovered: None,
+                });
+                cx.run_until_parked();
+                window
+                    .update(cx, |_, _, cx| cx.notify())
+                    .expect("the card window is open");
+                cx.run_until_parked();
+            }
         }
     }
 
