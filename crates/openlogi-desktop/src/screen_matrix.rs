@@ -265,6 +265,7 @@ fn the_flow_window_keeps_its_toolbar_and_footer_inside(cx: &mut TestAppContext) 
             let (_, mut visual) = host(cx, FlowView::new);
             draw_at(&mut visual, scale, client);
             assert_in_window(&mut visual, &["flow-toolbar", "flow-footer"]);
+            assert_inside(&mut visual, "flow-toolbar", &["flow-enabled", "flow-add"]);
         }
     }
     rust_i18n::set_locale("en");
