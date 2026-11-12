@@ -154,7 +154,6 @@ fn the_main_window_keeps_its_header_inside_at_every_frame(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-#[ignore = "no detail-tab-body element is found after selecting Buttons at 1280x820 in en at Small; harness gap, not yet diagnosed"]
 fn the_device_detail_keeps_its_tabs_inside_at_every_frame(cx: &mut TestAppContext) {
     let _locale = LOCALE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for locale in LOCALES {
@@ -174,8 +173,8 @@ fn the_device_detail_keeps_its_tabs_inside_at_every_frame(cx: &mut TestAppContex
                     window.draw(cx).clear(cx);
                 });
                 draw_at(&mut visual, scale, client);
-                // The Device tab has no body region; the Buttons tab does, as the
-                // existing detail tests select it the same way.
+                // The Device tab is selected at open; Buttons has no scrolling
+                // `tab_body`, so its root carries the body tag instead.
                 let buttons = visual
                     .debug_bounds("detail-navigation-Buttons")
                     .expect("the rail lists the Buttons tab");

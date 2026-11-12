@@ -278,10 +278,14 @@ fn buttons_tab(
     app_catalog: &gpui::Entity<AppCatalogPicker>,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
+    // The Buttons tab has no scrolling `tab_body`; its root is the body region
+    // the screen matrix checks, so it carries the same tag.
     v_flex()
         .flex_1()
         .w_full()
+        .min_w_0()
         .min_h_0()
+        .debug_selector(|| "detail-tab-body".into())
         .children(button_profile_scope_bar(profile_icons, app_catalog, cx))
         .children(gshift_layer_bar(cx))
         .child(mouse_model.clone())
