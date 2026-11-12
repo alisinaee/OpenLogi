@@ -203,7 +203,24 @@ fn the_switcher_designer_keeps_its_toolbar_and_sidebar_inside(cx: &mut TestAppCo
                 install_state(cx, scale, false);
                 let (_, mut visual) = host(cx, SwitcherDesignerView::new);
                 draw_at(&mut visual, scale, client);
-                assert_inside(&mut visual, "designer-toolbar", &["designer-history"]);
+                assert_inside(
+                    &mut visual,
+                    "designer-toolbar",
+                    &["designer-history", "designer-preview", "designer-status"],
+                );
+                // The left group keeps its View button and Add row in the bar; the
+                // movable items are inside it when they are drawn, and move to the
+                // View popover (not drawn) when they do not fit.
+                assert_inside(
+                    &mut visual,
+                    "designer-toolbar-left",
+                    &["designer-view", "designer-row-add"],
+                );
+                for movable in ["designer-templates", "designer-profiles", "designer-width"] {
+                    if visual.debug_bounds(movable).is_some() {
+                        assert_inside(&mut visual, "designer-toolbar-left", &[movable]);
+                    }
+                }
                 assert_in_window(&mut visual, &["designer-sidebar", "designer-stage"]);
             }
         }

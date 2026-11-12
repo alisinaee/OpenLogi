@@ -3,15 +3,17 @@
 //! draft as one undo step; the profiles themselves live in `config.toml`.
 
 use gpui::{
-    Anchor, App, AppContext as _, Context, IntoElement, ParentElement as _, Styled as _,
-    WeakEntity, Window, px,
+    Anchor, App, AppContext as _, Context, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use gpui_component::{
     WindowExt as _,
-    button::ButtonVariant,
+    button::{ButtonVariant, ButtonVariants as _},
     dialog::DialogButtonProps,
+    h_flex,
     input::InputState,
     menu::{DropdownMenu as _, PopupMenuItem},
+    v_flex,
 };
 use openlogi_core::switcher_layout::{LayoutError, SwitcherProfile};
 
@@ -105,89 +107,168 @@ fn saved_profiles(cx: &App) -> Vec<SwitcherProfile> {
 
 /// The Profiles button: Save as profile…, then one item per saved profile
 /// (click loads it), then Rename… and Delete… lists of the profiles.
-pub(super) fn profiles_menu(
-    narrow: bool,
-    cx: &mut Context<SwitcherDesignerView>,
-) -> impl IntoElement {
+pub(super) fn profiles_menu(cx: &mut Context<SwitcherDesignerView>) -> impl IntoElement {
     let weak = cx.entity().downgrade();
     let label = tr!("switcher_designer.profiles").to_string();
-    let button = control_button("profiles")
+    control_button("profiles")
+        .debug_selector(|| "designer-profiles".into())
         .icon(lucide(PROFILES_ICON))
-        .tooltip(label.clone());
-    let button = if narrow {
-        button.w(theme::control_h())
-    } else {
-        button.label(label)
-    };
-    button.dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, cx| {
-        let profiles = saved_profiles(cx);
-        let w_save = weak.clone();
-        let mut menu = menu.item(
-            PopupMenuItem::new(tr!("switcher_designer.profile_save").to_string()).on_click(
-                move |_, window, cx| open_name_dialog(window, cx, w_save.clone(), NameFor::New),
-            ),
-        );
-        menu = menu.separator();
-        if profiles.is_empty() {
-            return menu.item(
-                PopupMenuItem::new(tr!("switcher_designer.profile_none").to_string())
-                    .disabled(true),
+        .tooltip(label.clone())
+        .label(label)
+        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, cx| {
+            let profiles = saved_profiles(cx);
+            let w_save = weak.clone();
+            let mut menu = menu.item(
+                PopupMenuItem::new(tr!("switcher_designer.profile_save").to_string()).on_click(
+                    move |_, window, cx| open_name_dialog(window, cx, w_save.clone(), NameFor::New),
+                ),
             );
-        }
-        for profile in &profiles {
-            let (w_load, name) = (weak.clone(), profile.name.clone());
-            menu = menu.item(profile_item(
-                "profile-load",
-                profile.name.clone(),
-                move |_, cx| {
-                    let _ = w_load.update(cx, |this, cx| this.load_profile(&name, cx));
+            menu = menu.separator();
+            if profiles.is_empty() {
+                return menu.item(
+                    PopupMenuItem::new(tr!("switcher_designer.profile_none").to_string())
+                        .disabled(true),
+                );
+            }
+            for profile in &profiles {
+                let (w_load, name) = (weak.clone(), profile.name.clone());
+                menu = menu.item(profile_item(
+                    "profile-load",
+                    profile.name.clone(),
+                    move |_, cx| {
+                        let _ = w_load.update(cx, |this, cx| this.load_profile(&name, cx));
+                    },
+                ));
+            }
+            menu = menu.separator();
+            let names: Vec<String> = profiles.into_iter().map(|profile| profile.name).collect();
+            let (w_rename, rename_names) = (weak.clone(), names.clone());
+            let menu = menu.submenu(
+                tr!("switcher_designer.profile_rename").to_string(),
+                window,
+                cx,
+                move |submenu, _, _| {
+                    rename_names.iter().fold(submenu, |submenu, name| {
+                        let (weak, current) = (w_rename.clone(), name.clone());
+                        submenu.item(profile_item(
+                            "profile-rename",
+                            name.clone(),
+                            move |window, cx| {
+                                open_name_dialog(
+                                    window,
+                                    cx,
+                                    weak.clone(),
+                                    NameFor::Rename(current.clone()),
+                                );
+                            },
+                        ))
+                    })
                 },
-            ));
-        }
-        menu = menu.separator();
-        let names: Vec<String> = profiles.into_iter().map(|profile| profile.name).collect();
-        let (w_rename, rename_names) = (weak.clone(), names.clone());
-        let menu = menu.submenu(
-            tr!("switcher_designer.profile_rename").to_string(),
-            window,
-            cx,
-            move |submenu, _, _| {
-                rename_names.iter().fold(submenu, |submenu, name| {
-                    let (weak, current) = (w_rename.clone(), name.clone());
-                    submenu.item(profile_item(
-                        "profile-rename",
-                        name.clone(),
-                        move |window, cx| {
-                            open_name_dialog(
-                                window,
-                                cx,
-                                weak.clone(),
-                                NameFor::Rename(current.clone()),
-                            );
-                        },
-                    ))
-                })
-            },
+            );
+            let w_delete = weak.clone();
+            menu.submenu(
+                tr!("switcher_designer.profile_delete").to_string(),
+                window,
+                cx,
+                move |submenu, _, _| {
+                    names.iter().fold(submenu, |submenu, name| {
+                        let (weak, current) = (w_delete.clone(), name.clone());
+                        submenu.item(profile_item(
+                            "profile-delete",
+                            name.clone(),
+                            move |window, cx| {
+                                open_delete_dialog(window, cx, weak.clone(), current.clone());
+                            },
+                        ))
+                    })
+                },
+            )
+        })
+}
+
+/// The profile controls for the View popover, used while the Profiles menu is
+/// out of the bar: save, then each saved profile with its rename and delete
+/// buttons. Loading and deleting go through the same paths as the menu.
+pub(super) fn profiles_section(
+    weak: WeakEntity<SwitcherDesignerView>,
+    cx: &App,
+) -> impl IntoElement {
+    let pal = theme::palette(cx);
+    let profiles = saved_profiles(cx);
+    let save_weak = weak.clone();
+    let mut section = v_flex()
+        .gap_2()
+        .child(super::toolbar::section_heading(
+            tr!("switcher_designer.profiles").to_string(),
+            pal.text_muted,
+        ))
+        .child(
+            control_button("profile-save-overflow")
+                .ghost()
+                .w_full()
+                .label(tr!("switcher_designer.profile_save").to_string())
+                .on_click(move |_, window, cx| {
+                    open_name_dialog(window, cx, save_weak.clone(), NameFor::New);
+                }),
         );
-        let w_delete = weak.clone();
-        menu.submenu(
-            tr!("switcher_designer.profile_delete").to_string(),
-            window,
-            cx,
-            move |submenu, _, _| {
-                names.iter().fold(submenu, |submenu, name| {
-                    let (weak, current) = (w_delete.clone(), name.clone());
-                    submenu.item(profile_item(
-                        "profile-delete",
-                        name.clone(),
-                        move |window, cx| {
-                            open_delete_dialog(window, cx, weak.clone(), current.clone());
-                        },
-                    ))
-                })
-            },
-        )
-    })
+    if profiles.is_empty() {
+        section = section.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(pal.text_muted)
+                .child(tr!("switcher_designer.profile_none").to_string()),
+        );
+    }
+    for (index, profile) in profiles.into_iter().enumerate() {
+        let name = profile.name;
+        let (weak_load, load_name) = (weak.clone(), name.clone());
+        let (weak_rename, rename_name) = (weak.clone(), name.clone());
+        let weak_delete = weak.clone();
+        section = section.child(
+            v_flex()
+                .gap_1()
+                .child(
+                    control_button(ElementId::Name(format!("profile-load-{index}").into()))
+                        .ghost()
+                        .w_full()
+                        .label(name.clone())
+                        .on_click(move |_, _, cx| {
+                            let _ =
+                                weak_load.update(cx, |this, cx| this.load_profile(&load_name, cx));
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            control_button(ElementId::Name(
+                                format!("profile-rename-{index}").into(),
+                            ))
+                            .ghost()
+                            .label(tr!("switcher_designer.profile_rename").to_string())
+                            .on_click(move |_, window, cx| {
+                                open_name_dialog(
+                                    window,
+                                    cx,
+                                    weak_rename.clone(),
+                                    NameFor::Rename(rename_name.clone()),
+                                );
+                            }),
+                        )
+                        .child(
+                            control_button(ElementId::Name(
+                                format!("profile-delete-{index}").into(),
+                            ))
+                            .ghost()
+                            .label(tr!("switcher_designer.profile_delete").to_string())
+                            .on_click(move |_, window, cx| {
+                                open_delete_dialog(window, cx, weak_delete.clone(), name.clone());
+                            }),
+                        ),
+                ),
+        );
+    }
+    section
 }
 
 /// A menu item for one profile: its name cut short when long, the whole name
