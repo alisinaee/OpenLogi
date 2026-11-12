@@ -189,21 +189,22 @@ fn resize_handle(
         )
 }
 
-/// The presets the Actions tab offers: each action with its short label.
+/// The presets the Actions tab offers: each action with the locale key of its
+/// short label. The key also names the row, so it does not change with the language.
 fn presets() -> Vec<(Action, &'static str)> {
     vec![
-        (Action::Copy, "Copy"),
-        (Action::Paste, "Paste"),
-        (Action::Cut, "Cut"),
-        (Action::Undo, "Undo"),
-        (Action::Redo, "Redo"),
-        (Action::SelectAll, "Select all"),
-        (Action::Find, "Find"),
-        (Action::Save, "Save"),
-        (Action::NewTab, "New tab"),
-        (Action::CloseTab, "Close tab"),
-        (Action::ReopenTab, "Reopen tab"),
-        (Action::MissionControl, "Mission Control"),
+        (Action::Copy, "switcher_designer.preset_copy"),
+        (Action::Paste, "switcher_designer.preset_paste"),
+        (Action::Cut, "switcher_designer.preset_cut"),
+        (Action::Undo, "switcher_designer.preset_undo"),
+        (Action::Redo, "switcher_designer.preset_redo"),
+        (Action::SelectAll, "switcher_designer.preset_select_all"),
+        (Action::Find, "switcher_designer.preset_find"),
+        (Action::Save, "switcher_designer.preset_save"),
+        (Action::NewTab, "switcher_designer.preset_new_tab"),
+        (Action::CloseTab, "switcher_designer.preset_close_tab"),
+        (Action::ReopenTab, "switcher_designer.preset_reopen_tab"),
+        (Action::MissionControl, "switcher_designer.preset_mission_control"),
     ]
 }
 
@@ -215,12 +216,13 @@ fn actions_body(
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::new();
-    for (action, name) in presets() {
+    for (action, key) in presets() {
         let Ok(ring) = RingAction::new(action) else {
             continue;
         };
-        let entry = ActionRingEntry::new(ring).with_label(name);
-        rows.push(action_row(pal, entry, name, cx));
+        let name = tr!(key).to_string();
+        let entry = ActionRingEntry::new(ring).with_label(name.clone());
+        rows.push(action_row(pal, entry, key, name, cx));
     }
     v_flex()
         .w_full()
@@ -285,18 +287,20 @@ fn custom_actions(
         .into_any_element()
 }
 
-/// One preset action row: a drag source and a click target.
+/// One preset action row: a drag source and a click target. `key` names the row
+/// in element ids; `name` is the label shown.
 fn action_row(
     pal: Palette,
     entry: ActionRingEntry,
-    name: &'static str,
+    key: &'static str,
+    name: String,
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let item = entry;
     let added = item.clone();
-    let label = name.to_owned();
+    let label = name.clone();
     h_flex()
-        .id(ElementId::Name(format!("switcher-action-{name}").into()))
+        .id(ElementId::Name(format!("switcher-action-{key}").into()))
         .h(px(32.0))
         .px_3()
         .items_center()
@@ -312,14 +316,14 @@ fn action_row(
         )
         .child(
             line(
-                ElementId::Name(format!("switcher-action-name-{name}").into()),
+                ElementId::Name(format!("switcher-action-name-{key}").into()),
                 name,
                 12.0,
             )
             .flex_1(),
         )
         .child(add_button(
-            format!("switcher-action-add-{name}"),
+            format!("switcher-action-add-{key}"),
             TileContent::Action(added),
             cx,
         ))
