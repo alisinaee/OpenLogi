@@ -424,6 +424,7 @@ impl GenericInputView {
                     .gap_2()
                     .child(
                         div()
+                            .debug_selector(|| "any-mouse-shortcut-field".into())
                             .flex_1()
                             .min_w_0()
                             .child(control_input(&self.shortcut_input).cleanable(true)),
@@ -585,5 +586,33 @@ mod tests {
         view.update(cx, |page, cx| {
             assert_eq!(page.snapshot(cx), expected);
         });
+    }
+
+    /// The shortcut field keeps room for its placeholder in every locale the
+    /// window ships, at the window's own width: the field stays at least 200 px
+    /// wide beside the Action and Add buttons.
+    #[gpui::test]
+    fn the_shortcut_field_keeps_room_for_its_placeholder_in_every_locale(cx: &mut TestAppContext) {
+        use gpui::{px, size};
+
+        use crate::services::i18n::LOCALE_LOCK;
+
+        let _locale = LOCALE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        init(cx);
+        for locale in ["en", "de", "ru"] {
+            rust_i18n::set_locale(locale);
+            let (_view, cx) = cx.add_window_view(GenericInputView::new);
+            cx.simulate_resize(size(px(620.), px(640.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let field = cx
+                .debug_bounds("any-mouse-shortcut-field")
+                .expect("the shortcut field is drawn");
+            assert!(
+                field.size.width >= px(200.),
+                "{locale}: shortcut field is {field:?}, too narrow for its placeholder"
+            );
+        }
+        rust_i18n::set_locale("en");
     }
 }
