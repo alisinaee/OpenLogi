@@ -165,7 +165,7 @@ fn floating_item(
         badge: None,
         title,
         note: SharedString::default(),
-        palette: openlogi_ui::switcher_palette::Palette::of(&view.appearance),
+        palette: openlogi_ui::switcher_palette::Palette::of(view.model.appearance()),
     });
     Some(
         div()
@@ -234,7 +234,7 @@ pub(super) fn stage(
         names,
         u8::try_from(current).unwrap_or_default(),
     );
-    overlay.appearance = view.appearance.clone();
+    overlay.appearance = view.model.appearance().clone();
     // Every page is drawn in the one frame, so the canvas does not jump between pages.
     let (frame_w, frame_h) = frame_of(view, layout, current);
     let now = Instant::now();

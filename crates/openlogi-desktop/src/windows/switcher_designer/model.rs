@@ -3,7 +3,9 @@
 
 use std::mem;
 
-use openlogi_core::switcher_layout::{LayoutError, SwitcherLayout, SwitcherPage, validate_pages};
+use openlogi_core::switcher_layout::{
+    Appearance, LayoutError, SwitcherLayout, SwitcherPage, validate_pages,
+};
 
 /// Most undo steps kept.
 pub const HISTORY_CAP: usize = 200;
@@ -29,6 +31,9 @@ struct PageSet {
     names: Vec<String>,
     /// The page being edited.
     current: usize,
+    /// How the switcher looks. It shares the history with the layouts, so Undo
+    /// steps back through Look changes and layout edits in the order made.
+    appearance: Appearance,
 }
 
 /// The pages the designer edits, with one undo and redo history for the whole
@@ -70,11 +75,36 @@ impl DesignerModel {
                 layouts,
                 names,
                 current: 0,
+                appearance: Appearance::default(),
             },
             history: Vec::new(),
             future: Vec::new(),
             selection: Selection::None,
         }
+    }
+
+    /// How the switcher looks.
+    #[must_use]
+    pub fn appearance(&self) -> &Appearance {
+        &self.pages.appearance
+    }
+
+    /// Start from `appearance` instead of the default, with no undo step.
+    #[must_use]
+    pub fn with_appearance(mut self, appearance: Appearance) -> Self {
+        self.pages.appearance = appearance;
+        self
+    }
+
+    /// Change how the switcher looks, as one undo step. Returns whether it changed.
+    pub fn change_appearance(&mut self, next: Appearance) -> bool {
+        if next == self.pages.appearance {
+            return false;
+        }
+        let before = self.pages.clone();
+        self.pages.appearance = next;
+        self.record(before);
+        true
     }
 
     /// The layout of the page being edited.

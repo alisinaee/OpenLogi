@@ -615,7 +615,7 @@ fn look_body(
     use openlogi_core::switcher_layout::{
         Accent, Appearance, Corners, Density, MAX_OPACITY, MIN_OPACITY, Material, Theme, TileStyle,
     };
-    let current = view.appearance.clone();
+    let current = view.model.appearance().clone();
 
     let themes = [
         (Theme::Graphite, "switcher_designer.theme_graphite"),
@@ -734,17 +734,8 @@ fn look_body(
     let density_row = choice_buttons(cx, "look-density", &current, &densities, |a| a.density, |a, v| a.density = v);
     column = column.child(field(pal, tr!("switcher_designer.look_density").to_string(), density_row));
 
-    let mut actions = h_flex().gap_2();
-    actions = actions.child(
-        control_button("look-undo")
-            .small()
-            .label(tr!("switcher_designer.look_undo"))
-            .disabled(view.appearance_history.is_empty())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.undo_appearance(cx);
-            })),
-    );
-    actions = actions.child(
+    // Undo covers Look changes too, so the Look tab has only Reset here.
+    let actions = h_flex().gap_2().child(
         control_button("look-reset")
             .small()
             .label(tr!("switcher_designer.look_reset"))

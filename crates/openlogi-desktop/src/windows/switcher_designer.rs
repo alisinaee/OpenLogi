@@ -100,9 +100,6 @@ pub(crate) fn widget_note(widget: &Widget) -> SharedString {
     }
 }
 
-/// How many Look changes Undo can step back through.
-const APPEARANCE_HISTORY_CAP: usize = 50;
-
 /// The sidebar's starting width, in px.
 pub(super) const SIDEBAR_DEFAULT_W: f32 = 320.0;
 /// The narrowest and widest the sidebar can be dragged to, in px.
@@ -127,10 +124,6 @@ pub(super) enum SidebarTab {
 /// The designer window's root view.
 pub struct SwitcherDesignerView {
     pub(super) model: DesignerModel,
-    /// How the switcher looks, as the Look tab edits it.
-    pub(super) appearance: openlogi_core::switcher_layout::Appearance,
-    /// The appearances before each Look change, for Undo, most recent last.
-    pub(super) appearance_history: Vec<openlogi_core::switcher_layout::Appearance>,
     /// What the overlay's views are filled from. The sample stands in while the
     /// agent is not reachable.
     pub(super) sources: SwitcherSources,
@@ -231,15 +224,14 @@ impl SwitcherDesignerView {
             )
         });
         let poll = sources::spawn_poll(cx, sender);
+        let appearance = AppState::try_read(cx).map_or_else(Default::default, |state| {
+            state.app_settings().app_switcher_appearance.clone()
+        });
         Self {
-            model: DesignerModel::with_pages(layout, extra),
+            model: DesignerModel::with_pages(layout, extra).with_appearance(appearance),
             sources: sources::with_sample_readings(SwitcherSources::sample()),
             live: false,
             installed: Vec::new(),
-            appearance: AppState::try_read(cx).map_or_else(Default::default, |state| {
-                state.app_settings().app_switcher_appearance.clone()
-            }),
-            appearance_history: Vec::new(),
             tab: SidebarTab::Apps,
             sidebar_w: SIDEBAR_DEFAULT_W,
             sidebar_resize: None,
@@ -431,33 +423,20 @@ pub(super) fn preview_overlay(&self, cx: &App) {
         if moved {
             self.refresh_motion();
             self.save(cx);
+            // Undo and redo can bring back a Look change too.
+            self.save_appearance(cx);
             cx.notify();
         }
     }
 
-    /// Change the appearance to `next`, keeping the old one for Undo. Choosing
-    /// the current appearance changes nothing.
+    /// Change the appearance to `next` as one undo step, shared with the layout
+    /// history. Choosing the current appearance changes nothing.
     pub(super) fn change_appearance(
         &mut self,
         next: openlogi_core::switcher_layout::Appearance,
         cx: &mut Context<Self>,
     ) {
-        if next == self.appearance {
-            return;
-        }
-        let previous = std::mem::replace(&mut self.appearance, next);
-        self.appearance_history.push(previous);
-        if self.appearance_history.len() > APPEARANCE_HISTORY_CAP {
-            self.appearance_history.remove(0);
-        }
-        self.save_appearance(cx);
-        cx.notify();
-    }
-
-    /// Step back to the appearance before the last Look change.
-    pub(super) fn undo_appearance(&mut self, cx: &mut Context<Self>) {
-        if let Some(previous) = self.appearance_history.pop() {
-            self.appearance = previous;
+        if self.model.change_appearance(next) {
             self.save_appearance(cx);
             cx.notify();
         }
@@ -466,7 +445,7 @@ pub(super) fn preview_overlay(&self, cx: &App) {
     /// Store the appearance the Look tab shows: the agent reloads, so the
     /// real overlay follows at once.
     fn save_appearance(&self, cx: &mut Context<Self>) {
-        let appearance = self.appearance.clone();
+        let appearance = self.model.appearance().clone();
         AppState::apply(cx, |state| state.commit_switcher_appearance(appearance));
     }
 
@@ -877,7 +856,7 @@ pub(super) fn preview_overlay(&self, cx: &App) {
     /// rules reject shows the draft as it is.
     pub(super) fn preview_layout(&self) -> SwitcherLayout {
         let mut layout = self.draft().clone();
-        layout.density = self.appearance.density;
+        layout.density = self.model.appearance().density;
         match self.gesture {
             Some(Gesture::Tile {
                 row,

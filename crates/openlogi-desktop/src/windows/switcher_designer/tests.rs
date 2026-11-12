@@ -486,20 +486,64 @@ mod render {
             theme: Theme::Paper,
             ..Appearance::default()
         };
+        let appearance = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |designer, _| designer.model.appearance().clone())
+        };
         view.update(cx, |designer, cx| designer.change_appearance(first.clone(), cx));
-        assert_eq!(view.read_with(cx, |designer, _| designer.appearance.clone()), first);
-        view.update(cx, |designer, cx| designer.undo_appearance(cx));
-        assert_eq!(
-            view.read_with(cx, |designer, _| designer.appearance.clone()),
-            Appearance::default()
-        );
-        assert!(view.read_with(cx, |designer, _| designer.appearance_history.is_empty()));
-        // Undo with nothing to undo leaves the appearance alone.
-        view.update(cx, |designer, cx| designer.undo_appearance(cx));
-        assert_eq!(
-            view.read_with(cx, |designer, _| designer.appearance.clone()),
-            Appearance::default()
-        );
+        assert_eq!(appearance(cx), first);
+        view.update(cx, |designer, cx| designer.step_history(false, cx));
+        assert_eq!(appearance(cx), Appearance::default());
+        // Undo with nothing left to undo leaves the appearance alone.
+        view.update(cx, |designer, cx| designer.step_history(false, cx));
+        assert_eq!(appearance(cx), Appearance::default());
+        // Redo brings the Look change back.
+        view.update(cx, |designer, cx| designer.step_history(true, cx));
+        assert_eq!(appearance(cx), first);
+    }
+
+    #[gpui::test]
+    fn a_layout_edit_and_a_look_change_undo_in_the_order_made(cx: &mut TestAppContext) {
+        use openlogi_core::switcher_layout::{Appearance, MIN_COLUMNS, Theme};
+        cx.update(gpui_component::init);
+        cx.update(theme::register_builtin_themes);
+        cx.update(|cx| {
+            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let resolver = AssetResolver::new();
+            let state = cx.new(|_| {
+                AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands))
+            });
+            AppState::set_global(state, cx);
+        });
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let read = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |designer, _| {
+                (designer.model.draft().columns, designer.model.appearance().clone())
+            })
+        };
+        let (start_columns, start_look) = read(cx);
+        let edited_columns = if start_columns > MIN_COLUMNS {
+            start_columns - 1
+        } else {
+            start_columns + 1
+        };
+        let paper = Appearance {
+            theme: Theme::Paper,
+            ..Appearance::default()
+        };
+        // Layout edit, then Look change, then Look change to the default again.
+        view.update(cx, |designer, cx| {
+            let _ = designer.edit(cx, |layout| layout.set_columns(edited_columns));
+            designer.change_appearance(paper.clone(), cx);
+        });
+        assert_eq!(read(cx), (edited_columns, paper.clone()));
+        view.update(cx, |designer, cx| designer.step_history(false, cx));
+        assert_eq!(read(cx), (edited_columns, start_look.clone()));
+        view.update(cx, |designer, cx| designer.step_history(false, cx));
+        assert_eq!(read(cx), (start_columns, start_look.clone()));
+        view.update(cx, |designer, cx| designer.step_history(true, cx));
+        assert_eq!(read(cx), (edited_columns, start_look.clone()));
+        view.update(cx, |designer, cx| designer.step_history(true, cx));
+        assert_eq!(read(cx), (edited_columns, paper));
     }
 }
 
