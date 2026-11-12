@@ -34,6 +34,7 @@ impl Render for CalculatorInspector {
                     lcd_icon: None,
                 }],
                 &self.view,
+                540.,
                 cx,
             )
         })

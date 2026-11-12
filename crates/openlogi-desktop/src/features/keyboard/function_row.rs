@@ -73,10 +73,16 @@ const PANEL_W: f32 = 320.;
 const INSPECTOR_GAP: f32 = 20.;
 /// What the inspector column takes from the row, selected key or not.
 const INSPECTOR_W: f32 = PANEL_W + INSPECTOR_GAP;
-/// The inspector column's height, whatever it shows, so swapping the overview
-/// for a panel never resizes the row: tall enough to list a full keyboard's
-/// keys without scrolling, short enough for the main window's minimum height.
-const INSPECTOR_H: f32 = 540.;
+/// The shortest the inspector column gets, however short the window is, in px.
+const INSPECTOR_MIN_H: f32 = 320.;
+
+/// The inspector column's height in a window `viewport_h` px tall: the window
+/// less the keyboard's chrome. It depends only on the window, so swapping the
+/// overview for a panel never resizes the row; the overview's list scrolls
+/// when a keyboard has more keys than fit.
+fn inspector_height(viewport_h: f32) -> f32 {
+    (viewport_h - KEYS_VERTICAL_RESERVE).max(INSPECTOR_MIN_H)
+}
 /// How long the config panel takes to fade in when a key is selected.
 const PANEL_ENTER: std::time::Duration = std::time::Duration::from_millis(160);
 /// How far the config panel travels while it fades in: out of the gap beside
@@ -409,9 +415,12 @@ impl Render for FunctionRowView {
         // The inspector column keeps its place either way, so selecting a key
         // never moves the board: it lists every key until one is selected,
         // then holds that key's panel.
+        let inspector_h = inspector_height(viewport_h);
         let inspector = match selected {
-            Some(selected) => Inspector::Panel(self.config_panel(selected, &slots, &view, cx)),
-            None => Inspector::Overview(key_overview(&slots, hovered, &view, &pal)),
+            Some(selected) => {
+                Inspector::Panel(self.config_panel(selected, &slots, &view, inspector_h, cx))
+            }
+            None => Inspector::Overview(key_overview(&slots, hovered, &view, &pal, inspector_h)),
         };
         let page_bar = (keypad || keypad_photo)
             .then(|| keypad_page_bar(self.keypad_page, last_page, &view, &pal));
@@ -421,7 +430,7 @@ impl Render for FunctionRowView {
             .items_center()
             .gap_3()
             .children(page_bar)
-            .child(InspectorRow::new(device, inspector))
+            .child(InspectorRow::new(device, inspector, inspector_h))
     }
 }
 
@@ -639,13 +648,16 @@ enum Inspector {
 struct InspectorRow {
     device: AnyElement,
     inspector: Inspector,
+    /// The column's height, from [`inspector_height`].
+    height: f32,
 }
 
 impl InspectorRow {
-    fn new(device: impl Into<AnyElement>, inspector: Inspector) -> Self {
+    fn new(device: impl Into<AnyElement>, inspector: Inspector, height: f32) -> Self {
         Self {
             device: device.into(),
             inspector,
+            height,
         }
     }
 }
@@ -682,9 +694,10 @@ impl RenderOnce for InspectorRow {
             .child(self.device)
             .child(
                 v_flex()
+                    .debug_selector(|| "key-inspector".into())
                     .flex_none()
                     .w(px(PANEL_W))
-                    .h(px(INSPECTOR_H))
+                    .h(px(self.height))
                     .child(content),
             )
     }
@@ -699,6 +712,7 @@ fn key_overview(
     hovered: Option<usize>,
     view: &Entity<FunctionRowView>,
     pal: &Palette,
+    height: f32,
 ) -> gpui::Div {
     let rows = slots.iter().map(|slot| {
         let idx = slot.idx;
@@ -713,11 +727,7 @@ fn key_overview(
             .debug_selector(move || format!("key-overview-row-{idx}"))
             .selected(hovered == Some(idx))
             .aria_label(slot.summary())
-            .child(
-                truncated(slot.label.clone())
-                    .flex_1()
-                    .text_caption(),
-            )
+            .child(truncated(slot.label.clone()).flex_1().text_caption())
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -754,7 +764,7 @@ fn key_overview(
     compact_panel(*pal)
         .debug_selector(|| "key-overview".into())
         .w(px(PANEL_W))
-        .max_h(px(INSPECTOR_H))
+        .max_h(px(height))
         .child(inspector_title(tr!("device.keys"), pal))
         .child(divider(*pal))
         .child(
@@ -1114,6 +1124,7 @@ impl FunctionRowView {
         selected_idx: usize,
         slots: &[KeySlot],
         view: &Entity<Self>,
+        height: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let pal = theme::palette(cx);
@@ -1214,7 +1225,7 @@ impl FunctionRowView {
 
         compact_panel(pal)
             .w(px(PANEL_W))
-            .max_h(px(INSPECTOR_H))
+            .max_h(px(height))
             .child(title_header(&key_name, app.as_deref(), &pal))
             .child(divider(pal))
             .child(editor_scroll_list("key-panel-scroll", rows))

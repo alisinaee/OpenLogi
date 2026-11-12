@@ -819,6 +819,32 @@ fn selecting_a_key_leaves_the_board_where_it_was(cx: &mut gpui::TestAppContext) 
     assert_eq!(cx.debug_bounds("key-target-1"), Some(f1));
 }
 
+/// The inspector column's height comes from the window: a shorter window gives a
+/// shorter column, and the column stays inside the window at both sizes.
+#[gpui::test]
+fn the_inspector_column_takes_its_height_from_the_window(cx: &mut gpui::TestAppContext) {
+    let _locale = crate::services::i18n::LOCALE_LOCK.lock().unwrap();
+    let (_view, cx) = keys_tab(cx);
+    let tall = cx
+        .debug_bounds("key-inspector")
+        .expect("the inspector is drawn");
+    assert_eq!(
+        f32::from(tall.size.height),
+        super::inspector_height(820.),
+        "the column is the window less the keyboard chrome"
+    );
+    crate::test_support::assert_in_window(cx, &["key-inspector"]);
+
+    cx.simulate_resize(gpui::size(px(1280.), px(680.)));
+    redraw(cx);
+    let short = cx
+        .debug_bounds("key-inspector")
+        .expect("the inspector is drawn");
+    assert_eq!(f32::from(short.size.height), super::inspector_height(680.));
+    assert!(short.size.height < tall.size.height);
+    crate::test_support::assert_in_window(cx, &["key-inspector"]);
+}
+
 /// With no key selected the inspector lists every key by name; a row
 /// highlights its key on the board and opens it like a click on the key.
 #[gpui::test]
