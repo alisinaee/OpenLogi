@@ -684,7 +684,7 @@ impl RenderOnce for InspectorRow {
                 v_flex()
                     .flex_none()
                     .w(px(PANEL_W))
-                    .h(px(INSPECTOR_H))
+                    .max_h(px(INSPECTOR_H))
                     .child(content),
             )
     }
