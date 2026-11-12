@@ -291,6 +291,38 @@ pub(crate) fn observe_context() -> Context {
 /// a client's loop; it owns a clone of the client.
 type InFlight<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
+/// How long a client waits before redialling an observe channel that broke.
+///
+/// The first retry waits [`Self::INITIAL`]; each consecutive failure doubles
+/// the wait up to [`Self::CAP`]. A channel that answers resets the schedule.
+/// Without it, an agent that accepts the connection but breaks every observe
+/// call is redialled in a tight loop: the overlay once wrote 42 MB of log that
+/// way in an afternoon.
+#[derive(Debug, Clone, Default)]
+pub struct RedialBackoff {
+    failures: u32,
+}
+
+impl RedialBackoff {
+    /// The wait after the first failure.
+    pub const INITIAL: Duration = Duration::from_millis(250);
+    /// The longest wait between two redials.
+    pub const CAP: Duration = Duration::from_secs(5);
+
+    /// Record a failed channel and return how long to wait before redialling.
+    pub fn next_delay(&mut self) -> Duration {
+        // 250 ms << 5 is already past the cap, so the shift stops there.
+        let doublings = self.failures.min(5);
+        self.failures = self.failures.saturating_add(1);
+        Self::INITIAL.saturating_mul(1 << doublings).min(Self::CAP)
+    }
+
+    /// A channel answered: the next failure starts the schedule again.
+    pub fn reset(&mut self) {
+        self.failures = 0;
+    }
+}
+
 /// One connection observing the agent: the client, what that connection has
 /// seen, and the one observe call it keeps in flight.
 ///

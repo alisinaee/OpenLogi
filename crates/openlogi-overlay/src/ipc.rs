@@ -16,7 +16,7 @@ use std::{
 
 use openlogi_core::action_ring::DISPLAY_LIFETIME;
 use openlogi_core::binding::ActionRingSlot;
-use openlogi_ipc::client::{self, ConnectError, Observer, Stamped};
+use openlogi_ipc::client::{self, ConnectError, Observer, RedialBackoff, Stamped};
 use openlogi_ipc::{
     ActionRingInvocation, AgentClient, BacklightObservation, ClientKind, LockKeyObservation,
     NoticeObservation, RingObservation,
@@ -295,6 +295,7 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
     mut deliver: impl FnMut(T) -> bool,
 ) {
     let mut link = ObservationLink::<T>::default();
+    let mut redial = RedialBackoff::default();
     loop {
         if matches!(&link, ObservationLink::Reconnecting { .. }) {
             if let Some(client) = connect().await {
@@ -317,8 +318,9 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
         match observer.next().await {
             // The hold elapsing with nothing new, or a stale reply: still
             // alive, nothing to show.
-            Ok(None) => {}
+            Ok(None) => redial.reset(),
             Ok(Some(latest)) => {
+                redial.reset();
                 if !deliver(latest) {
                     return;
                 }
@@ -326,6 +328,10 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
             Err(error) => {
                 debug!(?error, "{} channel disconnected", cell.what);
                 link.disconnected();
+                // A broken channel on a live connection redials at once
+                // otherwise, and an agent that breaks every call would be
+                // hammered in a tight loop.
+                tokio::time::sleep(redial.next_delay()).await;
                 if let Some(lost) = cell.lost
                     && !deliver(lost())
                 {
