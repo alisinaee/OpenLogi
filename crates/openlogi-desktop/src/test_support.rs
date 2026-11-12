@@ -1,6 +1,6 @@
 //! Test helpers shared by the window and component tests.
 
-use gpui::{Bounds, Pixels, VisualTestContext};
+use gpui::{Bounds, Pixels, VisualTestContext, px};
 
 /// Asserts every element tagged with one of `selectors` lies fully inside the
 /// element tagged `parent`. Each selector is a `debug_selector` set on an
@@ -20,6 +20,23 @@ pub fn assert_inside(cx: &mut VisualTestContext, parent: &'static str, selectors
         assert!(
             contains(outer, inner),
             "{selector:?} {inner:?} leaves {parent:?} {outer:?}"
+        );
+    }
+}
+
+/// Asserts every element tagged with one of `selectors` lies fully inside the
+/// window's viewport. Like [`assert_inside`], the caller must draw first.
+#[track_caller]
+pub fn assert_in_window(cx: &mut VisualTestContext, selectors: &[&'static str]) {
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let outer = Bounds::new(gpui::point(px(0.), px(0.)), viewport);
+    for &selector in selectors {
+        let inner = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("no element is tagged {selector:?}"));
+        assert!(
+            contains(outer, inner),
+            "{selector:?} {inner:?} leaves the window {outer:?}"
         );
     }
 }

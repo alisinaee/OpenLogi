@@ -444,7 +444,7 @@ impl AppView {
     /// functionally active device too (hook bindings, DPI, and the persisted
     /// selection follow [`AppState::select_device`]) and switches the
     /// route to its detail screen.
-    fn open_device(&mut self, record_key: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_device(&mut self, record_key: String, cx: &mut Context<Self>) {
         AppState::apply(cx, |state| {
             state
                 .devices()

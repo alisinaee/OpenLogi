@@ -215,7 +215,7 @@ pub struct AddDeviceView {
 }
 
 impl AddDeviceView {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let state_obs = cx.observe_global::<PairingUi>(|_, cx| cx.notify());
@@ -330,6 +330,7 @@ impl Render for AddDeviceView {
         let target = selected.as_ref().and_then(receiver_selector);
 
         v_flex()
+            .debug_selector(|| "add-device-window".into())
             .size_full()
             .bg(pal.page)
             .text_color(pal.text_primary)

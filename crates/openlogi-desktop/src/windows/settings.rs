@@ -183,7 +183,7 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    fn new(initial_page: SettingsPage, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(initial_page: SettingsPage, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         // Reuse the app-wide shared updater installed at launch, so a launch-time
@@ -657,6 +657,7 @@ impl Render for SettingsView {
         let settings = settings.page(diagnostics::diagnostics_page());
 
         div()
+            .debug_selector(|| "settings-window".into())
             .size_full()
             .relative()
             .bg(pal.page)

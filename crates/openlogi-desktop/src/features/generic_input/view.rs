@@ -475,6 +475,7 @@ impl Render for GenericInputView {
         }
 
         v_flex()
+            .debug_selector(|| "any-mouse-window".into())
             .size_full()
             .child(windows::aux_title_bar(tr!("generic_input.title"), cx))
             .child(
