@@ -500,28 +500,91 @@ fn primary_text(reading: &Reading) -> String {
     }
 }
 
-/// A widget tile: title, value, detail and an optional level bar.
-/// The text bands a widget tile has room for, and its primary value's size.
-/// The one decision of what a tile draws at its size; [`widget_face`] only draws it.
+/// The bands a widget tile stacks, top to bottom, with their measured heights.
+/// The one decision of what a tile draws at its size; [`widget_face`] only draws
+/// it. A band of height `0` is not drawn. Heights are logical px at the tile's
+/// scale, and every band sets its line height to its own height, so the drawn
+/// text cannot be taller than the band it sits in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct WidgetParts {
-    /// Whether the title band is drawn.
-    pub(crate) title: bool,
-    /// Whether the secondary line is drawn.
-    pub(crate) secondary: bool,
+    /// Height of the title band.
+    pub(crate) title_h: f32,
     /// The primary value's font size in logical px.
     pub(crate) primary_px: f32,
+    /// Height of the primary band, `primary_px` times [`PRIMARY_LINE_RATIO`].
+    pub(crate) primary_h: f32,
+    /// Height of the secondary line.
+    pub(crate) secondary_h: f32,
+    /// Height of the level bar.
+    pub(crate) bar_h: f32,
+    /// Padding plus border on each side of the tile, in logical px.
+    pub(crate) inset: f32,
 }
 
+/// Padding between a tile's border and its content, at scale 1.
+const TILE_PAD: f32 = 8.0;
+/// Width of a tile's border, at scale 1.
+const TILE_BORDER: f32 = 2.0;
 /// The height of the title band, in logical px at scale 1.
 const TITLE_LINE: f32 = 14.0;
+/// The height of the secondary line, in logical px at scale 1.
+const SECONDARY_LINE: f32 = 14.0;
+/// The height of the level bar, in logical px at scale 1.
+const BAR_LINE: f32 = 3.0;
+/// Line height of the primary value as a multiple of its font size.
+pub(crate) const PRIMARY_LINE_RATIO: f32 = 1.2;
+/// Smallest primary font size, at scale 1: the value shrinks to here before a
+/// band is dropped.
+const PRIMARY_MIN_PX: f32 = 13.0;
+/// Largest primary font size, at scale 1.
+const PRIMARY_MAX_PX: f32 = 34.0;
 
-/// The parts of a widget tile `w × h` logical px at `scale`.
+/// Which bands a tile keeps, in the order they are dropped when it is too small.
+/// `(title, secondary, bar)`: the full stack first, then without the secondary
+/// line, then without the title, and last without the bar.
+const BAND_OPTIONS: [(bool, bool, bool); 4] = [
+    (true, true, true),
+    (true, false, true),
+    (false, false, true),
+    (false, false, false),
+];
+
+/// The parts of a widget tile `w × h` logical px at `scale`. The primary value
+/// takes the size its shape asks for, shrinks within its clamp to make room,
+/// and only then does a band go, so the stack always fits inside `h` less the
+/// inset on each side. Below even the minimum, the value alone takes the space.
 pub(crate) fn widget_parts(w: f32, h: f32, scale: f32) -> WidgetParts {
+    let inset = (TILE_PAD + TILE_BORDER) * scale;
+    let inner = (h - 2.0 * inset).max(0.0);
+    let min_primary = PRIMARY_MIN_PX * scale;
+    let wanted = (h * 0.32)
+        .min(w * 0.22)
+        .clamp(min_primary, PRIMARY_MAX_PX * scale);
+    for (title, secondary, bar) in BAND_OPTIONS {
+        let title_h = if title { TITLE_LINE * scale } else { 0.0 };
+        let secondary_h = if secondary { SECONDARY_LINE * scale } else { 0.0 };
+        let bar_h = if bar { (BAR_LINE * scale).max(1.0) } else { 0.0 };
+        let room = inner - title_h - secondary_h - bar_h;
+        if room >= min_primary * PRIMARY_LINE_RATIO {
+            let primary_px = wanted.min(room / PRIMARY_LINE_RATIO);
+            return WidgetParts {
+                title_h,
+                primary_px,
+                primary_h: primary_px * PRIMARY_LINE_RATIO,
+                secondary_h,
+                bar_h,
+                inset,
+            };
+        }
+    }
+    let primary_px = inner / PRIMARY_LINE_RATIO;
     WidgetParts {
-        title: h >= 44.0 * scale,
-        secondary: h >= 64.0 * scale,
-        primary_px: (h * 0.32).min(w * 0.22).clamp(13.0 * scale, 34.0 * scale),
+        title_h: 0.0,
+        primary_px,
+        primary_h: inner,
+        secondary_h: 0.0,
+        bar_h: 0.0,
+        inset,
     }
 }
 
@@ -550,7 +613,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         p.tile
     };
     let parts = widget_parts(face.w, face.h, scale);
-    let pad = 8.0 * scale;
+    let pad = TILE_PAD * scale;
     let mut root = div()
         .w(px(face.w))
         .h(px(face.h))
@@ -559,69 +622,74 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         .flex_col()
         .justify_between()
         .rounded(tile_corner_radius(p.corners, face.w, face.h, scale))
-        .border_2()
-        .border_color(if face.selected == Selected::Yes {
-            p.accent
-        } else {
-            fill
-        })
         .bg(fill)
         .relative()
         .overflow_hidden()
-        .children(parts.title.then(|| {
+        .children((parts.title_h > 0.0).then(|| {
             div()
                 .flex_none()
-                .h(px(TITLE_LINE * scale))
-                .line_height(px(TITLE_LINE * scale))
+                .h(px(parts.title_h))
+                .line_height(px(parts.title_h))
                 .truncate()
                 .text_size(px(11.0 * scale))
                 .text_color(p.label)
                 .child(SharedString::from(face.title.to_uppercase()))
         }));
+    let border = TILE_BORDER * scale;
+    let root = bordered(
+        root,
+        border,
+        if face.selected == Selected::Yes {
+            p.accent
+        } else {
+            fill
+        },
+    );
     if matches!(view.widget, Widget::NowPlaying) && view.reading.freshness == Freshness::Unavailable
     {
         return idle_note(root, &p, face.note.clone()).into_any_element();
     }
-    let mut body = div().flex().flex_col().child(
+    let mut body = div().flex().flex_col().flex_none().child(
         div()
+            .flex_none()
+            .h(px(parts.primary_h))
+            .line_height(px(parts.primary_h))
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(parts.primary_px))
             .text_color(p.text)
             .child(SharedString::from(primary_text(&view.reading))),
     );
-    if view.reading.freshness == Freshness::Unavailable {
-        if !face.note.is_empty() {
-            body = body.child(
-                div()
-                    .truncate()
-                    .text_size(px(11.0 * scale))
-                    .text_color(p.label)
-                    .child(face.note.clone()),
-            );
-        }
-    } else if parts.secondary
-        && !view.reading.secondary.is_empty()
-        && view.reading.freshness == Freshness::Fresh
-    {
+    let secondary_text = if view.reading.freshness == Freshness::Unavailable {
+        face.note.clone()
+    } else if view.reading.freshness == Freshness::Fresh {
+        SharedString::from(view.reading.secondary.clone())
+    } else {
+        SharedString::default()
+    };
+    if parts.secondary_h > 0.0 && !secondary_text.is_empty() {
         body = body.child(
             div()
+                .flex_none()
+                .h(px(parts.secondary_h))
+                .line_height(px(parts.secondary_h))
                 .truncate()
                 .text_size(px(11.0 * scale))
                 .text_color(p.label)
-                .child(SharedString::from(view.reading.secondary.clone())),
+                .child(secondary_text),
         );
     }
-    root = root.child(body);
-    match (view.reading.percent, view.reading.freshness) {
+    let root = root.child(body);
+    let bar_w = (face.w - 2.0 * parts.inset).max(0.0);
+    let root = match (view.reading.percent, view.reading.freshness) {
+        _ if parts.bar_h <= 0.0 => root,
         (Some(percent), Freshness::Fresh) => {
             let percent = percent.min(100);
             let color = bar_colour(&p, bar_tone(&view.widget, percent));
-            let bar_w = (face.w - 2.0 * pad).max(0.0);
-            root = root.child(
+            root.child(
                 div()
                     .w(px(bar_w))
-                    .h(px((3.0 * scale).max(1.0)))
+                    .h(px(parts.bar_h))
                     .rounded_full()
                     .bg(p.widget_outline)
                     .child(
@@ -631,10 +699,10 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
                             .rounded_full()
                             .bg(color),
                     ),
-            );
+            )
         }
-        _ => root = root.child(div().h(px((3.0 * scale).max(1.0)))),
-    }
+        _ => root.child(div().h(px(parts.bar_h))),
+    };
     root.into_any_element()
 }
 
@@ -1169,26 +1237,121 @@ mod render_tests {
 #[cfg(test)]
 mod widget_parts_tests {
     use super::*;
+    use openlogi_core::switcher_layout::{CellSize, ClockStyle, ScriptWidget};
 
-    #[test]
-    fn the_title_band_needs_forty_four_scaled_px() {
-        assert!(!widget_parts(100.0, 43.0, 1.0).title);
-        assert!(widget_parts(100.0, 44.0, 1.0).title);
-        assert!(!widget_parts(100.0, 87.0, 2.0).title);
-        assert!(widget_parts(100.0, 88.0, 2.0).title);
+    /// The tile's bands stacked from its inner top, as `(top, bottom)` pairs.
+    fn stacked(parts: &WidgetParts) -> Vec<(f32, f32)> {
+        let mut top = parts.inset;
+        [parts.title_h, parts.primary_h, parts.secondary_h, parts.bar_h]
+            .into_iter()
+            .filter(|height| *height > 0.0)
+            .map(|height| {
+                let band = (top, top + height);
+                top += height;
+                band
+            })
+            .collect()
+    }
+
+    /// One of each widget kind, so every kind's tile is checked.
+    fn every_kind() -> Vec<Widget> {
+        vec![
+            Widget::Clock(ClockStyle::H24),
+            Widget::Cpu,
+            Widget::Memory,
+            Widget::Storage,
+            Widget::Network,
+            Widget::DeviceBattery,
+            Widget::NowPlaying,
+            Widget::KeyboardLayout,
+            Widget::Script(ScriptWidget {
+                command: "true".to_owned(),
+                every_s: 2,
+                title: "Script".to_owned(),
+                on_choose: String::new(),
+            }),
+        ]
     }
 
     #[test]
-    fn the_secondary_line_needs_sixty_four_scaled_px() {
-        assert!(!widget_parts(100.0, 63.0, 1.0).secondary);
-        assert!(widget_parts(100.0, 64.0, 1.0).secondary);
+    fn every_kind_fits_its_tile_without_overlap_at_every_size_and_scale() {
+        // Tile sides for 1×1, 2×1 and 2×2 spans at every cell size.
+        let spans: [(u8, u8); 3] = [(1, 1), (2, 1), (2, 2)];
+        for widget in every_kind() {
+            for size in CellSize::ALL {
+                let cell = f32::from(u16::try_from(size.px()).unwrap_or_default());
+                let gap = f32::from(u16::try_from(size.gap()).unwrap_or_default());
+                for scale in [0.75_f32, 1.0, 1.5] {
+                    for (cols, rows) in spans {
+                        let w = cell * f32::from(cols) + gap * f32::from(cols - 1);
+                        let h = cell * f32::from(rows) + gap * f32::from(rows - 1);
+                        let (w, h) = (w * scale, h * scale);
+                        let parts = widget_parts(w, h, scale);
+                        let context = format!(
+                            "{widget:?} span {cols}x{rows} cell {} scale {scale}",
+                            size.short()
+                        );
+                        let bands = stacked(&parts);
+                        let mut previous_bottom = parts.inset;
+                        for (top, bottom) in &bands {
+                            assert!(
+                                *top + 1e-3 >= previous_bottom,
+                                "{context}: band starting at {top} overlaps the one above"
+                            );
+                            assert!(*bottom >= *top, "{context}: negative band");
+                            previous_bottom = *bottom;
+                        }
+                        assert!(
+                            previous_bottom + parts.inset <= h + 1e-3,
+                            "{context}: bands end at {previous_bottom} in a tile {h} tall"
+                        );
+                        assert!(parts.inset * 2.0 <= h + 1e-3, "{context}: inset exceeds tile");
+                        assert!(parts.primary_px > 0.0, "{context}: primary has no size");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
-    fn the_primary_value_never_shrinks_below_its_floor_or_grows_past_its_cap() {
-        assert!((widget_parts(1.0, 1.0, 1.0).primary_px - 13.0).abs() < f32::EPSILON);
-        assert!((widget_parts(1000.0, 1000.0, 1.0).primary_px - 34.0).abs() < f32::EPSILON);
-        assert!((widget_parts(1000.0, 1000.0, 2.0).primary_px - 68.0).abs() < f32::EPSILON);
+    fn a_roomy_tile_keeps_every_band_at_the_wanted_primary_size() {
+        // 2×1 at scale 1: the clock's usual tile.
+        let parts = widget_parts(200.0, 96.0, 1.0);
+        assert!(parts.title_h > 0.0);
+        assert!(parts.secondary_h > 0.0);
+        assert!(parts.bar_h > 0.0);
+        assert!((parts.primary_px - 96.0 * 0.32).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_tile_that_is_short_shrinks_the_primary_before_dropping_the_secondary() {
+        // Inner height 50: the full stack leaves 19 px for the value, above its floor.
+        let parts = widget_parts(200.0, 70.0, 1.0);
+        assert!(parts.secondary_h > 0.0, "the secondary line should survive");
+        assert!(parts.primary_px < 22.4, "the value should shrink to make room");
+        assert!(parts.primary_px >= PRIMARY_MIN_PX - 1e-3);
+    }
+
+    #[test]
+    fn a_tile_too_short_for_the_floor_drops_the_secondary_line_first() {
+        // Inner height 40: the value at its 13 px floor no longer fits beside
+        // the secondary line, but fits beside the title and the bar.
+        let parts = widget_parts(200.0, 60.0, 1.0);
+        assert!(parts.secondary_h <= 0.0, "the secondary line should go");
+        assert!(parts.title_h > 0.0, "the title should stay");
+        assert!(parts.bar_h > 0.0, "the bar should stay");
+    }
+
+    #[test]
+    fn the_primary_value_never_grows_past_its_cap_at_any_scale() {
+        let parts = widget_parts(1000.0, 1000.0, 2.0);
+        assert!((parts.primary_px - PRIMARY_MAX_PX * 2.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_primary_band_height_is_its_size_times_the_line_ratio() {
+        let parts = widget_parts(200.0, 96.0, 1.5);
+        assert!((parts.primary_h - parts.primary_px * PRIMARY_LINE_RATIO).abs() < 1e-3);
     }
 }
 
