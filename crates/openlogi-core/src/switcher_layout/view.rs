@@ -237,10 +237,12 @@ impl CanvasView {
         (left, content_end > self.tab_scroll + self.tab_strip.w)
     }
 
-    /// Draw this view in a `w`×`h` frame: the rectangles move right by half the
-    /// frame's extra width, so the content stays centred, and the view takes
-    /// the frame's size. Rows keep their place from the top. The tab strip moves
-    /// with the content; its tabs are not re-laid for the new width.
+    /// Draw this view in a `w`×`h` frame: rows and tiles move right by half the
+    /// frame's extra width, so they stay centred, and the view takes the frame's
+    /// size. Rows keep their place from the top. The tab strip does not move with
+    /// them: it is laid out again for the frame's width, starting at the same
+    /// left padding, so every page of one showing has the same tab rectangles and
+    /// the same Close button.
     pub fn fit_into(&mut self, w: u32, h: u32) {
         let shift = w.saturating_sub(self.w) / 2;
         let move_right = |rect: &mut Rect| rect.x += shift;
@@ -253,7 +255,19 @@ impl CanvasView {
                 move_right(&mut tile.rect);
             }
         }
-        move_right(&mut self.tab_strip);
+        if !self.tabs.is_empty() {
+            // The strip's left edge is the padding it was laid out with.
+            let pad = self.tab_strip.x;
+            let strip = tab_layout(
+                &self.pages,
+                w.saturating_sub(pad * 2),
+                pad,
+                usize::from(self.page),
+            );
+            self.tabs = strip.tabs;
+            self.tab_strip = strip.visible;
+            self.tab_scroll = strip.scroll;
+        }
         self.w = w;
         self.h = h;
     }
@@ -1026,6 +1040,7 @@ mod tests {
 
 #[cfg(test)]
 mod frame_tests {
+    use super::super::{CLOSE_INSET, CLOSE_SIZE};
     use super::*;
 
     /// The default layout drawn with `columns` columns and no live sources.
@@ -1074,6 +1089,70 @@ mod frame_tests {
         let mut same = view.clone();
         same.fit_into(view.w, view.h);
         assert_eq!(same, view);
+    }
+
+    /// One page per name, each laid out with `columns` columns, so the pages of
+    /// one showing have different natural widths and the same tab names.
+    fn pages_of_showing(names: &[String], columns: &[u8]) -> Vec<CanvasView> {
+        columns
+            .iter()
+            .enumerate()
+            .map(|(index, &columns)| {
+                let mut layout = SwitcherLayout::default_layout();
+                layout.columns = columns;
+                let page = u8::try_from(index).unwrap_or(0);
+                layout.view_page_with_header(&SwitcherSources::default(), names, page, Header::Band)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_page_of_a_showing_keeps_its_tabs_and_close_button_while_rows_centre() {
+        let names: Vec<String> = std::iter::once(String::new())
+            .chain((1..4).map(|page| format!("Page {page} with a long name")))
+            .collect();
+        let mut pages = pages_of_showing(&names, &[2, 6, 4]);
+        let natural: Vec<(u32, Vec<Rect>)> = pages
+            .iter()
+            .map(|view| (view.w, view.rows.iter().map(|row| row.body).collect()))
+            .collect();
+        let widths: Vec<u32> = pages.iter().map(|view| view.w).collect();
+        assert!(
+            widths.iter().max() != widths.iter().min(),
+            "the test needs pages of different natural widths"
+        );
+        let (frame_w, frame_h) = common_frame(&pages);
+        for view in &mut pages {
+            view.fit_into(frame_w, frame_h);
+        }
+        let first = &pages[0];
+        let close_x = frame_w - CLOSE_INSET - CLOSE_SIZE;
+        for (index, view) in pages.iter().enumerate() {
+            assert_eq!(view.w, frame_w);
+            assert_eq!(view.tabs, first.tabs, "page {index}: tab rects moved");
+            assert_eq!(view.tab_strip, first.tab_strip, "page {index}: strip moved");
+            assert_eq!(
+                view.w - CLOSE_INSET - CLOSE_SIZE,
+                close_x,
+                "page {index}: Close moved"
+            );
+            let (natural_w, bodies) = &natural[index];
+            let shift = (frame_w - natural_w) / 2;
+            for (row, body) in view.rows.iter().zip(bodies) {
+                assert_eq!(row.body.x, body.x + shift, "page {index}: row not centred");
+            }
+            for i in 0..view.tabs.len() {
+                let Some(hit) = view.tab_hit(i) else {
+                    continue;
+                };
+                let picked = view.tab_at(hit.x + hit.w / 2, hit.y + hit.h / 2);
+                assert_eq!(
+                    picked,
+                    u8::try_from(i).ok(),
+                    "page {index}: pick misses tab {i}"
+                );
+            }
+        }
     }
 }
 
