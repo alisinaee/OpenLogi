@@ -78,6 +78,16 @@ fn apply(layout: &mut SwitcherLayout, op: &Op) -> Result<(), LayoutError> {
 /// A valid layout reached only through public edits: the default layout with a
 /// random column count, then random placements. Failed placements are dropped,
 /// which is the point: the edit layer never lets an invalid layout stand.
+fn arb_cell() -> impl Strategy<Value = CellSize> {
+    prop_oneof![
+        Just(CellSize::Xs),
+        Just(CellSize::S),
+        Just(CellSize::M),
+        Just(CellSize::L),
+        Just(CellSize::Xl),
+    ]
+}
+
 fn arb_layout() -> impl Strategy<Value = SwitcherLayout> {
     (
         MIN_COLUMNS..=MAX_COLUMNS,
@@ -143,14 +153,49 @@ proptest! {
     }
 
     #[test]
-    fn tab_rectangles_never_overlap(layout in arb_layout(), pages in 2usize..=MAX_PAGES) {
-        let names: Vec<String> = (0..pages).map(|i| format!("Page {i}")).collect();
-        let view = layout.view_for_designer_page(&SwitcherSources::default(), &names, 0);
-        for (i, a) in view.tabs.iter().enumerate() {
-            for b in &view.tabs[i + 1..] {
-                prop_assert!(!overlaps(*a, *b), "tabs {a:?} and {b:?} overlap");
+    fn tab_strip_is_contiguous_and_clear_of_the_close_button(
+        layout in arb_layout(),
+        cell in arb_cell(),
+        extra in prop::collection::vec("[a-zA-Z ]{1,32}", MAX_PAGES - 1),
+        pages in 1usize..=MAX_PAGES,
+        selected in 0usize..MAX_PAGES,
+    ) {
+        let mut layout = layout;
+        layout.cell = cell;
+        let mut names = vec![String::new()];
+        names.extend(extra.into_iter().take(pages - 1));
+        let selected = selected % pages;
+        let view = layout.view_page_with_header(
+            &SwitcherSources::default(),
+            &names,
+            u8::try_from(selected).unwrap_or(0),
+            Header::Band,
+        );
+        let reach = CLOSE_HIT_SLOP;
+        let close = Rect {
+            x: view.w - CLOSE_INSET - CLOSE_SIZE - reach,
+            y: CLOSE_INSET - reach,
+            w: CLOSE_SIZE + 2 * reach,
+            h: CLOSE_SIZE + 2 * reach,
+        };
+        if pages < 2 {
+            prop_assert!(view.tabs.is_empty());
+            return Ok(());
+        }
+        let strip = view.tab_strip;
+        prop_assert!(strip.x + strip.w <= close.x, "strip {strip:?} reaches the close button {close:?}");
+        for (index, tab) in view.tabs.iter().enumerate() {
+            if let Some(hit) = view.tab_hit(index) {
+                prop_assert!(!overlaps(hit, close), "tab {index} shows under the close button");
+                prop_assert!(hit.x >= strip.x && hit.x + hit.w <= strip.x + strip.w);
+            }
+            if index > 0 {
+                let previous = view.tabs[index - 1];
+                prop_assert_eq!(tab.x, previous.x + previous.w + TAB_GAP, "tabs {} and {} are not contiguous", index - 1, index);
             }
         }
+        let shown = view.tab_hit(selected);
+        prop_assert!(shown.is_some_and(|hit| hit.w == view.tabs[selected].w), "selected tab {selected} is not fully in view");
     }
 
     #[test]
@@ -187,20 +232,33 @@ proptest! {
     }
 
     #[test]
-    fn no_tab_sits_under_the_close_button(layout in arb_layout(), pages in 2usize..=MAX_PAGES) {
-        let names: Vec<String> = (0..pages).map(|i| format!("Page {i}")).collect();
-        let view = layout.view_for_designer_page(&SwitcherSources::default(), &names, 0);
-        let width = view.w;
-        // The click target: the circle plus its slop on every side.
-        let reach = CLOSE_HIT_SLOP;
-        let close = Rect {
-            x: width - CLOSE_INSET - CLOSE_SIZE - reach,
-            y: CLOSE_INSET - reach,
-            w: CLOSE_SIZE + 2 * reach,
-            h: CLOSE_SIZE + 2 * reach,
-        };
-        for tab in &view.tabs {
-            prop_assert!(!overlaps(*tab, close), "tab {tab:?} under the close button {close:?}");
+    fn a_click_on_a_clipped_tab_part_picks_nothing(
+        layout in arb_layout(),
+        pages in 2usize..=MAX_PAGES,
+        selected in 0usize..MAX_PAGES,
+    ) {
+        let names: Vec<String> = (0..pages).map(|i| if i == 0 { String::new() } else { format!("Page {i}") }).collect();
+        let selected = selected % pages;
+        let view = layout.view_page_with_header(
+            &SwitcherSources::default(),
+            &names,
+            u8::try_from(selected).unwrap_or(0),
+            Header::Band,
+        );
+        for index in 0..view.tabs.len() {
+            let full = view.tabs[index];
+            let strip = view.tab_strip;
+            match view.tab_hit(index) {
+                Some(hit) => {
+                    prop_assert_eq!(view.tab_at(hit.x, hit.y), u8::try_from(index).ok());
+                }
+                None => {
+                    // Scrolled wholly out: no point of the strip picks it.
+                    for x in strip.x..strip.x + strip.w {
+                        prop_assert_ne!(view.tab_at(x, strip.y), u8::try_from(index).ok(), "tab {} at {:?} is clickable while clipped", index, full);
+                    }
+                }
+            }
         }
     }
 

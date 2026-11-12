@@ -800,7 +800,9 @@ pub struct Geometry {
     pub h: u32,
     /// The laid-out rows, top to bottom.
     pub rows: Vec<RowGeometry>,
-    /// One tab rectangle per page, left to right. Empty with a single page.
+    /// One tab rectangle per page, left to right, at the narrowest tab width.
+    /// Empty with a single page. The laid-out tabs with their names come from
+    /// [`tab_layout`].
     pub tabs: Vec<Rect>,
 }
 
@@ -847,7 +849,7 @@ impl SwitcherLayout {
         let body_w = span(u32::from(self.columns), cell, gap);
         let metrics = Metrics::of(self.density);
         let mut y = metrics.pad;
-        let tabs = tab_rects(body_w, pages, metrics.pad);
+        let tabs = tab_rects(pages, metrics.pad);
         let band = header == Header::Band || !tabs.is_empty();
         if band {
             y += TAB_BAND_H;
@@ -1132,75 +1134,89 @@ fn tiles_overlap(a: &Tile, b: &Tile) -> bool {
 
 /// The height of a page tab, in logical px.
 pub const TAB_H: u32 = 22;
-/// The narrowest a tab named by its text is, and the widest, in logical px.
+/// The narrowest a tab is, in logical px: a tab named by its text is never
+/// narrower, and the widest a named tab is.
 const TAB_NAMED_MIN_W: u32 = 56;
 const TAB_MAX_W: u32 = 160;
 
-/// The tab rectangles for the page `names` (the first name empty), each tab as
-/// wide as its name needs, clamped to [`TAB_NAMED_MIN_W`]..[`TAB_MAX_W`], left
-/// aligned from `pad`. When they do not fit the band of a `body_w` body, all
-/// shrink equally until they do, so none sits under the Close button; names
-/// then end in an ellipsis. Empty for fewer than two pages.
+/// The page tabs of a canvas, laid out in one horizontally scrolling strip.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TabStrip {
+    /// One rectangle per page, left to right, in strip coordinates: `x` counts
+    /// from the strip's left edge before the scroll, and `y` is 0.
+    pub tabs: Vec<Rect>,
+    /// The part of the canvas the strip shows, in canvas px. Its right edge is
+    /// left of the Close button, so no visible tab pixel sits under it.
+    pub visible: Rect,
+    /// How far the tabs are scrolled left, in strip px.
+    pub scroll: u32,
+}
+
+/// The page-tab strip for the page `names` (the first name empty) over a body
+/// `body_w` wide, with the page `selected` shown. Each tab is as wide as its
+/// name needs, clamped to [`TAB_NAMED_MIN_W`]..[`TAB_MAX_W`] and to the strip.
+/// When the tabs do not fit, the strip scrolls: `scroll` is the least shift
+/// that brings the selected tab fully into view. Empty for fewer than two pages.
 #[must_use]
-pub fn tab_layout(names: &[String], body_w: u32, pad: u32) -> Vec<Rect> {
+pub fn tab_layout(names: &[String], body_w: u32, pad: u32, selected: usize) -> TabStrip {
     let Ok(count) = u32::try_from(names.len()) else {
-        return Vec::new();
+        return TabStrip::default();
     };
     if count < 2 {
-        return Vec::new();
+        return TabStrip::default();
     }
     // About 6.5 px a character plus 20 px of padding. An empty name is shown as
     // "Page N", so it measures as six characters; a name is measured as typed.
-    let wanted: Vec<u32> = names
-        .iter()
-        .map(|name| {
-            let chars = if name.is_empty() {
-                6
-            } else {
-                u32::try_from(name.chars().count()).unwrap_or(u32::MAX)
-            };
-            (chars.saturating_mul(13) / 2 + 20).clamp(TAB_NAMED_MIN_W, TAB_MAX_W)
-        })
-        .collect();
-    let usable = body_w.saturating_sub(TAB_TRAILING);
-    let gaps = TAB_GAP * (count - 1);
-    let total: u32 = wanted.iter().sum::<u32>() + gaps;
-    let widths = if total <= usable {
-        wanted
-    } else {
-        let equal = (usable.saturating_sub(gaps) / count).max(1);
-        vec![equal; names.len()]
+    let visible = Rect {
+        x: pad,
+        y: pad,
+        w: body_w.saturating_sub(TAB_TRAILING),
+        h: TAB_H,
     };
-    let mut x = pad;
-    widths
-        .into_iter()
-        .map(|w| {
-            let rect = Rect {
-                x,
-                y: pad,
-                w,
-                h: TAB_H,
-            };
-            x += w + TAB_GAP;
-            rect
-        })
-        .collect()
+    let mut x = 0;
+    let mut tabs = Vec::with_capacity(names.len());
+    for name in names {
+        let chars = if name.is_empty() {
+            6
+        } else {
+            u32::try_from(name.chars().count()).unwrap_or(u32::MAX)
+        };
+        let wanted = (chars.saturating_mul(13) / 2 + 20).clamp(TAB_NAMED_MIN_W, TAB_MAX_W);
+        let w = wanted.min(visible.w);
+        tabs.push(Rect {
+            x,
+            y: 0,
+            w,
+            h: TAB_H,
+        });
+        x += w + TAB_GAP;
+    }
+    let content_w = x.saturating_sub(TAB_GAP);
+    let scroll = match tabs.get(selected) {
+        Some(tab) if content_w > visible.w => (tab.x + tab.w)
+            .saturating_sub(visible.w)
+            .min(content_w - visible.w),
+        _ => 0,
+    };
+    TabStrip {
+        tabs,
+        visible,
+        scroll,
+    }
 }
 
-/// The tab rectangles of `pages` pages over a body `body_w` wide: equal widths in
-/// one line at the top padding. Empty for fewer than two pages.
-fn tab_rects(body_w: u32, pages: usize, pad: u32) -> Vec<Rect> {
+/// The tab rectangles of `pages` pages at the narrowest tab width, in one line
+/// from the top padding. Empty for fewer than two pages.
+fn tab_rects(pages: usize, pad: u32) -> Vec<Rect> {
     let Some(count) = u32::try_from(pages).ok().filter(|count| *count > 1) else {
         return Vec::new();
     };
-    let usable = body_w.saturating_sub(TAB_TRAILING);
-    let width = (usable.saturating_sub(TAB_GAP * (count - 1)) / count).max(1);
     (0..count)
         .map(|index| Rect {
-            x: pad + index * (width + TAB_GAP),
+            x: pad + index * (TAB_NAMED_MIN_W + TAB_GAP),
             y: pad,
-            w: width,
-            h: TITLE_H,
+            w: TAB_NAMED_MIN_W,
+            h: TAB_H,
         })
         .collect()
 }

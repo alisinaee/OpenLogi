@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Appearance, CellSize, FullScale, Header, Metrics, Presentation, Reading, Rect, Row, RowFilter,
-    RowKind, StartOn, SwitcherLayout, TileContent, TileLook, WhenEmpty, tab_layout, Visibility, Widget, WidgetView, WindowsMode, logical_px,
+    RowKind, StartOn, SwitcherLayout, TileContent, TileLook, Visibility, WhenEmpty, Widget,
+    WidgetView, WindowsMode, logical_px, tab_layout,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -155,8 +156,8 @@ pub struct CanvasView {
     pub pages: Vec<String>,
     /// The page this view shows, an index into `pages`.
     pub page: u8,
-    /// One tab rectangle per page, in the overlay's pixels. Empty with a
-    /// single page.
+    /// One tab rectangle per page, in strip coordinates (see [`TabStrip`]).
+    /// Empty with a single page.
     pub tabs: Vec<Rect>,
     /// The selected page tab, when the pointer is on one. Then `cursor` is `None`.
     pub tab_cursor: Option<u8>,
@@ -164,6 +165,14 @@ pub struct CanvasView {
     pub full_scale: FullScale,
     /// How the card looks: colours, material, corners, tiles and density.
     pub appearance: Appearance,
+    /// The part of the canvas the tab strip shows, in canvas px. Empty with a
+    /// single page. Appended last: the wire format is append-only.
+    #[serde(default)]
+    pub tab_strip: Rect,
+    /// How far the tabs are scrolled left inside [`tab_strip`](Self::tab_strip),
+    /// in strip px. Appended last: the wire format is append-only.
+    #[serde(default)]
+    pub tab_scroll: u32,
 }
 
 /// What the pointer is on: a tile of a row or a page tab.
@@ -185,10 +194,52 @@ pub fn common_frame(views: &[CanvasView]) -> (u32, u32) {
 }
 
 impl CanvasView {
+    /// The part of page tab `index` the tab strip shows, in canvas px, or `None`
+    /// when the tab is scrolled out of the strip. This is the tab's click target:
+    /// a clipped part outside the strip is not a target.
+    #[must_use]
+    pub fn tab_hit(&self, index: usize) -> Option<Rect> {
+        let tab = self.tabs.get(index)?;
+        let strip = self.tab_strip;
+        let left = i64::from(strip.x) + i64::from(tab.x) - i64::from(self.tab_scroll);
+        let right = left + i64::from(tab.w);
+        let lo = left.max(i64::from(strip.x));
+        let hi = right.min(i64::from(strip.x) + i64::from(strip.w));
+        if hi <= lo {
+            return None;
+        }
+        Some(Rect {
+            x: u32::try_from(lo).ok()?,
+            y: strip.y + tab.y,
+            w: u32::try_from(hi - lo).ok()?,
+            h: tab.h,
+        })
+    }
+
+    /// The page tab under the point `(x, y)` in canvas px, counting only the
+    /// visible part of each tab. `None` when the point is on no visible tab.
+    #[must_use]
+    pub fn tab_at(&self, x: u32, y: u32) -> Option<u8> {
+        (0..self.tabs.len()).find_map(|index| {
+            let rect = self.tab_hit(index)?;
+            let inside = x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
+            inside.then(|| u8::try_from(index).ok()).flatten()
+        })
+    }
+
+    /// Whether the tab strip is scrolled past its left edge and whether tabs
+    /// continue past its right edge: the two soft fades that mark a clipped side.
+    #[must_use]
+    pub fn tab_fades(&self) -> (bool, bool) {
+        let left = self.tab_scroll > 0;
+        let content_end = self.tabs.last().map_or(0, |tab| tab.x + tab.w);
+        (left, content_end > self.tab_scroll + self.tab_strip.w)
+    }
+
     /// Draw this view in a `w`×`h` frame: the rectangles move right by half the
     /// frame's extra width, so the content stays centred, and the view takes
-    /// the frame's size. Rows keep their place from the top. The tab rectangles
-    /// move with the content; they are not re-laid for the new width.
+    /// the frame's size. Rows keep their place from the top. The tab strip moves
+    /// with the content; its tabs are not re-laid for the new width.
     pub fn fit_into(&mut self, w: u32, h: u32) {
         let shift = w.saturating_sub(self.w) / 2;
         let move_right = |rect: &mut Rect| rect.x += shift;
@@ -201,9 +252,7 @@ impl CanvasView {
                 move_right(&mut tile.rect);
             }
         }
-        for tab in &mut self.tabs {
-            move_right(tab);
-        }
+        move_right(&mut self.tab_strip);
         self.w = w;
         self.h = h;
     }
@@ -221,13 +270,11 @@ impl CanvasView {
                 .map_or_else(Rect::default, |tile| tile.rect);
             (distance_sq(rect, x, y), Pick::Tile(row, index))
         });
-        let tab = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, rect)| {
+        let tab = (0..self.tabs.len())
+            .filter_map(|index| {
+                let rect = self.tab_hit(index)?;
                 Some((
-                    distance_sq(*rect, x, y),
+                    distance_sq(rect, x, y),
                     Pick::Tab(u8::try_from(index).ok()?),
                 ))
             })
@@ -459,11 +506,12 @@ impl SwitcherLayout {
             })
             .collect();
         let metrics = Metrics::of(self.density);
-        let tabs = if pages.len() > 1 {
-            tab_layout(pages, geometry.w.saturating_sub(metrics.pad * 2), metrics.pad)
-        } else {
-            Vec::new()
-        };
+        let strip = tab_layout(
+            pages,
+            geometry.w.saturating_sub(metrics.pad * 2),
+            metrics.pad,
+            usize::from(page),
+        );
         CanvasView {
             w: geometry.w,
             h: geometry.h,
@@ -481,10 +529,12 @@ impl SwitcherLayout {
                 Vec::new()
             },
             page,
-            tabs,
+            tabs: strip.tabs,
             tab_cursor: None,
             full_scale: self.full_scale,
             appearance: Appearance::default(),
+            tab_strip: strip.visible,
+            tab_scroll: strip.scroll,
         }
     }
 
@@ -616,7 +666,7 @@ impl CanvasSelection {
     /// `tab`, and select that tab. Without such a tab it opens as [`open`](Self::open) does.
     #[must_use]
     pub fn open_on_tab(mut view: CanvasView, tab: u8) -> Self {
-        let Some(rect) = view.tabs.get(usize::from(tab)).copied() else {
+        let Some(rect) = view.tab_hit(usize::from(tab)) else {
             return Self::open(view);
         };
         let pointer = (
@@ -1028,23 +1078,42 @@ mod frame_tests {
 
 #[cfg(test)]
 mod tab_tests {
-    use super::super::{TAB_GAP, TAB_NAMED_MIN_W, TAB_TRAILING};
+    use super::super::{TAB_GAP, TAB_H, TAB_NAMED_MIN_W, TAB_TRAILING, TabStrip};
     use super::*;
 
+    fn names(count: usize, len: usize) -> Vec<String> {
+        (0..count)
+            .map(|page| {
+                if page == 0 {
+                    String::new()
+                } else {
+                    format!("{page}{}", "W".repeat(len))
+                }
+            })
+            .collect()
+    }
+
     #[test]
-    fn six_long_names_still_fit_the_band_clear_of_the_close_button() {
-        let names: Vec<String> = std::iter::once(String::new())
-            .chain((1..6).map(|page| format!("{page}{}", "W".repeat(31))))
-            .collect();
+    fn six_long_names_scroll_and_stay_clear_of_the_close_button() {
+        let names = names(6, 31);
         let (body_w, pad) = (480, 10);
-        let tabs = tab_layout(&names, body_w, pad);
-        assert_eq!(tabs.len(), names.len());
-        let frame_w = body_w + pad * 2;
-        for tab in &tabs {
-            assert!(
-                tab.x + tab.w <= frame_w - TAB_TRAILING,
-                "tab {tab:?} runs under the Close button"
-            );
+        for selected in 0..names.len() {
+            let strip = tab_layout(&names, body_w, pad, selected);
+            assert_eq!(strip.tabs.len(), names.len());
+            if selected + 1 == names.len() {
+                assert!(
+                    strip.scroll > 0,
+                    "the last of six long names scrolls the strip"
+                );
+            }
+            assert_eq!(strip.visible.x, pad);
+            assert_eq!(strip.visible.w, body_w - TAB_TRAILING);
+            for tab in &strip.tabs {
+                assert!(
+                    tab.w >= TAB_NAMED_MIN_W,
+                    "tab {tab:?} narrower than the floor"
+                );
+            }
         }
     }
 
@@ -1052,11 +1121,79 @@ mod tab_tests {
     fn a_short_name_gets_its_own_width_within_the_clamp() {
         // The first tab is the empty name, shown as "Page 1" (six characters).
         let names = [String::new(), "Hi".to_owned()];
-        let tabs = tab_layout(&names, 600, 10);
-        assert_eq!(tabs[0].w, 6 * 13 / 2 + 20);
-        assert_eq!(tabs[1].w, TAB_NAMED_MIN_W, "a short name is clamped up to the minimum");
-        assert_eq!(tabs[1].x, tabs[0].x + tabs[0].w + TAB_GAP);
-        assert!(tab_layout(&names[..1], 600, 10).is_empty(), "one page has no tabs");
+        let strip = tab_layout(&names, 600, 10, 0);
+        assert_eq!(strip.tabs[0].w, 6 * 13 / 2 + 20);
+        assert_eq!(
+            strip.tabs[1].w, TAB_NAMED_MIN_W,
+            "a short name is clamped up to the minimum"
+        );
+        assert_eq!(strip.tabs[1].x, strip.tabs[0].x + strip.tabs[0].w + TAB_GAP);
+        assert_eq!(strip.scroll, 0, "tabs that fit do not scroll");
+        assert_eq!(
+            tab_layout(&names[..1], 600, 10, 0),
+            TabStrip::default(),
+            "one page has no tabs"
+        );
+    }
+
+    #[test]
+    fn the_selected_tab_is_scrolled_fully_into_view() {
+        let names = names(6, 20);
+        for selected in 0..names.len() {
+            let strip = tab_layout(&names, 300, 10, selected);
+            let tab = strip.tabs[selected];
+            assert!(
+                tab.x >= strip.scroll,
+                "tab {selected} is scrolled off the left"
+            );
+            assert!(
+                tab.x + tab.w <= strip.scroll + strip.visible.w,
+                "tab {selected} runs past the strip"
+            );
+        }
+    }
+
+    #[test]
+    fn a_clipped_tab_has_no_target_past_the_strip() {
+        let names = names(6, 20);
+        let mut view = empty_tab_view(&names, 300, 10, 5);
+        view.tab_strip = Rect {
+            x: 10,
+            y: 10,
+            w: 200,
+            h: TAB_H,
+        };
+        for index in 0..view.tabs.len() {
+            if let Some(hit) = view.tab_hit(index) {
+                assert!(
+                    hit.x >= view.tab_strip.x
+                        && hit.x + hit.w <= view.tab_strip.x + view.tab_strip.w
+                );
+            }
+        }
+        assert_eq!(
+            view.tab_hit(0),
+            None,
+            "the first tab is scrolled out of view"
+        );
+        assert_eq!(
+            view.tab_at(9, 12),
+            None,
+            "a point left of the strip is no target"
+        );
+        let shown = view.tab_hit(5).expect("the selected tab is visible");
+        assert_eq!(view.tab_at(shown.x + shown.w / 2, shown.y + 1), Some(5));
+    }
+
+    /// A view carrying only the tab fields of a strip laid out over `names`.
+    fn empty_tab_view(names: &[String], body_w: u32, pad: u32, selected: usize) -> CanvasView {
+        let strip = tab_layout(names, body_w, pad, selected);
+        let mut view =
+            SwitcherLayout::default_layout().view_page(&SwitcherSources::default(), &[], 0);
+        view.tabs = strip.tabs;
+        view.tab_strip = strip.visible;
+        view.tab_scroll = strip.scroll;
+        view
     }
 }
 

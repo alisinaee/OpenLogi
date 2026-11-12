@@ -558,12 +558,19 @@ fn switcher_canvas() {
                         tab_cursor: Some(1),
                         full_scale: openlogi_core::switcher_layout::FullScale::Natural,
                         appearance: openlogi_core::switcher_layout::Appearance::default(),
+                        tab_strip: openlogi_core::switcher_layout::Rect {
+                            x: 14,
+                            y: 14,
+                            w: 200,
+                            h: 22,
+                        },
+                        tab_scroll: 6,
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb100202000000000001000200014201010e0e14120101010000000001000100",
+        "06010c03fb1004fb100202000000000001000200014201010e0e1412010101000000000100010e0ec8160600",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),

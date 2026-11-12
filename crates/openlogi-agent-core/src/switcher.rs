@@ -179,6 +179,8 @@ impl SwitcherPort for NoSwitcherOverlay {
             tab_cursor: None,
             full_scale: openlogi_core::switcher_layout::FullScale::Natural,
             appearance: openlogi_core::switcher_layout::Appearance::default(),
+            tab_strip: openlogi_core::switcher_layout::Rect::default(),
+            tab_scroll: 0,
         }
     }
 
