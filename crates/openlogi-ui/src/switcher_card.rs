@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 
 use crate::switcher_palette::{Palette, TileState};
 use gpui::{
-    AbsoluteLength, AnyElement, BoxShadow, EdgesRefinement, FontWeight, Hsla, IntoElement,
-    ParentElement, Pixels, SharedString, Styled, div, img, linear_color_stop, linear_gradient,
-    point, prelude::FluentBuilder as _, px, svg,
+    AbsoluteLength, AnyElement, BoxShadow, EdgesRefinement, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Pixels, SharedString, Styled, div, img, linear_color_stop,
+    linear_gradient, point, prelude::FluentBuilder as _, px, svg,
 };
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::switcher_layout::{
@@ -708,22 +708,6 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
 
 /// Horizontal padding on each side of a row title's pill, in logical px at scale 1.
 const ROW_PILL_PAD: f32 = 6.0;
-/// The row title's font size, in logical px at scale 1.
-const ROW_TITLE_PX: f32 = 11.0;
-/// An upper bound, in em, of one uppercase character of a row title with its
-/// letter spacing. An undershoot would cut the title, so the bound is generous.
-const ROW_TITLE_CHAR_EM: f32 = 0.72;
-
-/// The width of a row title's pill, in px at `scale`: an upper bound of its
-/// uppercase text plus the padding on each side, and never wider than the title
-/// band `band_w` (logical px). Text wider than the pill is truncated.
-pub(crate) fn row_title_pill_w(label: &str, band_w: u32, scale: f32) -> f32 {
-    let chars = u32::try_from(label.chars().count()).unwrap_or(u32::MAX);
-    let chars = f32::from(u16::try_from(chars).unwrap_or(u16::MAX));
-    let text = chars * ROW_TITLE_CHAR_EM * ROW_TITLE_PX;
-    let band = f32::from(u16::try_from(band_w).unwrap_or(u16::MAX));
-    (text + 2.0 * ROW_PILL_PAD).min(band) * scale
-}
 
 /// The page tabs in their strip: one small tile per page, placed at its strip
 /// rectangle less the scroll, the strip clipped at its edges, and a soft fade on
@@ -890,12 +874,14 @@ pub fn canvas_card_pressed(
             let label = row_title(row).to_uppercase();
             children.push(
                 div()
+                    .debug_selector(|| "row-title-pill".to_string())
                     .absolute()
                     .left(at(title.x))
                     .top(at(title.y))
-                    .w(px(row_title_pill_w(&label, title.w, scale)))
+                    .max_w(at(title.w))
                     .h(at(title.h))
                     .flex()
+                    .flex_none()
                     .items_center()
                     .px(px(ROW_PILL_PAD * scale))
                     .rounded(px(6.0 * scale))
@@ -906,6 +892,7 @@ pub fn canvas_card_pressed(
                     .text_color(p.card_text())
                     .child(
                         div()
+                            .debug_selector(|| "row-title-text".to_string())
                             .truncate()
                             .child(SharedString::from(label)),
                     )
@@ -1273,30 +1260,102 @@ mod render_tests {
 }
 
 #[cfg(test)]
-mod row_pill_tests {
+mod row_title_render_tests {
+    use gpui::{
+        Context, FontWeight, IntoElement, Render, TestAppContext, TextRun, VisualTestContext,
+        Window, div,
+    };
+    use openlogi_core::switcher_layout::{
+        Appearance, Header, Material, SwitcherLayout, SwitcherSources,
+    };
+
     use super::*;
 
-    #[test]
-    fn a_row_title_pill_is_at_least_an_uppercase_bound_of_its_text_plus_padding() {
-        let labels = ["PINNED", "WINDOWS", "RECENT", "MOST USED", "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"];
-        assert_eq!(labels[4].chars().count(), 32);
-        for label in labels {
-            let chars = f32::from(u16::try_from(label.chars().count()).unwrap_or(u16::MAX));
-            for scale in [0.75_f32, 1.0, 1.5] {
-                let bound = (chars * 0.72 * 11.0 + 2.0 * 6.0) * scale;
-                let width = row_title_pill_w(label, 400, scale);
-                assert!(width + 1e-3 >= bound, "{label} at {scale}: {width} < bound {bound}");
-            }
+    /// A window that draws the first titled row of a view, with its title
+    /// set to `title`, so the only row title pill on the card is under test.
+    struct TitleHost {
+        view: CanvasView,
+        title: &'static str,
+    }
+
+    impl Render for TitleHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let title = self.title;
+            div().child(canvas_card(
+                &self.view,
+                1.0,
+                None,
+                &|_: &ViewRow| SharedString::from(title),
+                &|widget: &Widget| SharedString::from(format!("{widget:?}")),
+                &|_: &Widget| SharedString::from("unavailable"),
+                &|index: usize, name: &str| SharedString::from(format!("{index} {name}")),
+            ))
         }
     }
 
-    #[test]
-    fn a_row_title_pill_is_never_wider_than_its_band() {
-        for label in ["PINNED", "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"] {
-            for scale in [0.75_f32, 1.0, 1.5] {
-                let narrow = row_title_pill_w(label, 30, scale);
-                assert!(narrow <= 30.0 * scale + 1e-3, "{label}: wider than its band");
-            }
+    #[gpui::test]
+    fn a_row_title_is_drawn_in_full_inside_its_pill_on_a_translucent_card(cx: &mut TestAppContext) {
+        for title in ["PINNED", "WINDOWS", "MOST USED"] {
+            let mut view = SwitcherLayout::default_layout().view_page_with_header(
+                &SwitcherSources::sample(),
+                &[String::new()],
+                0,
+                Header::Band,
+            );
+            view.appearance = Appearance {
+                material: Material::Frosted,
+                opacity: 20,
+                ..Appearance::default()
+            };
+            view.rows.retain(|row| row.title.is_some());
+            view.rows.truncate(1);
+            assert!(!view.rows.is_empty(), "the sample layout has a titled row");
+            let window = cx.add_window(move |_, _| TitleHost { view, title });
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.run_until_parked();
+
+            let pill = visual
+                .debug_bounds("row-title-pill")
+                .expect("the row title pill is drawn");
+            let text = visual
+                .debug_bounds("row-title-text")
+                .expect("the row title text is drawn");
+            let measured = visual.update(|window, _| {
+                let mut font = window.text_style().font();
+                font.weight = FontWeight::MEDIUM;
+                let run = TextRun {
+                    len: title.len(),
+                    font,
+                    color: gpui::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                f32::from(
+                    window
+                        .text_system()
+                        .shape_line(SharedString::from(title), px(11.0), &[run], None)
+                        .width,
+                )
+            });
+            let (pill_l, pill_w) = (f32::from(pill.origin.x), f32::from(pill.size.width));
+            let (text_l, text_w) = (f32::from(text.origin.x), f32::from(text.size.width));
+            assert!(
+                text_w + 0.5 >= measured,
+                "{title}: text box {text_w} px is narrower than its {measured} px text (truncated)"
+            );
+            assert!(
+                pill_w + 0.5 >= measured,
+                "{title}: pill {pill_w} px cannot hold its {measured} px text"
+            );
+            assert!(
+                (pill_w - (measured + 2.0 * ROW_PILL_PAD)).abs() < 1.0,
+                "{title}: pill {pill_w} px is not sized by its {measured} px text plus padding"
+            );
+            assert!(
+                text_l >= pill_l && text_l + text_w <= pill_l + pill_w,
+                "{title}: text box at {text_l} (+{text_w}) is not inside pill at {pill_l} (+{pill_w})"
+            );
         }
     }
 }
