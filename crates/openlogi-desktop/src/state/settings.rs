@@ -32,10 +32,16 @@ impl AppState {
         }
         self.config
             .edit(|config| config.app_settings.launch_at_login = enabled);
-        if self.persist_and_reload("launch-at-login setting")
-            && let Err(error) = crate::platform::registration::ensure_registered()
-        {
-            tracing::warn!(error, enabled, "service registration failed");
+        if self.persist_and_reload("launch-at-login setting") {
+            if let Err(error) = crate::platform::registration::ensure_registered() {
+                tracing::warn!(error, enabled, "service registration failed");
+            }
+            // SMAppService is a blocking framework call: keep it off the UI thread.
+            std::thread::spawn(move || {
+                if let Err(error) = crate::platform::registration::ensure_gui_login_item(enabled) {
+                    tracing::warn!(error, enabled, "GUI login item registration failed");
+                }
+            });
         }
         StateEvent::SettingsChanged.into()
     }

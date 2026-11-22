@@ -5,7 +5,7 @@ use super::ServiceStatus;
 
 /// The launchd service label this process manages: its own profile's.
 #[must_use]
-pub fn agent_service_label() -> String {
+fn agent_service_label() -> String {
     openlogi_core::paths::Profile::current().agent_service_label()
 }
 
@@ -34,6 +34,59 @@ enum LaunchdJob {
     /// Something removed the job (a `launchctl bootout` / `unload`, from a
     /// cleanup tool or by hand) while the record survived it.
     Missing,
+    /// launchd kept the job but cannot spawn it (`job state = spawn failed`).
+    /// After a rebuild the stored launch constraint no longer matches the
+    /// executable, so macOS SIGKILLs it at every login; only re-registering
+    /// rebuilds the constraint.
+    Rejected,
+}
+
+/// The launchd target (`gui/<uid>/<label>`) of this profile's agent service.
+#[must_use]
+pub fn agent_launchd_target() -> Option<String> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let home = openlogi_core::paths::home_dir().ok()?;
+    let uid = std::fs::metadata(home).ok()?.uid();
+    Some(format!("gui/{uid}/{}", agent_service_label()))
+}
+
+/// `launchctl`'s exit status for "Could not find service": the label is not in
+/// the domain at all, as opposed to a job that exists and refused to start.
+pub const LAUNCHCTL_SERVICE_NOT_FOUND: i32 = 113;
+
+/// What launchd says about the agent job right now. Only the two decisive
+/// answers count — no job under the label (`Could not find service`), or a
+/// job it keeps but cannot spawn (`job state = spawn failed`); anything else,
+/// including a launchctl failure, reads as [`LaunchdJob::Unobserved`].
+fn observe_launchd_job() -> LaunchdJob {
+    let Some(target) = agent_launchd_target() else {
+        return LaunchdJob::Unobserved;
+    };
+    let Ok(out) = std::process::Command::new("/bin/launchctl")
+        .arg("print")
+        .arg(&target)
+        .output()
+    else {
+        return LaunchdJob::Unobserved;
+    };
+    if out.status.code() == Some(LAUNCHCTL_SERVICE_NOT_FOUND) {
+        LaunchdJob::Missing
+    } else if out.status.success()
+        && String::from_utf8_lossy(&out.stdout).contains("job state = spawn failed")
+    {
+        LaunchdJob::Rejected
+    } else {
+        LaunchdJob::Unobserved
+    }
+}
+
+/// Whether launchd holds the agent job but refuses to spawn it. A missing
+/// job, or any launchctl failure, reads as `false` and is handled by the other
+/// paths.
+#[must_use]
+pub fn launchd_job_rejected() -> bool {
+    observe_launchd_job() == LaunchdJob::Rejected
 }
 
 /// The pure convergence rule behind [`ensure_registered`] and
@@ -51,7 +104,7 @@ enum LaunchdJob {
 fn ensure_action(status: ServiceStatus, stale: bool, job: LaunchdJob) -> Option<EnsureAction> {
     match status {
         ServiceStatus::NotRegistered | ServiceStatus::NotFound => Some(EnsureAction::Register),
-        ServiceStatus::Enabled if stale || job == LaunchdJob::Missing => {
+        ServiceStatus::Enabled if stale || job != LaunchdJob::Unobserved => {
             Some(EnsureAction::Reregister)
         }
         ServiceStatus::Enabled | ServiceStatus::RequiresApproval => None,
@@ -76,8 +129,17 @@ pub fn reregister_missing_job() -> Result<(), String> {
 
 /// Apply [`ensure_action`] and record the version that registered, so the next
 /// update is recognised as stale.
-fn converge(job: LaunchdJob) -> Result<(), String> {
-    match ensure_action(backend::status(), registration_is_stale(), job) {
+fn converge(observed: LaunchdJob) -> Result<(), String> {
+    // A lost or rejected job is only observable through launchd, and an
+    // `Unobserved` caller may not have asked; probe once here so every entry
+    // point — the startup convergence included — repairs it the same way.
+    let job = if observed == LaunchdJob::Unobserved {
+        observe_launchd_job()
+    } else {
+        observed
+    };
+    let stale = marker_is_stale(AGENT_MARKER);
+    match ensure_action(backend::status(), stale, job) {
         Some(EnsureAction::Register) => {
             backend::register()?;
             tracing::info!("registered the agent service with launchd");
@@ -89,47 +151,72 @@ fn converge(job: LaunchdJob) -> Result<(), String> {
                 LaunchdJob::Missing => {
                     tracing::info!("re-registered the agent service (launchd had no job for it)");
                 }
+                LaunchdJob::Rejected => {
+                    tracing::info!("re-registered the agent service (launchd could not spawn it)");
+                }
                 LaunchdJob::Unobserved => {
-                    tracing::info!("re-registered the agent service (executable changed)");
+                    tracing::info!(
+                        "re-registered the agent service (app version or location changed)"
+                    );
                 }
             }
         }
         None => return Ok(()),
     }
-    record_registered_version();
+    record_marker(AGENT_MARKER);
     Ok(())
 }
 
-/// Whether the recorded registering version differs from this build. A
+/// Marker recording which build registered the agent service.
+const AGENT_MARKER: &str = "registration-version";
+/// Marker recording which build registered the GUI's own login item.
+const GUI_LOGIN_ITEM_MARKER: &str = "gui-login-item";
+
+/// The identity a registration is bound to: this build's version *and* the
+/// executable's location. Background Task Management resolves both the agent
+/// plist and the app login item against the bundle that registered them, so a
+/// bundle that moved — or a second checkout of the same version that
+/// registered last and was then deleted — leaves a record pointing at a path
+/// that no longer exists, and nothing starts at login. The version alone
+/// cannot see that.
+fn registration_identity() -> String {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.canonicalize().ok())
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    format!("{}\n{exe}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Whether the marker differs from this build's [`registration_identity`]. A
 /// missing marker reads as stale, so installs that registered before the
 /// marker existed get their one catch-up re-registration.
-fn registration_is_stale() -> bool {
-    registered_version_path()
+fn marker_is_stale(name: &str) -> bool {
+    marker_path(name)
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .is_none_or(|recorded| recorded.trim() != env!("CARGO_PKG_VERSION"))
+        .is_none_or(|recorded| recorded.trim() != registration_identity())
 }
 
-/// Marker file under the data dir recording which app version last
-/// registered the service.
-fn registered_version_path() -> Option<std::path::PathBuf> {
+/// Marker file under the data dir.
+fn marker_path(name: &str) -> Option<std::path::PathBuf> {
     openlogi_core::paths::data_dir()
         .ok()
-        .map(|dir| dir.join("registration-version"))
+        .map(|dir| dir.join(name))
 }
 
-fn record_registered_version() {
-    let Some(path) = registered_version_path() else {
+fn record_marker(name: &str) {
+    let Some(path) = marker_path(name) else {
         return;
     };
     let write = || -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, env!("CARGO_PKG_VERSION"))
+        std::fs::write(&path, registration_identity())
     };
     if let Err(error) = write() {
         // Worst case the next launch re-registers once more.
-        tracing::warn!(%error, "could not record the service registration version");
+        tracing::warn!(%error, name, "could not record the registration marker");
     }
 }
 
@@ -142,6 +229,65 @@ pub(super) fn open_login_items_settings() {
     unsafe {
         objc2_service_management::SMAppService::openSystemSettingsLoginItems();
     }
+}
+
+/// Converge the GUI app's own login item (`SMAppService.mainAppService`) with
+/// `enabled`: register it when on, unregister it when off. An enabled item
+/// registered by another build or location is re-registered, so the login
+/// item follows the bundle that is actually running. A login item the user
+/// switched off under Login Items (`RequiresApproval`) is never re-registered,
+/// matching the agent service's rule.
+///
+/// # Errors
+///
+/// The framework's error description if register or unregister is refused
+/// (for example an unsigned dev bundle).
+#[expect(
+    unsafe_code,
+    reason = "plain ObjC class method and property/method calls via objc2 bindings"
+)]
+pub fn ensure_gui_login_item(enabled: bool) -> Result<(), String> {
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+
+    // SAFETY: plain ObjC class method with no arguments.
+    let service = unsafe { SMAppService::mainAppService() };
+    // SAFETY: plain ObjC property read on a handle this process owns.
+    let status = unsafe { service.status() };
+    let register = || -> Result<(), String> {
+        // SAFETY: plain ObjC method on a handle this process owns; the error
+        // is converted to an owned string before it is dropped.
+        unsafe { service.registerAndReturnError() }
+            .map_err(|e| e.localizedDescription().to_string())?;
+        record_marker(GUI_LOGIN_ITEM_MARKER);
+        Ok(())
+    };
+    let unregister = || -> Result<(), String> {
+        // SAFETY: as above.
+        unsafe { service.unregisterAndReturnError() }
+            .map_err(|e| e.localizedDescription().to_string())
+    };
+    if !enabled {
+        if status == SMAppServiceStatus::Enabled {
+            unregister()?;
+            tracing::info!("removed OpenLogi's login item");
+        }
+        return Ok(());
+    }
+    match status {
+        SMAppServiceStatus::RequiresApproval => {}
+        SMAppServiceStatus::Enabled => {
+            if marker_is_stale(GUI_LOGIN_ITEM_MARKER) {
+                unregister()?;
+                register()?;
+                tracing::info!("re-registered OpenLogi's login item (app moved or updated)");
+            }
+        }
+        _ => {
+            register()?;
+            tracing::info!("registered OpenLogi as a login item");
+        }
+    }
+    Ok(())
 }
 
 /// The raw `SMAppService` calls, one place per operation, with the benign
@@ -296,6 +442,17 @@ mod tests {
         // kickstart to answer "Could not find service".
         assert_eq!(
             ensure_action(ServiceStatus::Enabled, false, LaunchdJob::Missing),
+            Some(EnsureAction::Reregister)
+        );
+    }
+
+    #[test]
+    fn a_job_launchd_cannot_spawn_is_reregistered() {
+        // The stored launch constraint went stale after a rebuild: the record
+        // is healthy and the version marker is current, yet every spawn is
+        // SIGKILLed at login. Only re-registering rebuilds the constraint.
+        assert_eq!(
+            ensure_action(ServiceStatus::Enabled, false, LaunchdJob::Rejected),
             Some(EnsureAction::Reregister)
         );
     }

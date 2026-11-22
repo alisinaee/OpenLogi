@@ -129,19 +129,15 @@ fn launch_agent(path: &std::path::Path) -> std::io::Result<()> {
 enum Kickstart {
     /// launchd took the start request.
     Started,
-    /// launchd has no job under that label — the registration record
-    /// `SMAppService` reads outlived the job itself, so only re-registering
-    /// can produce something startable again.
+    /// launchd has no startable job under that label — either the job is gone
+    /// (the registration record `SMAppService` reads outlived it) or launchd
+    /// keeps it but cannot spawn it (a stale launch constraint after a
+    /// rebuild). Only re-registering rebuilds either, so both take that path.
     NoSuchJob,
     /// Nothing to kickstart (not registered, or the user switched it off in
     /// Login Items), or launchctl itself failed.
     Unavailable,
 }
-
-/// `launchctl`'s exit status for "Could not find service": the label is not in
-/// the domain at all, as opposed to a job that exists and refused to start.
-#[cfg(target_os = "macos")]
-const LAUNCHCTL_SERVICE_NOT_FOUND: i32 = 113;
 
 /// `launchctl kickstart` the agent's registered launchd service. Anything but
 /// [`Kickstart::Started`] lets the caller converge the registration before
@@ -153,10 +149,14 @@ fn kickstart_registered_agent() -> Kickstart {
     if registration::status() != registration::ServiceStatus::Enabled {
         return Kickstart::Unavailable;
     }
-    let Some(uid) = current_uid() else {
+    let Some(target) = registration::agent_launchd_target() else {
         return Kickstart::Unavailable;
     };
-    let target = format!("gui/{uid}/{}", registration::agent_service_label());
+    // `kickstart` exits 0 even when launchd then fails to spawn the job, so
+    // check the one fact that says so before trusting it.
+    if registration::launchd_job_rejected() {
+        return Kickstart::NoSuchJob;
+    }
     match std::process::Command::new("/bin/launchctl")
         .arg("kickstart")
         .arg(&target)
@@ -187,22 +187,11 @@ fn kickstart_registered_agent() -> Kickstart {
 /// warrants rebuilding the registration.
 #[cfg(target_os = "macos")]
 fn failed_kickstart(code: Option<i32>) -> Kickstart {
-    if code == Some(LAUNCHCTL_SERVICE_NOT_FOUND) {
+    if code == Some(crate::platform::registration::LAUNCHCTL_SERVICE_NOT_FOUND) {
         Kickstart::NoSuchJob
     } else {
         Kickstart::Unavailable
     }
-}
-
-/// The current user's uid, read from the home directory's owner: `launchctl`
-/// addresses the per-user launchd domain as `gui/<uid>`, and std exposes no
-/// direct getuid.
-#[cfg(target_os = "macos")]
-fn current_uid() -> Option<u32> {
-    use std::os::unix::fs::MetadataExt as _;
-
-    let home = openlogi_core::paths::home_dir().ok()?;
-    std::fs::metadata(home).ok().map(|meta| meta.uid())
 }
 
 /// Resolve the agent executable relative to the running GUI: a sibling in the
@@ -250,7 +239,9 @@ mod tests {
         // job that exists and did not start — re-registering would restart a
         // working service for nothing.
         assert_eq!(
-            failed_kickstart(Some(LAUNCHCTL_SERVICE_NOT_FOUND)),
+            failed_kickstart(Some(
+                crate::platform::registration::LAUNCHCTL_SERVICE_NOT_FOUND
+            )),
             Kickstart::NoSuchJob
         );
         assert_eq!(failed_kickstart(Some(1)), Kickstart::Unavailable);

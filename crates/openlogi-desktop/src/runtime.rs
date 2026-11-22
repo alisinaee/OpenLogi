@@ -221,9 +221,16 @@ fn ensure_registration_at_startup(cx: &mut gpui::AsyncApp, launch_at_login: bool
         return;
     }
     cx.background_executor()
-        .spawn(async {
+        .spawn(async move {
             if let Err(error) = crate::platform::registration::ensure_registered() {
                 tracing::warn!(error, "startup service registration failed");
+            }
+            // The GUI app itself opens at login only when this login item is
+            // registered; without it nothing but the agent starts at boot.
+            if let Err(error) =
+                crate::platform::registration::ensure_gui_login_item(launch_at_login)
+            {
+                tracing::warn!(error, "GUI login item registration failed");
             }
         })
         .detach();
