@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
-    DisplayId, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString, Size,
-    Styled, Window, WindowHandle, div, hsla, img, px, size,
+    FontWeight, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString, Size, Styled,
+    Window, WindowHandle, div, hsla, img, px, size,
 };
 use openlogi_core::config::DesktopSwitcherSize;
 use openlogi_core::desktop_schema::{DesktopSchema, MAX_ICONS, SchemaApp, tint_hue};
@@ -376,9 +376,6 @@ fn mapped_tile(
 /// The switcher window's view.
 pub(crate) struct SwitcherView {
     switcher: Switcher,
-    /// The display the window opened on. A switch on another display replaces
-    /// the window rather than leaving it where it is.
-    display: Option<DisplayId>,
 }
 
 impl Render for SwitcherView {
@@ -479,17 +476,23 @@ pub(crate) fn present(cx: &mut App, shown: Option<Switcher>) {
     );
     let mut reused = false;
     for view in open {
-        // A window stays on the display it opened on, so a switch made on
-        // another display needs a window there.
-        let (window_display, same_row) = match view.read(cx) {
-            Ok(view) => (
-                Some(view.display),
-                shape(&view.switcher) == shape(&switcher)
+        // A window must be on the cursor's display to be reused. Ask the window
+        // where it is now rather than where it opened: a parked window keeps its
+        // global frame when displays are plugged in or rearranged, so the display
+        // it opened on can since have moved out from under it.
+        let (window_display, same_row) = view
+            .update(cx, |view, window, cx| {
+                // GPUI caches the window's display and refreshes it only on a
+                // bounds change, which a hidden window never gets.
+                window.bounds_changed(cx);
+                let live = window.display(cx).map(|display| display.id());
+                let same_row = shape(&view.switcher) == shape(&switcher)
                     && view.switcher.size == switcher.size
-                    && view.display == here,
-            ),
-            Err(_) => (None, false),
-        };
+                    // Windows cannot tell displays apart (`here` is `None`).
+                    && here.is_none_or(|here| live == Some(here));
+                (Some(live), same_row)
+            })
+            .unwrap_or((None, false));
         tracing::info!(
             window_display = ?window_display,
             reused = same_row && !reused,
@@ -497,13 +500,23 @@ pub(crate) fn present(cx: &mut App, shown: Option<Switcher>) {
         );
         if same_row && !reused {
             let next = switcher.clone();
-            reused = view
-                .update(cx, |view, window, cx| {
+            let updated = view
+                .update(cx, |view, _, cx| {
                     view.switcher = next;
                     cx.notify();
-                    crate::platform::set_window_visible(window, true);
                 })
                 .is_ok();
+            if updated {
+                // Ordering the window front re-enters GPUI through AppKit, which
+                // panics with "RefCell already borrowed" inside this update, so
+                // show it once the update has returned.
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |_, window, _| {
+                        crate::platform::set_window_visible(window, true);
+                    });
+                });
+            }
+            reused = updated;
         } else {
             park_or_close(cx, &view);
         }
@@ -532,7 +545,6 @@ pub(crate) fn present(cx: &mut App, shown: Option<Switcher>) {
         cx.open_window(options, |_, cx| {
             cx.new(|_| SwitcherView {
                 switcher: switcher.clone(),
-                display: here,
             })
         })
     });
