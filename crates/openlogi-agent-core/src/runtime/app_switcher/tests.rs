@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use openlogi_core::app::ForegroundApp;
-use openlogi_core::binding::ButtonId;
+use openlogi_core::binding::{ButtonId, StepPx};
 use openlogi_core::switcher_layout::{CanvasView, SwitcherLayout, SwitcherSources};
 use openlogi_core::switcher_rows::{SwitcherRows, SwitcherWindow};
 
@@ -107,7 +107,11 @@ fn press(id: u64) -> PressToken {
 }
 
 fn overlay(port: &Arc<RecordingPort>) -> Overlay {
-    Overlay::new(Arc::clone(port) as Arc<dyn SwitcherPort>, no_actions())
+    Overlay::new(
+        Arc::clone(port) as Arc<dyn SwitcherPort>,
+        no_actions(),
+        StepPx::DEFAULT,
+    )
 }
 
 fn shown(port: &RecordingPort) -> usize {
@@ -136,7 +140,7 @@ fn travel_draws_the_canvas_and_release_takes_it_down() {
     let port = recorder();
     let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
     let token = press(1);
-    switchers.start(&token);
+    switchers.start(&token, StepPx::DEFAULT);
 
     switchers.motion(&token, 1, 0);
     assert_eq!(
@@ -167,7 +171,7 @@ fn a_cancelled_press_activates_nothing() {
     let port = recorder();
     let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
     let token = press(1);
-    switchers.start(&token);
+    switchers.start(&token, StepPx::DEFAULT);
     switchers.motion(&token, TO_SECOND, 70);
     switchers.dismiss(&token);
     assert_eq!(hidden(&port), 1, "a cancel takes the canvas down");
@@ -181,7 +185,7 @@ fn travel_before_the_hold_is_replayed_when_it_opens() {
     let token = press(1);
     // A quick flick sent before the hold opened still moves the pointer.
     switchers.motion(&token, TO_SECOND, 0);
-    switchers.start(&token);
+    switchers.start(&token, StepPx::DEFAULT);
     switchers.release(&token);
     assert_eq!(
         activated(&port),
@@ -197,7 +201,7 @@ fn travel_of_one_press_is_not_leaked_into_another() {
     let first = press(1);
     switchers.motion(&first, TO_SECOND, 0);
     let second = press(2);
-    switchers.start(&second);
+    switchers.start(&second, StepPx::DEFAULT);
     switchers.motion(&second, 1, 0);
     switchers.release(&second);
     assert_eq!(
@@ -212,9 +216,9 @@ fn restarting_a_press_replaces_the_hold_without_activating_it() {
     let port = recorder();
     let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
     let token = press(1);
-    switchers.start(&token);
+    switchers.start(&token, StepPx::DEFAULT);
     switchers.motion(&token, 0, 70);
-    switchers.start(&token);
+    switchers.start(&token, StepPx::DEFAULT);
     assert_eq!(hidden(&port), 1, "the replaced hold takes its canvas down");
     assert!(activated(&port).is_empty());
 }
@@ -277,7 +281,7 @@ fn one_hold_reaches_a_tile_on_the_second_page() {
     });
     let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
     let token = press(1);
-    switchers.start(&token);
+    switchers.start(&token, StepPx::DEFAULT);
 
     // Across to the second tab's column, then up onto the tab itself.
     switchers.motion(&token, 110, 0);
@@ -296,8 +300,8 @@ fn one_hold_reaches_a_tile_on_the_second_page() {
     );
     assert_eq!(hidden(&port), 0, "the hold was never closed on the way");
 
-    // Down onto the only window of page 2, and release.
-    switchers.motion(&token, -200, 30);
+    // Down onto the centered window of page 2, and release.
+    switchers.motion(&token, -50, 30);
     assert_eq!(page(&port).map(|(page, _, _)| page), Some(1));
     switchers.release(&token);
     assert_eq!(
@@ -315,7 +319,7 @@ fn releasing_on_a_tab_activates_nothing() {
     });
     let mut switchers = HeldAppSwitchers::new(port.clone(), no_actions());
     let token = press(1);
-    switchers.start(&token);
+    switchers.start(&token, StepPx::DEFAULT);
     switchers.motion(&token, 0, -40);
     switchers.release(&token);
     assert!(activated(&port).is_empty());

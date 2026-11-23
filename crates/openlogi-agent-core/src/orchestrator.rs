@@ -2146,6 +2146,7 @@ impl Orchestrator {
         let id = app.as_ref().map(|app| app.id.clone());
         if id != self.current_app
             && let Some(app) = &app
+            && !crate::switcher::is_excluded_switcher_app(&app.id)
         {
             self.app_usage.record(app);
         }

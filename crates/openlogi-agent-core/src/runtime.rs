@@ -693,7 +693,7 @@ impl ButtonEventHandler {
             match params.interaction() {
                 openlogi_core::binding::SwitcherInteraction::Click => self.switchers.pin(),
                 openlogi_core::binding::SwitcherInteraction::Move => {
-                    self.switchers.start(press.token());
+                    self.switchers.start(press.token(), params.step());
                 }
             }
             return;

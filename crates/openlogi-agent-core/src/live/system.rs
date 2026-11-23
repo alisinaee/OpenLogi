@@ -1,6 +1,6 @@
 //! The samplers: one reading per widget, taken on the sampler's thread.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDateTime};
@@ -12,6 +12,12 @@ use crate::observable::ObservableState;
 
 /// Least time between two CPU refreshes for the load to mean something.
 const CPU_SETTLE: Duration = Duration::from_millis(200);
+/// Least time between two network samples so the first open still yields a rate.
+const NETWORK_SETTLE: Duration = Duration::from_millis(50);
+
+/// Last cumulative network byte totals and when they were read, shared across
+/// switcher showings so reopening the switcher reports a rate immediately.
+static LAST_NETWORK: Mutex<Option<(u64, u64, Instant)>> = Mutex::new(None);
 
 /// What the samplers keep between two readings.
 pub(super) struct SamplerState {
@@ -21,21 +27,25 @@ pub(super) struct SamplerState {
     networks: Networks,
     /// When the CPU was last refreshed.
     cpu_refreshed: Instant,
-    /// Network byte totals and when they were read, for the speed.
-    last_network: Option<(u64, u64, Instant)>,
 }
 
 impl SamplerState {
     pub(super) fn new(observable: Arc<ObservableState>) -> Self {
         let mut system = System::new();
         system.refresh_cpu_usage();
+        let networks = Networks::new_with_refreshed_list();
+        let mut last = LAST_NETWORK.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.is_none() {
+            let (down, up) = network_totals(&networks);
+            *last = Some((down, up, Instant::now()));
+        }
+        drop(last);
         Self {
             observable,
             system,
             disks: Disks::new_with_refreshed_list(),
-            networks: Networks::new_with_refreshed_list(),
+            networks,
             cpu_refreshed: Instant::now(),
-            last_network: None,
         }
     }
 }
@@ -131,19 +141,30 @@ fn storage(state: &mut SamplerState) -> Reading {
     )
 }
 
+fn network_totals(networks: &Networks) -> (u64, u64) {
+    networks.iter().fold((0u64, 0u64), |(down, up), (_, data)| {
+        (
+            down.saturating_add(data.total_received()),
+            up.saturating_add(data.total_transmitted()),
+        )
+    })
+}
+
 fn network(state: &mut SamplerState) -> Reading {
+    let previous = *LAST_NETWORK.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, _, taken)) = previous {
+        let elapsed = taken.elapsed();
+        if elapsed < NETWORK_SETTLE {
+            std::thread::sleep(NETWORK_SETTLE.saturating_sub(elapsed));
+        }
+    }
     state.networks.refresh(true);
-    let (down, up) = state
-        .networks
-        .iter()
-        .fold((0u64, 0u64), |(down, up), (_, data)| {
-            (
-                down.saturating_add(data.total_received()),
-                up.saturating_add(data.total_transmitted()),
-            )
-        });
+    let (down, up) = network_totals(&state.networks);
     let now = Instant::now();
-    let previous = state.last_network.replace((down, up, now));
+    let previous = LAST_NETWORK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace((down, up, now));
     let Some((last_down, last_up, taken)) = previous else {
         return Reading::default();
     };
@@ -188,7 +209,7 @@ fn battery(state: &SamplerState) -> Reading {
 }
 
 /// The current keyboard input source, by name.
-fn keyboard_layout() -> Reading {
+pub(super) fn keyboard_layout() -> Reading {
     openlogi_inject::input_source_name().map_or_else(Reading::unavailable, |name| {
         fresh(name.chars().take(12).collect(), String::new(), None)
     })
@@ -301,5 +322,19 @@ mod tests {
         assert_eq!(h24.secondary, "Tue 10 Nov");
         assert_eq!(h24.freshness, Freshness::Fresh);
         assert_eq!(clock_reading(now, ClockStyle::H12).primary, "2:05 PM");
+    }
+
+    #[test]
+    fn network_first_sample_is_fresh_and_persists_baseline() {
+        let observable = Arc::new(ObservableState::new("test".to_owned()));
+        let mut first = SamplerState::new(Arc::clone(&observable));
+        let reading = network(&mut first);
+        assert_eq!(reading.freshness, Freshness::Fresh);
+        assert!(reading.primary.starts_with("↓ "));
+        assert!(reading.secondary.starts_with("↑ "));
+
+        let mut second = SamplerState::new(observable);
+        let reopened = network(&mut second);
+        assert_eq!(reopened.freshness, Freshness::Fresh);
     }
 }

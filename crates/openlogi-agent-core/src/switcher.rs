@@ -15,7 +15,7 @@ use openlogi_core::switcher_layout::{
     TileContent, ViewEntry, Visibility, Widget, shared_size,
 };
 use openlogi_core::switcher_rows::{
-    Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow,
+    Activation, AppUsage, MAX_ROW_LEN, SwitcherRow, SwitcherRowRules, SwitcherWindow,
 };
 
 use crate::live::{Shown, start_sampler};
@@ -209,6 +209,10 @@ impl ObservableSwitcher {
     /// the post happen under the `shown_canvas` lock, so a sampler of an older
     /// showing can never post into a newer one.
     fn repost(&self, showing: u64) {
+        self.repost_if(Some(showing));
+    }
+
+    fn repost_if(&self, expected_showing: Option<u64>) {
         let language = self
             .observable
             .read_switcher(|inputs| inputs.language.clone());
@@ -217,7 +221,10 @@ impl ObservableSwitcher {
             .shown_canvas()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let Some(on_show) = shown.as_mut().filter(|on_show| on_show.showing == showing) else {
+        let Some(on_show) = shown
+            .as_mut()
+            .filter(|on_show| expected_showing.is_none_or(|id| on_show.showing == id))
+        else {
             return;
         };
         if on_show
@@ -239,25 +246,9 @@ impl ObservableSwitcher {
         let (windows, mut icons) = openlogi_inject::open_windows();
         // An app with a window is running; the rows only ever ask that.
         let running: Vec<String> = windows.iter().map(|w| w.app.id.clone()).collect();
-        let (windows, rows, listed, frontmost) = self.observable.read_switcher(|inputs| {
-            let windows = admitted_windows(windows, &inputs.rules);
-            let rows = inputs.usage.rows(
-                &inputs.rules,
-                &inputs.pinned,
-                &running,
-                inputs.frontmost.as_deref(),
-            );
-            let listed: Vec<String> = std::iter::once(&inputs.layout)
-                .chain(inputs.pages.iter().map(|page| &page.layout))
-                .flat_map(|layout| layout.rows.iter())
-                .flat_map(|row| row.tiles.iter())
-                .filter_map(|tile| match &tile.content {
-                    TileContent::App(id) => Some(id.clone()),
-                    TileContent::Slot | TileContent::Action(_) | TileContent::Widget(_) => None,
-                })
-                .collect();
-            (windows, rows, listed, inputs.frontmost.clone())
-        });
+        let (windows, rows, listed, frontmost) = self
+            .observable
+            .read_switcher(|inputs| resolve_sources_rows(inputs, windows, &running));
         let wanted = rows
             .pinned
             .iter()
@@ -277,6 +268,110 @@ impl ObservableSwitcher {
             readings: self.observable.live().readings(),
         }
     }
+}
+
+/// Whether `id` is OpenLogi itself or a macOS background/system helper that
+/// must never appear in Recent or Most used rows.
+pub(crate) fn is_excluded_switcher_app(id: &str) -> bool {
+    is_openlogi_foreground_id(id)
+        || id.starts_with("org.openlogi.")
+        || matches!(
+            id,
+            "com.apple.loginwindow"
+                | "com.apple.SecurityAgent"
+                | "com.apple.UserNotificationCenter"
+                | "com.apple.dock"
+                | "com.apple.LocalAuthentication.UIAgent"
+                | "com.apple.accessibility.universalAccessAuthWarn"
+                | "com.apple.coreservices.uiagent"
+                | "com.apple.coreservices.UASharedPasteboardProgressUI"
+                | "com.apple.STMFramework.UIHelper"
+        )
+}
+
+fn resolve_sources_rows(
+    inputs: &SwitcherInputs,
+    windows: Vec<SwitcherWindow>,
+    running: &[String],
+) -> (
+    Vec<SwitcherWindow>,
+    openlogi_core::switcher_rows::SwitcherRows,
+    Vec<String>,
+    Option<String>,
+) {
+    // Each page's SwitcherLayout row `enabled` flag owns row visibility, so
+    // legacy `app_switcher_rules.*.enabled = false` must not blank out rows.
+    let mut rules = inputs.rules.clone();
+    rules.windows.enabled = true;
+    rules.pinned.enabled = true;
+    rules.recent.enabled = true;
+    rules.most_used.enabled = true;
+
+    let windows = admitted_windows(windows, &rules);
+    let mut rows = inputs
+        .usage
+        .rows(&rules, &inputs.pinned, running, inputs.frontmost.as_deref());
+    rows.recent
+        .retain(|app| !is_excluded_switcher_app(&app.app.id));
+    rows.most_used
+        .retain(|app| !is_excluded_switcher_app(&app.app.id));
+
+    let listed: Vec<String> = std::iter::once(&inputs.layout)
+        .chain(inputs.pages.iter().map(|page| &page.layout))
+        .flat_map(|layout| layout.rows.iter())
+        .flat_map(|row| row.tiles.iter())
+        .filter_map(|tile| match &tile.content {
+            TileContent::App(id) => Some(id.clone()),
+            TileContent::Slot | TileContent::Action(_) | TileContent::Widget(_) => None,
+        })
+        .collect();
+
+    // Resolve display names for closed `List` apps via `usage` (and a fallback
+    // from the bundle ID / path when unseen) so `app_entry()` finds them in
+    // `rows.pinned` instead of falling back to the raw bundle ID.
+    let missing_listed: Vec<String> = listed
+        .iter()
+        .filter(|id| {
+            !rows.pinned.iter().any(|app| app.app.id == **id)
+                && !rows.recent.iter().any(|app| app.app.id == **id)
+                && !rows.most_used.iter().any(|app| app.app.id == **id)
+                && !windows.iter().any(|w| w.app.id == **id)
+        })
+        .cloned()
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    if !missing_listed.is_empty() {
+        let unrestricted = SwitcherRowRules::default();
+        for chunk in missing_listed.chunks(MAX_ROW_LEN) {
+            rows.pinned
+                .extend(inputs.usage.rows(&unrestricted, chunk, running, None).pinned);
+        }
+    }
+    for app in &mut rows.pinned {
+        if app.app.display_name == app.app.id {
+            app.app.display_name = fallback_app_name(&app.app.id);
+        }
+    }
+
+    (windows, rows, listed, inputs.frontmost.clone())
+}
+
+fn fallback_app_name(id: &str) -> String {
+    if id.contains(['/', '\\']) || id.to_ascii_lowercase().ends_with(".exe") {
+        let name = id
+            .rsplit(['/', '\\'])
+            .find(|part| !part.is_empty())
+            .unwrap_or(id);
+        return std::path::Path::new(name).file_stem().map_or_else(
+            || name.to_owned(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+    }
+    id.rsplit('.')
+        .find(|part| !part.is_empty())
+        .unwrap_or(id)
+        .to_owned()
 }
 
 impl SwitcherPort for ObservableSwitcher {
@@ -303,7 +398,7 @@ impl SwitcherPort for ObservableSwitcher {
             .into_iter()
             .map(|mut layout| {
                 layout.density = appearance.density;
-                layout.for_context(sources.frontmost.as_deref())
+                layout.for_overlay(&sources)
             })
             .collect();
         // Every page is drawn at one size, so the card does not change when the
@@ -341,13 +436,13 @@ impl SwitcherPort for ObservableSwitcher {
             });
             (has_widgets && !sampled).then_some(showing)
         };
+        self.observable.notices().post_app_canvas(view, language);
         if let Some(showing) = started {
             let me = Self::new(Arc::clone(&self.observable));
             start_sampler(&self.observable, showing, move |showing| {
                 me.repost(showing);
             });
         }
-        self.observable.notices().post_app_canvas(view, language);
     }
 
     fn hide(&self) {
@@ -381,11 +476,20 @@ impl SwitcherPort for ObservableSwitcher {
             .pinned_canvas()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        // A second tap while the canvas is open closes it.
+        // A second tap while the canvas is open closes it; if `shown_canvas`
+        // was already closed or expired, open a fresh pinned canvas instead.
         if pinned.take().is_some() {
-            drop(pinned);
-            self.hide();
-            return;
+            let is_shown = self
+                .observable
+                .shown_canvas()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some();
+            if is_shown {
+                drop(pinned);
+                self.hide();
+                return;
+            }
         }
         let mut view = self.snapshot();
         view.interactive = true;
@@ -411,20 +515,34 @@ impl SwitcherPort for ObservableSwitcher {
     }
 
     fn pick(&self, row: u16, slot: u16) -> Option<SwitcherTarget> {
-        let view = self
+        let mut pinned = self
             .observable
             .pinned_canvas()
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()?;
-        self.hide();
-        let tile = view
+            .unwrap_or_else(PoisonError::into_inner);
+        let tile = pinned
+            .as_ref()?
             .rows
             .iter()
             .find(|candidate| candidate.id == row)?
             .tiles
             .get(usize::from(slot))?;
-        SwitcherTarget::of(&tile.entry)
+        let target = match &tile.entry {
+            ViewEntry::Widget(view) => match &view.widget {
+                Widget::NowPlaying | Widget::KeyboardLayout => {
+                    return Some(SwitcherTarget::Widget(view.widget.clone()));
+                }
+                Widget::Script(script) if !script.on_choose.is_empty() => {
+                    SwitcherTarget::Widget(view.widget.clone())
+                }
+                _ => return None,
+            },
+            entry => SwitcherTarget::of(entry)?,
+        };
+        pinned.take();
+        drop(pinned);
+        self.hide();
+        Some(target)
     }
 
     fn start_on(&self) -> StartOn {
@@ -471,16 +589,19 @@ fn missing_icons(
 }
 
 /// What choosing a widget tile does.
-fn activate_widget(observable: &ObservableState, widget: &Widget) {
+fn activate_widget(observable: &Arc<ObservableState>, widget: &Widget) {
     match widget {
-        Widget::NowPlaying => openlogi_inject::execute(&Action::PlayPause),
+        Widget::NowPlaying => {
+            openlogi_inject::execute(&Action::PlayPause);
+            observable.live().forget(widget);
+        }
         Widget::Script(script) if !script.on_choose.is_empty() => {
             openlogi_inject::execute(&Action::RunShellCommand(script.on_choose.clone()));
         }
         Widget::KeyboardLayout => {
             openlogi_inject::select_next_input_source();
-            // Measure the new name on the next sampler pass.
-            observable.live().forget(widget);
+            crate::live::refresh_keyboard_layout(observable);
+            ObservableSwitcher::new(Arc::clone(observable)).repost_if(None);
         }
         Widget::Script(_)
         | Widget::Clock(_)
@@ -591,11 +712,16 @@ mod tests {
             }],
             ..SwitcherSources::default()
         };
-        let view: CanvasView = SwitcherLayout::default_layout().view(&sources);
+        let mut view: CanvasView = SwitcherLayout::default_layout().view(&sources);
+        view.interactive = true;
         *observable
             .pinned_canvas()
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(view);
+            .unwrap_or_else(PoisonError::into_inner) = Some(view.clone());
+        *observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Shown { view, showing: 1 });
     }
 
     #[test]
@@ -723,5 +849,250 @@ mod tests {
             .map(|window| window.id)
             .collect();
         assert_eq!(kept, vec![3]);
+    }
+
+    #[test]
+    fn legacy_disabled_rules_do_not_blank_rows() {
+        let mut usage = AppUsage::default();
+        usage.record(&ForegroundApp {
+            id: "com.apple.Safari".to_owned(),
+            display_name: "Safari".to_owned(),
+        });
+        let mut rules = SwitcherRowRules::default();
+        rules.windows.enabled = false;
+        rules.pinned.enabled = false;
+        rules.recent.enabled = false;
+        rules.most_used.enabled = false;
+        let inputs = SwitcherInputs {
+            rules,
+            usage,
+            pinned: vec!["com.apple.Safari".to_owned()],
+            ..SwitcherInputs::default()
+        };
+        let windows = vec![SwitcherWindow {
+            id: 1,
+            pid: 1,
+            app: ForegroundApp {
+                id: "com.apple.Terminal".to_owned(),
+                display_name: "Terminal".to_owned(),
+            },
+            title: String::new(),
+        }];
+        let (kept_windows, rows, _, _) =
+            resolve_sources_rows(&inputs, windows, &["com.apple.Terminal".to_owned()]);
+        assert_eq!(kept_windows.len(), 1);
+        assert_eq!(rows.pinned.len(), 1);
+        assert_eq!(rows.recent.len(), 1);
+        assert_eq!(rows.most_used.len(), 1);
+    }
+
+    #[test]
+    fn excluded_switcher_apps_are_filtered_from_rows() {
+        let mut usage = AppUsage::default();
+        for (id, name) in [
+            ("org.openlogi.openlogi-dev", "OpenLogi Dev"),
+            ("com.apple.loginwindow", "loginwindow"),
+            ("com.apple.dock", "Dock"),
+            ("com.apple.Safari", "Safari"),
+        ] {
+            usage.record(&ForegroundApp {
+                id: id.to_owned(),
+                display_name: name.to_owned(),
+            });
+        }
+        let inputs = SwitcherInputs {
+            usage,
+            ..SwitcherInputs::default()
+        };
+        let (_, rows, _, _) = resolve_sources_rows(&inputs, Vec::new(), &[]);
+        assert_eq!(
+            rows.recent
+                .iter()
+                .map(|app| app.app.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["com.apple.Safari"]
+        );
+        assert_eq!(
+            rows.most_used
+                .iter()
+                .map(|app| app.app.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["com.apple.Safari"]
+        );
+    }
+
+    #[test]
+    fn closed_listed_apps_resolve_display_name_from_usage_or_fallback() {
+        use openlogi_core::switcher_layout::{Row, RowKind, Tile};
+
+        let mut usage = AppUsage::default();
+        usage.record(&ForegroundApp {
+            id: "com.apple.systempreferences".to_owned(),
+            display_name: "System Settings".to_owned(),
+        });
+        let mut layout = SwitcherLayout::default_layout();
+        layout.rows = vec![Row {
+            id: 2,
+            kind: RowKind::List,
+            name: "Pinned".to_owned(),
+            enabled: true,
+            height: 1,
+            fill: false,
+            block: Vec::new(),
+            tiles: vec![
+                Tile {
+                    col: 0,
+                    line: 0,
+                    w: 1,
+                    h: 1,
+                    content: TileContent::App("com.apple.systempreferences".to_owned()),
+                    locked: false,
+                },
+                Tile {
+                    col: 1,
+                    line: 0,
+                    w: 1,
+                    h: 1,
+                    content: TileContent::App("com.apple.Calculator".to_owned()),
+                    locked: false,
+                },
+            ],
+            when: Vec::new(),
+            locked: false,
+            windows: openlogi_core::switcher_layout::WindowsMode::PerApp,
+            align: openlogi_core::switcher_layout::RowAlign::Centre,
+        }];
+        let inputs = SwitcherInputs {
+            layout: layout.clone(),
+            usage,
+            ..SwitcherInputs::default()
+        };
+        let (windows, rows, _, _) = resolve_sources_rows(&inputs, Vec::new(), &[]);
+        let sources = SwitcherSources {
+            windows,
+            rows,
+            ..SwitcherSources::default()
+        };
+        let view = layout.view(&sources);
+        let tiles = &view.rows[0].tiles;
+        match &tiles[0].entry {
+            ViewEntry::App(app) => assert_eq!(app.app.display_name, "System Settings"),
+            other => panic!("expected app tile, got {other:?}"),
+        }
+        match &tiles[1].entry {
+            ViewEntry::App(app) => assert_eq!(app.app.display_name, "Calculator"),
+            other => panic!("expected app tile, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pin_reopens_when_shown_canvas_is_already_gone() {
+        let observable = observable();
+        pinned_with_one_window(&observable);
+        // Simulate the overlay/notice expiring or closing out from under pinned_canvas.
+        *observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        let port = ObservableSwitcher::new(Arc::clone(&observable));
+        port.pin();
+        assert!(
+            observable
+                .pinned_canvas()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some(),
+            "stale pinned_canvas without shown_canvas opens a fresh canvas instead of closing"
+        );
+        assert!(
+            observable
+                .shown_canvas()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn pick_keeps_pinned_canvas_open_for_read_only_and_live_widgets() {
+        use openlogi_core::switcher_layout::{RowKind, ScriptWidget, ViewRow, ViewTile};
+
+        let observable = observable();
+        let make_widget_tile = |widget: Widget| ViewTile {
+            rect: openlogi_core::switcher_layout::Rect::default(),
+            entry: ViewEntry::Widget(WidgetView {
+                widget,
+                reading: openlogi_core::switcher_layout::Reading::default(),
+            }),
+        };
+        let mut view = SwitcherLayout::default_layout().view(&SwitcherSources::default());
+        view.interactive = true;
+        view.rows = vec![ViewRow {
+            id: 10,
+            kind: RowKind::List,
+            name: "Widgets".to_owned(),
+            title: None,
+            body: openlogi_core::switcher_layout::Rect::default(),
+            tiles: vec![
+                make_widget_tile(Widget::Cpu),
+                make_widget_tile(Widget::NowPlaying),
+                make_widget_tile(Widget::KeyboardLayout),
+                make_widget_tile(Widget::Script(ScriptWidget {
+                    command: "echo hi".to_owned(),
+                    every_s: 10,
+                    title: "ReadOnly".to_owned(),
+                    on_choose: String::new(),
+                })),
+                make_widget_tile(Widget::Script(ScriptWidget {
+                    command: "echo hi".to_owned(),
+                    every_s: 10,
+                    title: "Action".to_owned(),
+                    on_choose: "open .".to_owned(),
+                })),
+            ],
+        }];
+        *observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(view.clone());
+        *observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Shown { view, showing: 1 });
+        let port = ObservableSwitcher::new(Arc::clone(&observable));
+
+        // Read-only widgets return None and leave pinned_canvas open.
+        assert_eq!(port.pick(10, 0), None);
+        assert_eq!(port.pick(10, 3), None);
+        assert!(observable.pinned_canvas().lock().unwrap().is_some());
+
+        // Interactive live widgets return their target and leave pinned_canvas open.
+        assert_eq!(
+            port.pick(10, 1),
+            Some(SwitcherTarget::Widget(Widget::NowPlaying))
+        );
+        assert_eq!(
+            port.pick(10, 2),
+            Some(SwitcherTarget::Widget(Widget::KeyboardLayout))
+        );
+        assert!(observable.pinned_canvas().lock().unwrap().is_some());
+
+        // Script with on_choose closes pinned_canvas and returns its target.
+        assert!(matches!(
+            port.pick(10, 4),
+            Some(SwitcherTarget::Widget(Widget::Script(_)))
+        ));
+        assert!(observable.pinned_canvas().lock().unwrap().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interactive_canvas_notice_survives_past_hold_limit() {
+        let observable = observable();
+        let mut view = SwitcherLayout::default_layout().view(&SwitcherSources::default());
+        view.interactive = true;
+        observable.notices().post_app_canvas(view, None);
+        tokio::time::advance(openlogi_core::binding::APP_SWITCHER_HOLD_LIMIT + std::time::Duration::from_secs(5)).await;
+        let observed = observable.notices().observe(0).await;
+        assert_eq!(observed.notices.len(), 1);
     }
 }
