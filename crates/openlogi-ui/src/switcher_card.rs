@@ -139,12 +139,14 @@ fn icon_element(
         svg()
             .path(path)
             .size(px(icon_px))
+            .flex_none()
             .text_color(p.glyph)
             .into_any_element()
     } else if let Some(path) = icon {
         img(std::path::PathBuf::from(path))
             .w(px(icon_px))
             .h(px(icon_px))
+            .flex_none()
             .into_any_element()
     } else {
         let letter = name
@@ -161,6 +163,7 @@ fn icon_element(
         div()
             .w(px(icon_px))
             .h(px(icon_px))
+            .flex_none()
             .rounded(px(icon_px * 0.25))
             .bg(tint)
             .flex()
@@ -222,12 +225,13 @@ fn badge_pill(label: &str, scale: f32) -> AnyElement {
 pub fn tile_face(face: &Face<'_>) -> AnyElement {
     let p = face.palette;
     let side = face.w.min(face.h);
+    let tile_corner = tile_radius_scaled(face.w, face.h, face.scale, p.radius_scale);
     if matches!(face.entry, ViewEntry::EmptySlot) {
         // An empty slot is a quiet outline, not a tile with a missing name.
         return div()
             .w(px(face.w))
             .h(px(face.h))
-            .rounded(tile_radius(face.w, face.h, face.scale))
+            .rounded(tile_corner)
             .bg(gpui::white().opacity(0.03))
             .border_1()
             .border_color(gpui::white().opacity(0.08))
@@ -243,11 +247,16 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         running,
         glyph,
     } = describe(face.entry, face.icons);
-    let icon_px = (side * 0.55).clamp(4.0, 64.0 * face.scale);
+    let show_label = face.labels && face.h >= 40.0 * face.scale;
+    let icon_ratio = if show_label { 0.48 } else { 0.55 };
+    let icon_px = (side * icon_ratio).clamp(4.0, 64.0 * face.scale);
     let icon_el = icon_element(p, glyph, icon, &name, icon_px);
     let icon_el = match face.badge {
         Some(label) => div()
             .relative()
+            .w(px(icon_px))
+            .h(px(icon_px))
+            .flex_none()
             .child(icon_el)
             .child(badge_pill(label, face.scale))
             .into_any_element(),
@@ -266,16 +275,23 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
     };
     let label_px = (if face.wide { 13.0 } else { 11.0 } * face.scale).max(4.0);
     let (bg, border) = tile_surface(p, face.selected == Selected::Yes, fill);
+    let bottom_pad = if running {
+        p.tile_pad + 4.0
+    } else {
+        p.tile_pad
+    };
     let mut root = div()
         .w(px(face.w))
         .h(px(face.h))
-        .p(px(p.tile_pad * face.scale))
+        .pt(px(p.tile_pad * face.scale))
+        .px(px(p.tile_pad * face.scale))
+        .pb(px(bottom_pad * face.scale))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap(px(2.0 * face.scale))
-        .rounded(tile_radius(face.w, face.h, face.scale))
+        .rounded(tile_corner)
         .border_2()
         .border_color(border)
         .bg(bg)
@@ -286,7 +302,7 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
         root = root.child(
             div()
                 .absolute()
-                .bottom(px(1.0 * face.scale))
+                .bottom(px(1.5 * face.scale))
                 .left_0()
                 .w_full()
                 .flex()
@@ -299,12 +315,14 @@ pub fn tile_face(face: &Face<'_>) -> AnyElement {
                 ),
         );
     }
-    if face.labels && face.h >= 40.0 * face.scale {
+    if show_label {
         root = root.child(
             div()
+                .flex_none()
                 .max_w(px((face.w - 8.0 * face.scale).max(0.0)))
                 .truncate()
                 .text_size(px(label_px))
+                .line_height(px((label_px * 1.25).ceil()))
                 .text_color(p.text)
                 .when(face.selected == Selected::Yes, |label| {
                     label.font_weight(FontWeight::SEMIBOLD)
@@ -385,6 +403,7 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     } else {
         p.tile
     };
+    let (bg, border) = tile_surface(p, face.selected == Selected::Yes, fill);
     let parts = widget_parts(face.w, face.h, scale);
     let pad = 8.0 * scale;
     let mut root = div()
@@ -394,14 +413,10 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         .flex()
         .flex_col()
         .justify_between()
-        .rounded(tile_radius(face.w, face.h, scale))
+        .rounded(tile_radius_scaled(face.w, face.h, scale, p.radius_scale))
         .border_2()
-        .border_color(if face.selected == Selected::Yes {
-            p.accent
-        } else {
-            fill
-        })
-        .bg(fill)
+        .border_color(border)
+        .bg(bg)
         .relative()
         .overflow_hidden()
         .children(parts.title.then(|| {
@@ -414,35 +429,38 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
                 .text_color(p.label)
                 .child(SharedString::from(face.title.to_uppercase()))
         }));
-    let mut body = div().flex().flex_col().child(
-        div()
-            .truncate()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(parts.primary_px))
-            .text_color(p.text)
-            .child(SharedString::from(primary_text(&view.reading))),
-    );
+    let mut body = div().flex().flex_col();
     if view.reading.freshness == Freshness::Unavailable {
         if !face.note.is_empty() {
             body = body.child(
                 div()
                     .truncate()
-                    .text_size(px((10.0 * scale).max(4.0)))
+                    .text_size(px((11.0 * scale).max(4.0)))
                     .text_color(p.label)
                     .child(face.note.clone()),
             );
         }
-    } else if parts.secondary
-        && !view.reading.secondary.is_empty()
-        && view.reading.freshness == Freshness::Fresh
-    {
+    } else {
         body = body.child(
             div()
                 .truncate()
-                .text_size(px((10.0 * scale).max(4.0)))
-                .text_color(p.label)
-                .child(SharedString::from(view.reading.secondary.clone())),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(parts.primary_px))
+                .text_color(p.text)
+                .child(SharedString::from(primary_text(&view.reading))),
         );
+        if parts.secondary
+            && !view.reading.secondary.is_empty()
+            && view.reading.freshness == Freshness::Fresh
+        {
+            body = body.child(
+                div()
+                    .truncate()
+                    .text_size(px((10.0 * scale).max(4.0)))
+                    .text_color(p.label)
+                    .child(SharedString::from(view.reading.secondary.clone())),
+            );
+        }
     }
     root = root.child(body);
     match (view.reading.percent, view.reading.freshness) {
@@ -518,7 +536,7 @@ fn page_tabs(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.0 * scale))
+                .rounded(px(6.0 * scale * p.radius_scale))
                 .border_2()
                 .border_color(if pointed {
                     p.accent
@@ -611,11 +629,12 @@ pub fn canvas_card(
             );
         }
     }
+    let card_radius = 18.0 * scale * p.radius_scale;
     div()
         .relative()
         .w(at(view.w))
         .h(at(view.h))
-        .rounded(px(18.0 * scale))
+        .rounded(px(card_radius))
         .bg(p.card)
         .border_1()
         .border_color(p.border)
@@ -625,19 +644,25 @@ pub fn canvas_card(
             div()
                 .absolute()
                 .top_0()
-                .left(px(18.0 * scale))
-                .right(px(18.0 * scale))
+                .left(px(card_radius))
+                .right(px(card_radius))
                 .h(px(1.0))
                 .bg(gpui::white().opacity(0.06)),
         )
         .children(children)
 }
 
+/// The corner radius of a tile `w` by `h` px drawn at `scale`, scaled by `radius_scale`.
+#[must_use]
+pub fn tile_radius_scaled(w: f32, h: f32, scale: f32, radius_scale: f32) -> Pixels {
+    px((w.min(h) / 5.0).min(10.0 * scale) * radius_scale)
+}
+
 /// The corner radius of a tile `w` by `h` px drawn at `scale`, so a layer over
 /// the tile can follow its corners.
 #[must_use]
 pub fn tile_radius(w: f32, h: f32, scale: f32) -> Pixels {
-    px((w.min(h) / 5.0).min(10.0 * scale))
+    tile_radius_scaled(w, h, scale, 1.0)
 }
 
 /// One cell plus one gap, in layout px: the stride a tile of width `w` cells spans.
@@ -682,12 +707,22 @@ mod tests {
         assert_eq!(letter_hue("Safari"), letter_hue("Safari"));
         assert!(LETTER_HUES.contains(&letter_hue("Mail")));
     }
+
+    #[test]
+    fn tile_radius_scaled_respects_radius_scale() {
+        let base = tile_radius(48.0, 48.0, 1.0);
+        assert_eq!(tile_radius_scaled(48.0, 48.0, 1.0, 1.0), base);
+        assert_eq!(tile_radius_scaled(48.0, 48.0, 1.0, 0.0), px(0.0));
+        assert_eq!(tile_radius_scaled(48.0, 48.0, 1.0, 1.5), base * 1.5);
+    }
 }
 
 #[cfg(test)]
 mod render_tests {
     use gpui::{Context, IntoElement, Render, TestAppContext, Window, div};
-    use openlogi_core::switcher_layout::{Appearance, SwitcherSources, Template, Theme, TileStyle};
+    use openlogi_core::switcher_layout::{
+        Appearance, Corners, SwitcherSources, Template, Theme, TileStyle,
+    };
 
     use super::*;
 
@@ -740,6 +775,33 @@ mod render_tests {
                     }
                 }
             }
+        }
+    }
+
+    #[gpui::test]
+    fn corners_badges_and_unavailable_widgets_draw_cleanly(cx: &mut TestAppContext) {
+        let mut sources = SwitcherSources::sample();
+        sources.badges.insert("Safari".to_owned(), "12".to_owned());
+        sources.readings.insert(
+            Widget::NowPlaying,
+            Reading {
+                freshness: Freshness::Unavailable,
+                ..Reading::default()
+            },
+        );
+        for corners in [Corners::Sharp, Corners::Soft, Corners::Round] {
+            let mut view = Template::Dashboard.layout().view(&sources);
+            view.appearance = Appearance {
+                corners,
+                tiles: TileStyle::Outlined,
+                ..Appearance::default()
+            };
+            let window = cx.add_window(move |_, _| CardHost { view, scale: 1.0 });
+            cx.run_until_parked();
+            window
+                .update(cx, |_, _, cx| cx.notify())
+                .expect("the card window is open");
+            cx.run_until_parked();
         }
     }
 }

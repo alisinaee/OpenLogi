@@ -136,6 +136,13 @@ const fn radius_scale(corners: Corners) -> f32 {
 const ACTION: Hsla = hsl(150.0 / 360.0, 0.10, 0.19, 1.0);
 /// Red of a bar at its limit, and of a badge.
 const ALERT: Hsla = hsl(0.0, 0.78, 0.52, 1.0);
+/// Amber-orange fallback for alert bars when the chosen accent is itself red.
+const ALERT_ON_RED: Hsla = hsl(0.09, 0.90, 0.55, 1.0);
+
+/// Whether `colour` sits close enough to pure red that `ALERT` would blend into it.
+fn is_red(colour: Hsla) -> bool {
+    colour.s >= 0.4 && colour.l > 0.15 && colour.l < 0.85 && (colour.h <= 0.05 || colour.h >= 0.95)
+}
 
 impl Palette {
     /// The palette `appearance` gives. The default appearance gives the colours
@@ -148,6 +155,8 @@ impl Palette {
         card.a = card_alpha(appearance);
         let tile = base.tile;
         let text = base.text;
+        let accent = accent_colour(appearance.accent);
+        let alert = if is_red(accent) { ALERT_ON_RED } else { ALERT };
         let outline = if base.light {
             hsl(0.0, 0.0, 0.0, 0.08)
         } else {
@@ -159,11 +168,11 @@ impl Palette {
             tile,
             tile_selected: hsl(tile.h, tile.s, tile.l + shift, 1.0),
             action: ACTION,
-            accent: accent_colour(appearance.accent),
+            accent,
             label: base.label,
             text,
             glyph: text,
-            alert: ALERT,
+            alert,
             radius_scale: radius_scale(appearance.corners),
             tile_style: appearance.tiles,
             tile_pad: openlogi_core::switcher_layout::Metrics::of(appearance.density).tile_pad
@@ -272,5 +281,22 @@ mod tests {
             ..Appearance::default()
         };
         assert!(Palette::of(&appearance).radius_scale.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn red_accents_shift_alert_away_from_accent() {
+        for accent in [Accent::Red, Accent::Custom(Rgb { r: 255, g: 0, b: 0 })] {
+            let palette = Palette::of(&Appearance {
+                accent,
+                ..Appearance::default()
+            });
+            assert_ne!(palette.alert, palette.accent);
+            assert_eq!(palette.alert, ALERT_ON_RED);
+        }
+        let graphite = Palette::of(&Appearance {
+            accent: Accent::Graphite,
+            ..Appearance::default()
+        });
+        assert_eq!(graphite.alert, ALERT);
     }
 }
