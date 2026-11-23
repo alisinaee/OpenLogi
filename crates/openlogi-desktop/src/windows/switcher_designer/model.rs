@@ -54,8 +54,13 @@ impl DesignerModel {
     pub fn with_pages(first: SwitcherLayout, extra: Vec<SwitcherPage>) -> Self {
         let mut layouts = vec![first];
         let mut names = vec![String::new()];
-        for page in extra {
-            names.push(page.name);
+        for (index, page) in extra.into_iter().enumerate() {
+            let name = if page.name == "Page {number}" {
+                format!("Page {}", index + 2)
+            } else {
+                page.name
+            };
+            names.push(name);
             layouts.push(page.layout);
         }
         Self {
@@ -143,14 +148,26 @@ impl DesignerModel {
         }
     }
 
-    /// Add a page named `name` after the others, with the default layout, and show it.
+    /// Add a page named `name` after the others, inheriting the first page's
+    /// grid and presentation settings, and show it.
     ///
     /// # Errors
     ///
     /// Returns the rule the new page list breaks; nothing changes then.
     pub fn add_page(&mut self, name: String) -> Result<(), LayoutError> {
         self.change_pages(|pages| {
-            pages.layouts.push(SwitcherLayout::default_layout());
+            let mut next = SwitcherLayout::default_layout();
+            if let Some(first) = pages.layouts.first() {
+                next.cell = first.cell;
+                next.columns = first.columns;
+                next.labels = first.labels;
+                next.titles = first.titles;
+                next.presentation = first.presentation;
+                next.full_scale = first.full_scale;
+                next.start = first.start;
+                next.never_show.clone_from(&first.never_show);
+            }
+            pages.layouts.push(next);
             pages.names.push(name);
             pages.current = pages.layouts.len() - 1;
         })
@@ -366,5 +383,63 @@ impl DesignerModel {
             }
             _ => Selection::None,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openlogi_core::switcher_layout::{
+        CellSize, FullScale, Presentation, StartOn, SwitcherLayout, SwitcherPage, Visibility,
+    };
+
+    use super::DesignerModel;
+
+    #[test]
+    fn add_page_inherits_first_page_grid_and_presentation_settings() {
+        let first = SwitcherLayout {
+            cell: CellSize::Xl,
+            columns: 14,
+            labels: Visibility::Hidden,
+            titles: Visibility::Hidden,
+            presentation: Presentation::FullScreen,
+            full_scale: FullScale::Fill,
+            start: StartOn::First,
+            never_show: vec!["com.example.Secret".to_owned()],
+            ..SwitcherLayout::default_layout()
+        };
+        let mut model = DesignerModel::with_pages(first.clone(), Vec::new());
+
+        model.add_page("Page 2".to_owned()).expect("adds page");
+        let added = model.draft();
+
+        assert_eq!(added.cell, first.cell);
+        assert_eq!(added.columns, first.columns);
+        assert_eq!(added.labels, first.labels);
+        assert_eq!(added.titles, first.titles);
+        assert_eq!(added.presentation, first.presentation);
+        assert_eq!(added.full_scale, first.full_scale);
+        assert_eq!(added.start, first.start);
+        assert_eq!(added.never_show, first.never_show);
+        assert_eq!(added.rows, SwitcherLayout::default_layout().rows);
+    }
+
+    #[test]
+    fn with_pages_normalizes_legacy_placeholder_names() {
+        let extra = vec![
+            SwitcherPage {
+                name: "Page {number}".to_owned(),
+                layout: SwitcherLayout::default_layout(),
+            },
+            SwitcherPage {
+                name: "Work".to_owned(),
+                layout: SwitcherLayout::default_layout(),
+            },
+            SwitcherPage {
+                name: "Page {number}".to_owned(),
+                layout: SwitcherLayout::default_layout(),
+            },
+        ];
+        let model = DesignerModel::with_pages(SwitcherLayout::default_layout(), extra);
+        assert_eq!(model.page_names(), ["", "Page 2", "Work", "Page 4"]);
     }
 }

@@ -19,7 +19,8 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::switcher_layout::{
-    ClockStyle, Fill, Membership, Presentation, RowKind, TileContent, Visibility, Widget,
+    ClockStyle, Fill, FullScale, LayoutError, Membership, Presentation, RowAlign, RowKind, StartOn,
+    SwitcherLayout, TileContent, Visibility, Widget, WindowsMode,
 };
 
 use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
@@ -866,6 +867,8 @@ fn row_inspector(
     let height = row.height;
     let enabled = row.enabled;
     let filled = row.fill;
+    let windows_mode = row.windows;
+    let row_align = row.align;
     let mut column = v_flex()
         .gap_4()
         .child(title_line("row-title", title))
@@ -916,17 +919,46 @@ fn row_inspector(
                     let _ = this.edit(cx, |layout| layout.set_row_enabled(row_id, next));
                 })),
         );
+    if row.kind == RowKind::Windows {
+        column = column.child(layout_toggle(
+            cx,
+            windows_mode,
+            [
+                (
+                    WindowsMode::PerApp,
+                    "row-windows-per-app",
+                    tr!("common.all"),
+                ),
+                (
+                    WindowsMode::PerWindow,
+                    "row-windows-per-window",
+                    tr!("app.window"),
+                ),
+            ],
+            move |layout, mode| layout.set_row_windows(row_id, mode),
+        ));
+    }
     if row.kind.is_automatic() {
-        column = column.child(
-            Button::new("row-fill")
-                .small()
-                .label(tr!("switcher_designer.fill_rest").to_string())
-                .selected(filled)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let next = if filled { Fill::Off } else { Fill::Rest };
-                    let _ = this.edit(cx, |layout| layout.set_row_fill(row_id, next));
-                })),
-        );
+        column = column
+            .child(
+                Button::new("row-fill")
+                    .small()
+                    .label(tr!("switcher_designer.fill_rest").to_string())
+                    .selected(filled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let next = if filled { Fill::Off } else { Fill::Rest };
+                        let _ = this.edit(cx, |layout| layout.set_row_fill(row_id, next));
+                    })),
+            )
+            .child(layout_toggle(
+                cx,
+                row_align,
+                [
+                    (RowAlign::Centre, "row-align-centre", tr!("common.middle")),
+                    (RowAlign::Start, "row-align-start", tr!("common.left")),
+                ],
+                move |layout, align| layout.set_row_align(row_id, align),
+            ));
     }
     if row.kind == RowKind::List {
         column = column.child(when_section(view, pal, cx, row_id, &row.when));
@@ -1049,6 +1081,28 @@ fn when_section(
     section.into_any_element()
 }
 
+fn layout_toggle<T: Copy + PartialEq + 'static>(
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+    current: T,
+    options: [(T, &'static str, SharedString); 2],
+    apply: impl Fn(&mut SwitcherLayout, T) -> Result<(), LayoutError> + Clone + 'static,
+) -> gpui::Div {
+    let mut row = h_flex().gap_2();
+    for (value, id, label) in options {
+        let apply = apply.clone();
+        row = row.child(
+            Button::new(id)
+                .small()
+                .label(label)
+                .selected(current == value)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.edit(cx, |layout| apply(layout, value));
+                })),
+        );
+    }
+    row
+}
+
 fn overlay_inspector(
     view: &SwitcherDesignerView,
     pal: Palette,
@@ -1057,29 +1111,25 @@ fn overlay_inspector(
     let layout = view.draft();
     let bans: Vec<String> = layout.never_show.clone();
     let presentation = layout.presentation;
-    let mut modes = h_flex().gap_2();
-    for (mode, id, label) in [
-        (
-            Presentation::Card,
-            "presentation-card",
-            tr!("switcher_designer.presentation_card").to_string(),
-        ),
-        (
-            Presentation::FullScreen,
-            "presentation-full-screen",
-            tr!("switcher_designer.presentation_full_screen").to_string(),
-        ),
-    ] {
-        modes = modes.child(
-            Button::new(id)
-                .small()
-                .label(label)
-                .selected(presentation == mode)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = this.edit(cx, |layout| layout.set_presentation(mode));
-                })),
-        );
-    }
+    let full_scale = layout.full_scale;
+    let start = layout.start;
+    let modes = layout_toggle(
+        cx,
+        presentation,
+        [
+            (
+                Presentation::Card,
+                "presentation-card",
+                tr!("switcher_designer.presentation_card"),
+            ),
+            (
+                Presentation::FullScreen,
+                "presentation-full-screen",
+                tr!("switcher_designer.presentation_full_screen"),
+            ),
+        ],
+        SwitcherLayout::set_presentation,
+    );
     let mut ban_rows: Vec<AnyElement> = Vec::new();
     if bans.is_empty() {
         ban_rows.push(
@@ -1128,6 +1178,34 @@ fn overlay_inspector(
             pal,
             tr!("switcher_designer.presentation").to_string(),
             modes,
+        ))
+        .when(presentation == Presentation::FullScreen, |col| {
+            col.child(layout_toggle(
+                cx,
+                full_scale,
+                [
+                    (
+                        FullScale::Natural,
+                        "full-scale-natural",
+                        tr!("common.default"),
+                    ),
+                    (FullScale::Fill, "full-scale-fill", tr!("device.full")),
+                ],
+                SwitcherLayout::set_full_scale,
+            ))
+        })
+        .child(layout_toggle(
+            cx,
+            start,
+            [
+                (
+                    StartOn::Previous,
+                    "start-on-previous",
+                    tr!("common.previous"),
+                ),
+                (StartOn::First, "start-on-first", tr!("common.default")),
+            ],
+            SwitcherLayout::set_start_on,
         ))
         .child(section(
             pal,

@@ -487,4 +487,50 @@ mod render {
             Appearance::default()
         );
     }
+
+    #[gpui::test]
+    fn inspector_draws_overlay_and_windows_row_layout_toggles(cx: &mut TestAppContext) {
+        use openlogi_core::switcher_layout::{
+            FullScale, Presentation, RowAlign, RowKind, StartOn, WindowsMode,
+        };
+        use super::super::model::Selection;
+        cx.update(gpui_component::init);
+        cx.update(theme::register_builtin_themes);
+        cx.update(|cx| {
+            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let resolver = AssetResolver::new();
+            let state = cx.new(|_| {
+                AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands))
+            });
+            AppState::set_global(state, cx);
+        });
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let windows_row = view.read_with(cx, |designer, _| {
+            designer
+                .draft()
+                .rows
+                .iter()
+                .find(|row| row.kind == RowKind::Windows)
+                .map(|row| row.id)
+                .expect("default layout has a Windows row")
+        });
+        view.update(cx, |designer, cx| {
+            designer.tab = SidebarTab::Inspector;
+            designer
+                .edit(cx, |layout| {
+                    layout.set_presentation(Presentation::FullScreen)?;
+                    layout.set_full_scale(FullScale::Fill)?;
+                    layout.set_start_on(StartOn::First)?;
+                    layout.set_row_windows(windows_row, WindowsMode::PerWindow)?;
+                    layout.set_row_align(windows_row, RowAlign::Start)
+                })
+                .expect("valid layout options");
+            designer.select(Selection::None, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |designer, cx| {
+            designer.select(Selection::Row(windows_row), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
 }
