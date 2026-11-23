@@ -20,7 +20,7 @@ use gpui_component::{
 };
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::switcher_layout::{
-    Fit, Geometry, LayoutError, MAX_COLUMNS, MAX_ROW_HEIGHT, MAX_TILE_SPAN, MIN_COLUMNS,
+    CardSize, Fit, Geometry, LayoutError, MAX_COLUMNS, MAX_ROW_HEIGHT, MAX_TILE_SPAN, MIN_COLUMNS,
     Membership, Reading, Rect, Row, RowFilter, RowKind, SwitcherLayout, Tile, TileContent,
     ViewEntry, ViewRow, Visibility, WidgetView, fit, logical_px,
 };
@@ -62,8 +62,7 @@ pub(super) fn usable(cx: &gpui::App) -> (f32, f32) {
 /// How the overlay is fitted on the display: its scale and whether the 80%
 /// cap limited it. The designer and the overlay use the same rule.
 #[must_use]
-pub(super) fn overlay_fit(layout: &SwitcherLayout, pages: usize, cx: &gpui::App) -> Fit {
-    let geometry = layout.geometry_paged(RowFilter::Enabled, pages);
+pub(super) fn overlay_fit(geometry: &Geometry, cx: &gpui::App) -> Fit {
     let (usable_w, usable_h) = usable(cx);
     fit(geometry.w, geometry.h, usable_w, usable_h)
 }
@@ -222,12 +221,16 @@ pub(super) fn stage(
     let shown = view.preview_layout();
     let layout = &shown;
     let names = view.model.page_names();
-    let geometry = layout.geometry_paged(RowFilter::All, names.len());
+    let geometry = view.page_geometry(layout, RowFilter::All);
     let mut overlay = layout.view_for_designer_page(
         &view.sources,
         names,
         u8::try_from(view.model.current_page()).unwrap_or_default(),
     );
+    overlay.expand_to(CardSize {
+        w: geometry.w,
+        h: geometry.h,
+    });
     overlay.appearance = view.appearance.clone();
     let now = Instant::now();
     let rects = drawn_by_position(view, layout, &geometry, now);
@@ -327,7 +330,7 @@ pub(super) fn stage(
         stage = stage.child(ghost);
     }
 
-    let fit = overlay_fit(layout, view.model.page_names().len(), cx);
+    let fit = overlay_fit(&view.page_geometry(layout, RowFilter::Enabled), cx);
     let mut root = v_flex()
         .flex_1()
         .min_w_0()

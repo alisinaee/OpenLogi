@@ -1088,9 +1088,128 @@ fn density_sets_the_padding_of_the_rows() {
         layout.density = density;
         let geometry = layout.geometry(RowFilter::Enabled);
         let pad = Metrics::of(density).pad;
-        assert_eq!(geometry.rows[0].body.x, pad, "{density:?}: body starts at the pad");
-        assert!(geometry.w >= 2 * pad, "{density:?}: the pad surrounds the body");
+        assert_eq!(
+            geometry.rows[0].body.x, pad,
+            "{density:?}: body starts at the pad"
+        );
+        assert!(
+            geometry.w >= 2 * pad,
+            "{density:?}: the pad surrounds the body"
+        );
     }
     assert!(Metrics::of(Density::Compact).pad < Metrics::of(Density::Regular).pad);
     assert!(Metrics::of(Density::Roomy).pad > Metrics::of(Density::Regular).pad);
+}
+
+/// Two layouts that differ in width and height, so each axis of the shared size
+/// comes from a different one of them.
+fn wide_and_tall() -> (SwitcherLayout, SwitcherLayout) {
+    let wide = SwitcherLayout {
+        columns: 14,
+        ..SwitcherLayout::default_layout()
+    };
+    let mut tall = SwitcherLayout::default_layout();
+    tall.rows[0].height = 4;
+    (wide, tall)
+}
+
+#[test]
+fn shared_size_is_the_per_axis_maximum() {
+    let (wide, tall) = wide_and_tall();
+    let wide_geometry = wide.geometry_paged(RowFilter::All, 2);
+    let tall_geometry = tall.geometry_paged(RowFilter::All, 2);
+    assert!(wide_geometry.w > tall_geometry.w);
+    assert!(tall_geometry.h > wide_geometry.h);
+    let size = shared_size([&wide, &tall], RowFilter::All, 2);
+    assert_eq!(
+        size,
+        CardSize {
+            w: wide_geometry.w,
+            h: tall_geometry.h,
+        }
+    );
+}
+
+#[test]
+fn an_expanded_geometry_is_centred_across_and_keeps_its_rows_at_the_top() {
+    let layout = SwitcherLayout::default_layout();
+    let before = layout.geometry_paged(RowFilter::All, 2);
+    let size = CardSize {
+        w: before.w + 40,
+        h: before.h + 30,
+    };
+    let mut after = before.clone();
+    after.expand_to(size);
+    assert_eq!((after.w, after.h), (size.w, size.h));
+    let dx = 20;
+    for (new, old) in after.rows.iter().zip(&before.rows) {
+        assert_eq!(new.body.x, old.body.x + dx);
+        assert_eq!(new.body.y, old.body.y);
+        assert_eq!(
+            new.title.map(|r| (r.x, r.y)),
+            old.title.map(|r| (r.x + dx, r.y))
+        );
+        for (new_tile, old_tile) in new.tiles.iter().zip(&old.tiles) {
+            assert_eq!(new_tile.x, old_tile.x + dx);
+            assert_eq!(new_tile.y, old_tile.y);
+        }
+    }
+    let pad = Metrics::of(Density::Regular).pad;
+    assert_eq!(after.tabs.len(), 2);
+    assert_eq!(after.tabs[0].x, pad);
+    assert_eq!(after.tabs[0].y, before.tabs[0].y);
+    assert!(after.tabs[1].x + after.tabs[1].w <= after.w - pad);
+}
+
+#[test]
+fn expanded_pages_share_their_size_and_tabs() {
+    let (wide, tall) = wide_and_tall();
+    let names = vec![String::new(), "Two".to_owned()];
+    let size = shared_size([&wide, &tall], RowFilter::Enabled, 2);
+    let mut first = wide.view_page(&SwitcherSources::default(), &names, 0);
+    let mut second = tall.view_page(&SwitcherSources::default(), &names, 1);
+    first.expand_to(size);
+    second.expand_to(size);
+    assert_eq!((first.w, first.h), (second.w, second.h));
+    assert_eq!(first.tabs, second.tabs);
+}
+
+#[test]
+fn expanding_to_a_smaller_size_changes_nothing() {
+    let layout = SwitcherLayout::default_layout();
+    let before = layout.geometry_paged(RowFilter::All, 3);
+    let mut geometry = before.clone();
+    geometry.expand_to(CardSize {
+        w: before.w - 1,
+        h: 0,
+    });
+    assert_eq!(geometry, before);
+
+    let names = vec![String::new(), "a".to_owned(), "b".to_owned()];
+    let view = layout.view_page(&SwitcherSources::default(), &names, 0);
+    let mut expanded = view.clone();
+    expanded.expand_to(CardSize { w: 1, h: 1 });
+    assert_eq!(expanded, view);
+}
+
+#[test]
+fn the_view_and_the_geometry_agree_once_expanded() {
+    let (wide, tall) = wide_and_tall();
+    let names = vec![String::new(), "Two".to_owned()];
+    let size = shared_size([&wide, &tall], RowFilter::Enabled, 2);
+    let mut geometry = wide.geometry_paged(RowFilter::Enabled, 2);
+    geometry.expand_to(size);
+    let mut view = wide.view_page(&SwitcherSources::default(), &names, 0);
+    view.expand_to(size);
+
+    assert_eq!((view.w, view.h), (geometry.w, geometry.h));
+    assert_eq!(view.tabs, geometry.tabs);
+    assert_eq!(view.rows.len(), geometry.rows.len());
+    for (row, rows) in view.rows.iter().zip(&geometry.rows) {
+        assert_eq!(row.title, rows.title);
+        assert_eq!(row.body, rows.body);
+        for tile in &row.tiles {
+            assert!(rows.tiles.contains(&tile.rect));
+        }
+    }
 }

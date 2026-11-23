@@ -9,12 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
 use openlogi_core::binding::{Action, ActionRingEntry};
-use openlogi_core::switcher_layout::{
-    CanvasView, CellSize, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources, TileContent,
-    ViewEntry, Visibility, Widget,
-};
 use openlogi_core::brand::is_openlogi_foreground_id;
-use openlogi_core::switcher_rows::{Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow};
+use openlogi_core::switcher_layout::{
+    CanvasView, CellSize, RowFilter, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources,
+    TileContent, ViewEntry, Visibility, Widget, shared_size,
+};
+use openlogi_core::switcher_rows::{
+    Activation, AppUsage, SwitcherRow, SwitcherRowRules, SwitcherWindow,
+};
 
 use crate::live::{Shown, start_sampler};
 use crate::observable::ObservableState;
@@ -283,28 +285,33 @@ impl SwitcherPort for ObservableSwitcher {
     }
 
     fn snapshot_page(&self, page: u8) -> CanvasView {
-        let (layout, names, page, appearance) = self.observable.read_switcher(|inputs| {
+        let (layouts, names, page, appearance) = self.observable.read_switcher(|inputs| {
             // A page that does not exist is the first.
             let page = usize::from(page).min(inputs.pages.len());
-            let layout = match page.checked_sub(1) {
-                Some(extra) => inputs.pages[extra].layout.clone(),
-                None => inputs.layout.clone(),
-            };
+            let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
+                .chain(inputs.pages.iter().map(|page| page.layout.clone()))
+                .collect();
             let names: Vec<String> = std::iter::once(String::new())
                 .chain(inputs.pages.iter().map(|page| page.name.clone()))
                 .collect();
-            (
-                layout,
-                names,
-                u8::try_from(page).unwrap_or_default(),
-                inputs.appearance.clone(),
-            )
+            (layouts, names, page, inputs.appearance.clone())
         });
+        let sources = self.sources(&[]);
         // The geometry takes the density from the appearance, which the stored
-        // layout does not hold.
-        let mut layout = layout;
-        layout.density = appearance.density;
-        let mut view = layout.view_page(&self.sources(&[]), &names, page);
+        // layouts do not hold.
+        let layouts: Vec<SwitcherLayout> = layouts
+            .into_iter()
+            .map(|mut layout| {
+                layout.density = appearance.density;
+                layout.for_context(sources.frontmost.as_deref())
+            })
+            .collect();
+        // Every page is drawn at one size, so the card does not change when the
+        // user moves between pages.
+        let size = shared_size(&layouts, RowFilter::Enabled, names.len());
+        let mut view =
+            layouts[page].view_page(&sources, &names, u8::try_from(page).unwrap_or_default());
+        view.expand_to(size);
         view.appearance = appearance;
         view
     }
@@ -589,6 +596,29 @@ mod tests {
             .pinned_canvas()
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(view);
+    }
+
+    #[test]
+    fn every_page_is_snapshot_at_the_same_size() {
+        let observable = observable();
+        let wide = SwitcherLayout {
+            columns: 14,
+            ..SwitcherLayout::default_layout()
+        };
+        observable.set_switcher_inputs(SwitcherInputs {
+            layout: SwitcherLayout::default_layout(),
+            pages: vec![SwitcherPage {
+                name: "Two".to_owned(),
+                layout: wide,
+            }],
+            ..SwitcherInputs::default()
+        });
+        let port = ObservableSwitcher::new(observable);
+        let first = port.snapshot_page(0);
+        let second = port.snapshot_page(1);
+        assert_eq!((first.w, first.h), (second.w, second.h));
+        assert_eq!(first.tabs, second.tabs);
+        assert_eq!(second.page, 1);
     }
 
     #[test]

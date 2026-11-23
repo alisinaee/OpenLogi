@@ -113,6 +113,17 @@ impl DesignerModel {
         self.pages.current
     }
 
+    /// The layouts of every page but the one being edited, in page order.
+    pub fn other_layouts(&self) -> impl Iterator<Item = &SwitcherLayout> {
+        let current = self.pages.current;
+        self.pages
+            .layouts
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| *index != current)
+            .map(|(_, layout)| layout)
+    }
+
     /// The current selection.
     #[must_use]
     pub const fn selection(&self) -> Selection {

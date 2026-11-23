@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Appearance, CellSize, FullScale, Presentation, Reading, Rect, Row, RowFilter, RowKind, StartOn, SwitcherLayout,
-    TileContent, Visibility, Widget, WidgetView, WindowsMode, logical_px,
+    Appearance, CardSize, CellSize, FullScale, Presentation, Reading, Rect, Row, RowFilter,
+    RowKind, StartOn, SwitcherLayout, TileContent, Visibility, Widget, WidgetView, WindowsMode,
+    expand_tabs, logical_px, shift_right,
 };
 use crate::app::ForegroundApp;
 use crate::binding::ActionRingEntry;
@@ -173,6 +174,23 @@ pub enum Pick {
 }
 
 impl CanvasView {
+    /// Grow the card to `size`, never shrink it, with the same rules as
+    /// [`Geometry::expand_to`](super::Geometry::expand_to): the rectangles move
+    /// right by half the extra width and the rows stay at the top.
+    pub fn expand_to(&mut self, size: CardSize) {
+        let dx = size.w.saturating_sub(self.w) / 2;
+        self.w = self.w.max(size.w);
+        self.h = self.h.max(size.h);
+        for row in &mut self.rows {
+            shift_right(row.title.as_mut(), dx);
+            shift_right(Some(&mut row.body), dx);
+            for tile in &mut row.tiles {
+                shift_right(Some(&mut tile.rect), dx);
+            }
+        }
+        expand_tabs(&mut self.tabs, self.w);
+    }
+
     /// The target nearest the point `(x, y)`: a tile or a page tab. `None` only
     /// when the view holds neither.
     #[must_use]

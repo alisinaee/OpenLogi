@@ -33,8 +33,8 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
-    LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources,
-    TileContent, ViewRow, Widget, logical_px,
+    Geometry, LayoutError, MAX_ROW_HEIGHT, Rect, Row, RowFilter, RowKind, SwitcherLayout,
+    SwitcherSources, TileContent, ViewRow, Widget, logical_px, shared_size,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -323,6 +323,26 @@ impl SwitcherDesignerView {
         self.model.draft()
     }
 
+    /// The geometry `layout` is drawn with: the page's own rows laid out and
+    /// expanded to the size every page of the switcher shares, so the card keeps
+    /// one size as the user moves between pages. The other pages are measured at
+    /// `layout`'s density.
+    pub(super) fn page_geometry(&self, layout: &SwitcherLayout, filter: RowFilter) -> Geometry {
+        let pages = self.model.page_names().len();
+        let others: Vec<SwitcherLayout> = self
+            .model
+            .other_layouts()
+            .map(|other| SwitcherLayout {
+                density: layout.density,
+                ..other.clone()
+            })
+            .collect();
+        let size = shared_size(others.iter().chain(std::iter::once(layout)), filter, pages);
+        let mut geometry = layout.geometry_paged(filter, pages);
+        geometry.expand_to(size);
+        geometry
+    }
+
     /// Apply one edit, and save the result when it changed the layout. A
     /// rejected edit changes nothing and is returned to the caller.
     pub(super) fn edit<T>(
@@ -454,7 +474,7 @@ impl SwitcherDesignerView {
         let mut target = target;
         if dragging {
             let layout = self.preview_layout();
-            let geometry = layout.geometry_paged(RowFilter::All, self.model.page_names().len());
+            let geometry = self.page_geometry(&layout, RowFilter::All);
             let cell = logical_px(layout.cell.px());
             let gap = logical_px(layout.cell.gap());
             let step = cell + gap;
@@ -589,7 +609,7 @@ impl SwitcherDesignerView {
             let (origin_x, origin_y) = self.stage_origin.get();
             let (lx, ly) = ((x - origin_x) / scale, (y - origin_y) / scale);
             let draft = self.draft();
-            let geometry = draft.geometry_paged(RowFilter::All, self.model.page_names().len());
+            let geometry = self.page_geometry(draft, RowFilter::All);
             let cell = logical_px(draft.cell.px());
             let step = cell + logical_px(draft.cell.gap());
             let hovered = geometry.rows.iter().find(|row| {
@@ -986,7 +1006,7 @@ impl SwitcherDesignerView {
     /// rather than its position, so a tile that moves keeps its own animation.
     fn tile_targets(&self) -> BTreeMap<(u16, String), Rect> {
         let layout = self.preview_layout();
-        let geometry = layout.geometry_paged(RowFilter::All, self.model.page_names().len());
+        let geometry = self.page_geometry(&layout, RowFilter::All);
         let mut targets = BTreeMap::new();
         for (row, rows) in layout.rows.iter().zip(geometry.rows.iter()) {
             for (index, rect) in rows.tiles.iter().enumerate() {

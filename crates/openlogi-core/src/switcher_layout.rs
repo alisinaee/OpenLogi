@@ -734,6 +734,67 @@ pub struct Geometry {
     pub tabs: Vec<Rect>,
 }
 
+/// The size of a card in logical px.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CardSize {
+    /// Width in logical px.
+    pub w: u32,
+    /// Height in logical px.
+    pub h: u32,
+}
+
+/// The one size every page of a switcher is drawn at: the per-axis maximum of
+/// each layout's [`SwitcherLayout::geometry_paged`] over `pages` pages and `filter`.
+#[must_use]
+pub fn shared_size<'a>(
+    layouts: impl IntoIterator<Item = &'a SwitcherLayout>,
+    filter: RowFilter,
+    pages: usize,
+) -> CardSize {
+    layouts
+        .into_iter()
+        .fold(CardSize::default(), |size, layout| {
+            let geometry = layout.geometry_paged(filter, pages);
+            CardSize {
+                w: size.w.max(geometry.w),
+                h: size.h.max(geometry.h),
+            }
+        })
+}
+
+impl Geometry {
+    /// Grow the card to `size`, never shrink it. Width and height take the
+    /// larger of the two; every rectangle moves right by half the extra width so
+    /// the content stays centred, and rows stay at the top.
+    pub fn expand_to(&mut self, size: CardSize) {
+        let dx = size.w.saturating_sub(self.w) / 2;
+        self.w = self.w.max(size.w);
+        self.h = self.h.max(size.h);
+        for row in &mut self.rows {
+            shift_right(row.title.as_mut(), dx);
+            shift_right(Some(&mut row.body), dx);
+            for tile in &mut row.tiles {
+                shift_right(Some(tile), dx);
+            }
+        }
+        expand_tabs(&mut self.tabs, self.w);
+    }
+}
+
+/// Move `rect`, when there is one, right by `dx` logical px.
+fn shift_right(rect: Option<&mut Rect>, dx: u32) {
+    if let Some(rect) = rect {
+        rect.x += dx;
+    }
+}
+
+/// Re-lay the page tabs over a card `w` wide, keeping their left padding.
+fn expand_tabs(tabs: &mut Vec<Rect>, w: u32) {
+    if let Some(pad) = tabs.first().map(|tab| tab.x) {
+        *tabs = tab_rects(w.saturating_sub(2 * pad), tabs.len(), pad);
+    }
+}
+
 /// A logical-pixel length as a float, for scaling. Layout lengths are far
 /// below 2^24 px, so the conversion is exact.
 #[must_use]

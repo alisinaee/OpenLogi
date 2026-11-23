@@ -42,9 +42,10 @@ pub(super) fn toolbar(
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
     let narrow = f32::from(window.viewport_size().width) < NARROW_W;
-    let layout = view.draft().clone();
-    let geometry = layout.geometry_paged(RowFilter::Enabled, view.model.page_names().len());
-    let fit = overlay_fit(&layout, view.model.page_names().len(), cx);
+    let mut layout = view.draft().clone();
+    layout.density = view.appearance.density;
+    let geometry = view.page_geometry(&layout, RowFilter::Enabled);
+    let fit = overlay_fit(&geometry, cx);
     let chip = size_chip(geometry.w, geometry.h, narrow, cx);
     h_flex()
         .w_full()
