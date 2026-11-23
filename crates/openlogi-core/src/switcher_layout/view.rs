@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Appearance, CardSize, CellSize, FullScale, Presentation, Reading, Rect, Row, RowFilter,
-    RowKind, StartOn, SwitcherLayout, TileContent, Visibility, Widget, WidgetView, WindowsMode,
-    expand_tabs, logical_px, shift_right,
+    Appearance, CardSize, CellSize, FullScale, Presentation, Reading, Rect, Row, RowAlign,
+    RowFilter, RowKind, StartOn, SwitcherLayout, TileContent, Visibility, Widget, WidgetView,
+    WindowsMode, expand_tabs, logical_px, shift_right,
 };
 use crate::app::ForegroundApp;
-use crate::binding::ActionRingEntry;
+use crate::binding::{ActionRingEntry, StepPx};
 use crate::switcher_rows::{RowApp, SwitcherRows, SwitcherWindow};
 
 /// Mouse counts that carry the pointer across one tile. The gain is per tile, so
@@ -94,6 +94,22 @@ pub enum ViewEntry {
     EmptySlot,
     /// A live tile and what it shows now.
     Widget(WidgetView),
+}
+
+impl ViewEntry {
+    /// Whether choosing this entry triggers an action. Read-only status
+    /// widgets and empty slots return `false`.
+    #[must_use]
+    pub fn is_selectable(&self) -> bool {
+        match self {
+            Self::Window(_) | Self::App(_) | Self::Action(_) => true,
+            Self::Widget(view) => {
+                matches!(view.widget, Widget::NowPlaying | Widget::KeyboardLayout)
+                    || matches!(&view.widget, Widget::Script(script) if !script.on_choose.is_empty())
+            }
+            Self::EmptySlot => false,
+        }
+    }
 }
 
 /// One tile of a row in the view, with its rectangle.
@@ -244,16 +260,20 @@ impl CanvasView {
     /// tile closest to it. `None` only when the view holds no tile.
     #[must_use]
     pub fn nearest_tile(&self, x: u32, y: u32) -> Option<(u16, u16)> {
-        self.rows
-            .iter()
-            .flat_map(|row| {
-                row.tiles
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, tile)| (row.id, index, tile.rect))
-            })
-            .min_by_key(|(_, _, rect)| distance_sq(*rect, x, y))
-            .and_then(|(id, index, _)| Some((id, u16::try_from(index).ok()?)))
+        let nearest = |only_selectable: bool| {
+            self.rows
+                .iter()
+                .flat_map(|row| {
+                    row.tiles
+                        .iter()
+                        .enumerate()
+                        .filter(move |(_, tile)| !only_selectable || tile.entry.is_selectable())
+                        .map(move |(index, tile)| (row.id, index, tile.rect))
+                })
+                .min_by_key(|(_, _, rect)| distance_sq(*rect, x, y))
+                .and_then(|(id, index, _)| Some((id, u16::try_from(index).ok()?)))
+        };
+        nearest(true).or_else(|| nearest(false))
     }
 
     /// The tile under the point `(x, y)`, as `(row id, index into its tiles)`.
@@ -335,12 +355,23 @@ impl SwitcherLayout {
     /// plain single-page view.
     #[must_use]
     pub fn view_page(&self, sources: &SwitcherSources, pages: &[String], page: u8) -> CanvasView {
-        self.for_context(sources.frontmost.as_deref()).build(
-            sources,
-            ViewScope::Overlay,
-            pages,
-            page,
-        )
+        self.for_overlay(sources)
+            .build(sources, ViewScope::Overlay, pages, page)
+    }
+
+    /// This layout without the context rows that do not apply and without rows
+    /// that have no tiles to show on the overlay for `sources`.
+    #[must_use]
+    pub fn for_overlay(&self, sources: &SwitcherSources) -> Self {
+        let mut layout = self.for_context(sources.frontmost.as_deref());
+        layout.rows.retain(|row| {
+            row.enabled
+                && self
+                    .entries_for(row, sources, ViewScope::Overlay)
+                    .iter()
+                    .any(Option::is_some)
+        });
+        layout
     }
 
     /// This layout without the context rows that do not apply: rows tied to
@@ -392,11 +423,32 @@ impl SwitcherLayout {
             .map(|(row, rows)| {
                 let effective = self.effective_tiles(row);
                 let entries = self.entries_for(row, sources, scope);
-                let tiles = entries
+                let mut tiles: Vec<ViewTile> = entries
                     .into_iter()
                     .zip(rows.tiles.iter())
                     .filter_map(|(entry, rect)| entry.map(|entry| ViewTile { rect: *rect, entry }))
                     .collect();
+                if scope == ViewScope::Overlay
+                    && row.kind.is_automatic()
+                    && row.fill
+                    && row.align == RowAlign::Centre
+                    && !tiles.is_empty()
+                {
+                    let min_x = tiles.iter().map(|t| t.rect.x).min().unwrap_or(rows.body.x);
+                    let max_right = tiles
+                        .iter()
+                        .map(|t| t.rect.x + t.rect.w)
+                        .max()
+                        .unwrap_or(min_x);
+                    let used_w = max_right.saturating_sub(min_x);
+                    if used_w < rows.body.w {
+                        let offset = (rows.body.w - used_w) / 2;
+                        let start_x = rows.body.x + offset;
+                        for tile in &mut tiles {
+                            tile.rect.x = tile.rect.x - min_x + start_x;
+                        }
+                    }
+                }
                 debug_assert_eq!(effective.len(), rows.tiles.len());
                 ViewRow {
                     id: row.id,
@@ -593,13 +645,19 @@ impl CanvasSelection {
             .rows
             .iter()
             .find(|row| row.kind == RowKind::Windows)
-            .and_then(|row| row.tiles.get(1))
+            .and_then(|row| {
+                row.tiles
+                    .iter()
+                    .filter(|tile| tile.entry.is_selectable())
+                    .nth(1)
+            })
             .map(centre);
         let first = view
             .rows
             .iter()
             .flat_map(|row| row.tiles.iter())
-            .next()
+            .find(|tile| tile.entry.is_selectable())
+            .or_else(|| view.rows.iter().flat_map(|row| row.tiles.iter()).next())
             .map(centre);
         let start_at = match start {
             StartOn::Previous => previous.or(first),
@@ -612,12 +670,21 @@ impl CanvasSelection {
         Self { view, pointer }
     }
 
-    /// Move the pointer by `dx`, `dy` mouse counts. The pointer always selects the
-    /// tile it is nearest to, so gaps and edges never leave a stale selection.
-    /// Returns whether the selection changed.
+    /// Move the pointer by `dx`, `dy` mouse counts using the default step size.
+    /// The pointer always selects the tile it is nearest to, so gaps and edges
+    /// never leave a stale selection. Returns whether the selection changed.
     pub fn motion(&mut self, dx: i16, dy: i16) -> bool {
+        self.motion_with_step(dx, dy, StepPx::DEFAULT)
+    }
+
+    /// Move the pointer by `dx`, `dy` mouse counts scaled by `step`. The
+    /// pointer always selects the tile it is nearest to, so gaps and edges
+    /// never leave a stale selection. Returns whether the selection changed.
+    pub fn motion_with_step(&mut self, dx: i16, dy: i16, step: StepPx) -> bool {
         let pitch = logical_px(self.view.cell.px() + self.view.cell.gap());
-        let gain = pitch / COUNTS_PER_TILE;
+        let counts =
+            COUNTS_PER_TILE * (f32::from(step.get()) / f32::from(StepPx::DEFAULT.get()));
+        let gain = pitch / counts.max(1.0);
         let x = (self.pointer.0 + f32::from(dx) * gain).clamp(0.0, last_px(self.view.w));
         let y = (self.pointer.1 + f32::from(dy) * gain).clamp(0.0, last_px(self.view.h));
         self.pointer = (x, y);
@@ -804,6 +871,14 @@ mod tests {
             .find(|row| row.kind == RowKind::List)
             .expect("default layout has a list row");
         row.when = vec!["com.example.edit".to_owned()];
+        row.tiles.push(super::super::Tile {
+            col: 0,
+            line: 0,
+            w: 1,
+            h: 1,
+            content: TileContent::App("com.example.tool".to_owned()),
+            locked: false,
+        });
         let mut src = sources(&[]);
         src.frontmost = Some("com.example.other".to_owned());
         let hidden = layout.view(&src);

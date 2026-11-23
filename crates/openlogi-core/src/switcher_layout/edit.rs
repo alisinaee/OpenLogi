@@ -2,8 +2,9 @@
 //! then replaces the layout, so a rejected edit changes nothing.
 
 use super::{
-    CellSize, Fill, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership, Presentation, Row,
-    RowKind, SwitcherLayout, Tile, TileContent, Visibility, tiles_overlap,
+    CellSize, Fill, FullScale, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership,
+    Presentation, Row, RowAlign, RowKind, StartOn, SwitcherLayout, Tile, TileContent, Visibility,
+    WindowsMode, tiles_overlap,
 };
 
 impl SwitcherLayout {
@@ -84,6 +85,30 @@ impl SwitcherLayout {
     pub fn set_presentation(&mut self, presentation: Presentation) -> Result<(), LayoutError> {
         self.transact(|layout| {
             layout.presentation = presentation;
+            Ok(())
+        })
+    }
+
+    /// Set how a full-screen card is scaled.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_full_scale(&mut self, full_scale: FullScale) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.full_scale = full_scale;
+            Ok(())
+        })
+    }
+
+    /// Set where the pointer starts when the switcher opens.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_start_on(&mut self, start: StartOn) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.start = start;
             Ok(())
         })
     }
@@ -220,6 +245,38 @@ impl SwitcherLayout {
                 return Err(LayoutError::NotAutomatic);
             }
             row.fill = fill == Fill::Rest;
+            Ok(())
+        })
+    }
+
+    /// Set how a `Windows` row lists the open windows.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id` or the row is not a `Windows` row.
+    pub fn set_row_windows(&mut self, id: u16, windows: WindowsMode) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, id)?;
+            if row.kind != RowKind::Windows {
+                return Err(LayoutError::NotAutomatic);
+            }
+            row.windows = windows;
+            Ok(())
+        })
+    }
+
+    /// Set where an automatic row's tiles sit across the row when it has room.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no row has `id` or the row is a list.
+    pub fn set_row_align(&mut self, id: u16, align: RowAlign) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, id)?;
+            if !row.kind.is_automatic() {
+                return Err(LayoutError::NotAutomatic);
+            }
+            row.align = align;
             Ok(())
         })
     }

@@ -599,10 +599,14 @@ fn set_row_when_rejects_a_non_list_row() {
 
 #[test]
 fn the_overlay_view_hides_context_rows_but_the_designer_shows_them() {
-    let layout = context_layout();
-    let sources = SwitcherSources::default();
+    let mut layout = context_layout();
+    layout.place(2, (0, 0), (1, 1), app("com.pinned")).expect("fits");
+    layout.place(5, (0, 0), (1, 1), app("com.arc.tool")).expect("fits");
+    let mut sources = SwitcherSources::sample();
     assert_eq!(layout.view(&sources).rows.len(), 4);
     assert_eq!(layout.view_for_designer(&sources).rows.len(), 5);
+    sources.frontmost = Some("company.thebrowser.Browser".to_owned());
+    assert_eq!(layout.view(&sources).rows.len(), 5);
 }
 
 #[test]
@@ -645,13 +649,15 @@ fn a_widget_tile_shows_its_reading_or_waits() {
     let layout = clock_layout();
     let mut sources = SwitcherSources::default();
     let view = layout.view(&sources);
-    let ViewEntry::Widget(waiting) = &view.rows[1].tiles[1].entry else {
+    let row = view.rows.iter().find(|row| row.id == 2).expect("pinned row");
+    let ViewEntry::Widget(waiting) = &row.tiles[1].entry else {
         panic!("a widget tile");
     };
     assert_eq!(waiting.reading.freshness, Freshness::Waiting);
     sources.readings.insert(Widget::Cpu, fresh("37%"));
     let view = layout.view(&sources);
-    let ViewEntry::Widget(shown) = &view.rows[1].tiles[1].entry else {
+    let row = view.rows.iter().find(|row| row.id == 2).expect("pinned row");
+    let ViewEntry::Widget(shown) = &row.tiles[1].entry else {
         panic!("a widget tile");
     };
     assert_eq!(shown.reading.primary, "37%");
@@ -959,13 +965,17 @@ fn the_pointer_reaches_a_tab_and_opens_on_one() {
     let mut reached = false;
     for _ in 0..40 {
         selection.motion(0, -24);
-        if selection.selected_tab() == Some(0) {
+        if selection.selected_tab().is_some() {
             reached = true;
             break;
         }
     }
     assert!(reached, "moving up must end on a tab");
     assert_eq!(selection.view().cursor, None);
+    for _ in 0..40 {
+        selection.motion(-24, 0);
+    }
+    assert_eq!(selection.selected_tab(), Some(0));
     for _ in 0..40 {
         selection.motion(24, 0);
     }
@@ -1194,12 +1204,21 @@ fn expanding_to_a_smaller_size_changes_nothing() {
 
 #[test]
 fn the_view_and_the_geometry_agree_once_expanded() {
-    let (wide, tall) = wide_and_tall();
+    let (mut wide, mut tall) = wide_and_tall();
+    wide.place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
+    tall.place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
+    let mut sources = SwitcherSources::sample();
+    sources.rows.most_used.push(crate::switcher_rows::RowApp {
+        app: ForegroundApp::unnamed("com.apple.Preview".to_owned()),
+        open: false,
+    });
     let names = vec![String::new(), "Two".to_owned()];
     let size = shared_size([&wide, &tall], RowFilter::Enabled, 2);
     let mut geometry = wide.geometry_paged(RowFilter::Enabled, 2);
     geometry.expand_to(size);
-    let mut view = wide.view_page(&SwitcherSources::default(), &names, 0);
+    let mut view = wide.view_page(&sources, &names, 0);
     view.expand_to(size);
 
     assert_eq!((view.w, view.h), (geometry.w, geometry.h));
@@ -1212,4 +1231,180 @@ fn the_view_and_the_geometry_agree_once_expanded() {
             assert!(rows.tiles.contains(&tile.rect));
         }
     }
+}
+
+#[test]
+fn overlay_view_drops_empty_rows_while_designer_keeps_them() {
+    let mut layout = SwitcherLayout::default_layout();
+    assert!(layout.view(&SwitcherSources::default()).rows.is_empty());
+    assert_eq!(
+        layout.view_for_designer(&SwitcherSources::default()).rows.len(),
+        4
+    );
+    layout.place(2, (0, 0), (1, 1), app("com.pinned")).expect("fits");
+    let view = layout.view(&sources_with_windows(&["com.a"]));
+    let ids: Vec<u16> = view.rows.iter().map(|row| row.id).collect();
+    assert_eq!(ids, vec![1, 2]);
+}
+
+#[test]
+fn filled_automatic_row_centres_fewer_tiles_in_overlay_only() {
+    let mut layout = SwitcherLayout::default_layout();
+    let src = sources_with_windows(&["com.a", "com.b", "com.c"]);
+    let overlay = layout.view(&src);
+    let row = &overlay.rows[0];
+    assert_eq!(row.tiles.len(), 3);
+    let left_gap = row.tiles[0].rect.x - row.body.x;
+    let right_edge = row.tiles[2].rect.x + row.tiles[2].rect.w;
+    let right_gap = (row.body.x + row.body.w) - right_edge;
+    assert_eq!(left_gap, right_gap);
+    assert!(left_gap > 0);
+
+    let designer = layout.view_for_designer(&src);
+    assert_eq!(designer.rows[0].tiles[0].rect.x, designer.rows[0].body.x);
+
+    layout
+        .set_row_align(1, RowAlign::Start)
+        .expect("windows row accepts align");
+    let left_aligned = layout.view(&src);
+    assert_eq!(
+        left_aligned.rows[0].tiles[0].rect.x,
+        left_aligned.rows[0].body.x
+    );
+}
+
+#[test]
+fn view_entry_selectability_and_selection_skip_readonly_widgets() {
+    use crate::binding::{Action, ActionRingEntry, RingAction, StepPx};
+
+    let widget_entry = |widget: Widget| {
+        ViewEntry::Widget(WidgetView {
+            widget,
+            reading: Reading::default(),
+        })
+    };
+    assert!(ViewEntry::Window(window(1, "com.a")).is_selectable());
+    assert!(
+        ViewEntry::App(crate::switcher_rows::RowApp {
+            app: ForegroundApp::unnamed("com.a".to_owned()),
+            open: false,
+        })
+        .is_selectable()
+    );
+    let ring_action = RingAction::new(Action::LeftClick).expect("valid ring action");
+    assert!(ViewEntry::Action(ActionRingEntry::new(ring_action)).is_selectable());
+    assert!(widget_entry(Widget::NowPlaying).is_selectable());
+    assert!(widget_entry(Widget::KeyboardLayout).is_selectable());
+    assert!(
+        widget_entry(Widget::Script(ScriptWidget {
+            command: "echo hi".to_owned(),
+            every_s: 5,
+            title: "t".to_owned(),
+            on_choose: "open -a Terminal".to_owned(),
+        }))
+        .is_selectable()
+    );
+    assert!(
+        !widget_entry(Widget::Script(ScriptWidget {
+            command: "echo hi".to_owned(),
+            every_s: 5,
+            title: "t".to_owned(),
+            on_choose: String::new(),
+        }))
+        .is_selectable()
+    );
+    assert!(!widget_entry(Widget::Clock(ClockStyle::H24)).is_selectable());
+    assert!(!widget_entry(Widget::Cpu).is_selectable());
+    assert!(!ViewEntry::EmptySlot.is_selectable());
+
+    let mut layout = clock_layout();
+    layout
+        .place(2, (4, 0), (1, 1), app("com.target"))
+        .expect("fits");
+    let view = layout.view(&SwitcherSources::default());
+    let mut selection = CanvasSelection::open_from(view, StartOn::First);
+    assert!(matches!(
+        selection.selection(),
+        Some(ViewEntry::App(row_app)) if row_app.app.id == "com.target"
+    ));
+    // Move left onto the Clock/Cpu widgets; selection must stay on the selectable app.
+    assert!(!selection.motion_with_step(-48, 0, StepPx::DEFAULT));
+    assert!(matches!(
+        selection.selection(),
+        Some(ViewEntry::App(row_app)) if row_app.app.id == "com.target"
+    ));
+
+    // When a view holds only read-only widgets, selection falls back to one of them.
+    let readonly_view = clock_layout().view(&SwitcherSources::default());
+    let fallback = CanvasSelection::open_from(readonly_view, StartOn::First);
+    assert!(matches!(fallback.selection(), Some(ViewEntry::Widget(_))));
+}
+
+#[test]
+fn motion_with_step_scales_travel_by_step_px() {
+    use crate::binding::StepPx;
+
+    let layout = SwitcherLayout::default_layout();
+    let view = layout.view(&sources_with_windows(&["com.a", "com.b"]));
+
+    let mut slow = CanvasSelection::open(view.clone());
+    let doubled = StepPx::try_from(240).expect("in range");
+    assert!(
+        !slow.motion_with_step(14, 0, doubled),
+        "14 counts is not enough to cross to tile two at doubled step"
+    );
+    assert!(
+        slow.motion_with_step(14, 0, doubled),
+        "another 14 counts (28 total) crosses to tile two"
+    );
+    assert_eq!(slow.selection(), Some(&ViewEntry::Window(window(2, "com.b"))));
+
+    let mut fast = CanvasSelection::open(view);
+    let halved = StepPx::try_from(60).expect("in range");
+    assert!(
+        fast.motion_with_step(7, 0, halved),
+        "7 counts crosses to tile two at halved step"
+    );
+    assert_eq!(fast.selection(), Some(&ViewEntry::Window(window(2, "com.b"))));
+}
+
+#[test]
+fn edit_methods_set_row_windows_align_full_scale_and_start_on() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout
+        .set_row_windows(1, WindowsMode::PerWindow)
+        .expect("windows row");
+    assert_eq!(layout.rows[0].windows, WindowsMode::PerWindow);
+    let before = layout.clone();
+    assert_eq!(
+        layout.set_row_windows(3, WindowsMode::PerWindow),
+        Err(LayoutError::NotAutomatic)
+    );
+    assert_eq!(
+        layout.set_row_windows(2, WindowsMode::PerWindow),
+        Err(LayoutError::NotAutomatic)
+    );
+    assert_eq!(
+        layout.set_row_windows(99, WindowsMode::PerWindow),
+        Err(LayoutError::UnknownRow)
+    );
+    assert_eq!(layout, before);
+
+    layout
+        .set_row_align(3, RowAlign::Start)
+        .expect("automatic row");
+    assert_eq!(layout.rows[2].align, RowAlign::Start);
+    assert_eq!(
+        layout.set_row_align(2, RowAlign::Start),
+        Err(LayoutError::NotAutomatic)
+    );
+
+    layout
+        .set_full_scale(FullScale::Fill)
+        .expect("always fits");
+    assert_eq!(layout.full_scale, FullScale::Fill);
+    layout
+        .set_start_on(StartOn::First)
+        .expect("always fits");
+    assert_eq!(layout.start, StartOn::First);
 }
