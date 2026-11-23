@@ -82,15 +82,19 @@ fn main() -> Result<()> {
         // NSApplication before GPUI has installed its subclass.
         platform::configure_application();
         let live_session = Arc::new(ClickAwaySession::new());
-        spawn_click_away_dismissal(cx, Arc::clone(&live_session));
+        spawn_click_away_dismissal(cx, Arc::clone(&live_session), commands.clone());
         let shelf = Rc::new(RefCell::new(NoticeShelf::default()));
         let switcher_commands = commands.clone();
+        let switcher_live = Arc::clone(&live_session);
         cx.spawn(async move |cx| {
             while let Some(observed) = notices.recv().await {
                 openlogi_core::locale::activate(observed.language.as_deref());
                 // The switchers are drawn in place, apart from the cards.
                 let (app_switcher, notices) = app_switcher::split(observed.notices);
-                cx.update(|cx| app_switcher::present(cx, app_switcher, &switcher_commands));
+                cx.update(|cx| {
+                    app_switcher::present(cx, app_switcher, &switcher_commands);
+                    switcher_live.set_interactive_switcher(app_switcher::has_interactive(cx));
+                });
                 let (switcher, notices) = desktop_switch::split(notices);
                 cx.update(|cx| desktop_switch::present(cx, switcher));
                 let Some(cards) = shelf.borrow_mut().observe(notices) else {
