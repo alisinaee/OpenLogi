@@ -24,6 +24,7 @@ members = [
     "crates/openlogi-hook",
     "xtask",
 ]
+exclude = ["vendor"]
 # The CLI used to be the root package, so a bare `cargo build` / `cargo run`
 # built it alone. Keep that: without this, a virtual workspace defaults to every
 # member, dragging GPUI's Metal shader toolchain into the simplest build there is.
@@ -62,6 +63,9 @@ serde_json = "1"
 toml = "0.8"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 sha2 = "0.10"
+regex = "1.12"
+unicode-segmentation = "1.13"
+unicode-bidi = "0.3"
 atomic-write-file = "0.3.0"
 backon = { version = "1.6", default-features = false, features = ["std", "std-blocking-sleep"] }
 clap = { version = "4", features = ["derive", "env"] }
@@ -76,6 +80,9 @@ mdns-sd = "0.21"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+ring = "0.17"
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "libsqlite3-sys", "cache"] }
+security-framework = "3.7"
 subtle = "2"
 x509-parser = { version = "0.18", default-features = false }
 core-graphics = { version = "0.25", default-features = false, features = ["link"] }
@@ -94,6 +101,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false }
 objc2-io-kit = { version = "0.3.2", default-features = false }
 objc2-service-management = { version = "0.3.2", default-features = false }
 objc2-security = { version = "0.3.2", default-features = false }
+objc2-vision = { version = "0.3.2", default-features = false }
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 # The macOS privacy-grant notifications the hook's probe cue and the agent's
@@ -116,6 +124,11 @@ gpui-kit-assets = { git = "https://github.com/longbridge/gpui-kit", tag = "v0.6.
 
 swr-core = "0.1"
 swr-gpui = { package = "swr-gpui-pre", version = "0.1" }
+
+# appcatalog 0.1.1 plus one macOS fix: a symlinked .app hid every app after it
+# in its folder. Remove when a release carries the fix.
+[patch.crates-io]
+appcatalog = { path = "vendor/appcatalog" }
 
 # Backport GroupBox/SettingGroup::footer to v0.6.1 without upgrading GPUI.
 # Remove when adopting an upstream release with the footer API. Keep all Kit
