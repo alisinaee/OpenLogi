@@ -15,30 +15,52 @@ fn nothing() -> Reading {
     }
 }
 
-/// The first running player's track, or an unavailable reading. The first run
-/// makes macOS ask the user to let OpenLogi control the player; until it is
-/// granted the question fails and the tile shows a dash.
+/// Ask the first running player in [`PLAYERS`] to run `body`, returning its
+/// output if it succeeded.
 #[cfg(target_os = "macos")]
-pub(super) fn sample() -> Reading {
+fn tell_running_player(body: &str) -> Option<String> {
     for player in PLAYERS {
         // Asking an app that is not running would start it.
         if !openlogi_inject::app_is_running(player) {
             continue;
         }
-        let script = format!(
-            "tell application id \"{player}\" to return (name of current track) & \"\\n\" & (artist of current track) & \"\\n\" & (player state as text)"
-        );
+        let script = format!("tell application id \"{player}\" to {body}");
         if let Some(output) = super::script::run_limited("/usr/bin/osascript", &["-e", &script]) {
-            return parse_track(&output);
+            return Some(output);
         }
     }
-    nothing()
+    None
+}
+
+/// The first running player's track, or an unavailable reading. The first run
+/// makes macOS ask the user to let OpenLogi control the player; until it is
+/// granted the question fails and the tile shows a dash.
+#[cfg(target_os = "macos")]
+pub(super) fn sample() -> Reading {
+    tell_running_player(
+        "return (name of current track) & \"\\n\" & (artist of current track) & \"\\n\" & (player state as text)",
+    )
+    .map_or_else(nothing, |output| parse_track(&output))
 }
 
 /// Off macOS there is no player to ask.
 #[cfg(not(target_os = "macos"))]
 pub(super) fn sample() -> Reading {
     nothing()
+}
+
+/// Toggle play/pause on the active player.
+///
+/// On macOS, a running player in [`PLAYERS`] is toggled directly via
+/// AppleScript so remote playback (such as Spotify Connect) still responds
+/// even when the app does not own the system MediaRemote session; otherwise
+/// falls back to the OS media key.
+pub(crate) fn toggle_play_pause() {
+    #[cfg(target_os = "macos")]
+    if tell_running_player("playpause").is_some() {
+        return;
+    }
+    openlogi_inject::execute(&openlogi_core::binding::Action::PlayPause);
 }
 
 /// The reading of a player's answer: track, artist and state on three lines.
@@ -62,6 +84,7 @@ fn parse_track(output: &str) -> Reading {
         secondary: secondary.trim_end().chars().take(40).collect(),
         percent: None,
         freshness: Freshness::Fresh,
+        ..Reading::default()
     }
 }
 

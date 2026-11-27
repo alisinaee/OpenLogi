@@ -497,9 +497,7 @@ fn button_inspector(
         .children(
             data.app_switcher
                 .zip(data.hold_slider)
-                .map(|((controls, params), hold_slider)| {
-                    controls.panel(params, hold_slider, cx)
-                }),
+                .map(|((controls, params), hold_slider)| controls.panel(params, hold_slider, cx)),
         )
         .when(data.hold_editable, |panel| {
             panel.child(tap_hold_row(button, long_press.is_some(), picker.view, pal))
@@ -820,6 +818,23 @@ fn gesture_inspector(
             pal,
         ))
         .child(current_action_card(&current, picker, pal))
+        .when(current == Action::AppSwitcher, |panel| {
+            panel
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(pal.text_muted)
+                        .child(tr!("actions.app_switcher_description")),
+                )
+                .child(
+                    control_button("gesture-open-switcher-designer")
+                        .w_full()
+                        .label(tr!("switcher_designer.open"))
+                        .on_click(|_, _, cx| {
+                            crate::windows::switcher_designer::open(cx);
+                        }),
+                )
+        })
         .when(offer_wheel_hold, |panel| {
             panel.child(wheel_hold_row(button, false, picker.view, pal))
         })
@@ -941,6 +956,10 @@ fn can_enable_gestures(button: ButtonId, editing_app: Option<&str>) -> bool {
     editing_app.is_none() && button.supports_gesture_mode()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the thumbwheel inspector lays out preset picker and desktop switcher controls inline"
+)]
 fn thumbwheel_inspector(
     bindings: &BTreeMap<ButtonId, Action>,
     editing_app: Option<&str>,

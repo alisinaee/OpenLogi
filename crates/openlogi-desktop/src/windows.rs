@@ -16,6 +16,8 @@
 pub mod add_device;
 pub mod flow;
 pub mod main_window;
+#[cfg(target_os = "macos")]
+pub mod permission_helper;
 pub mod settings;
 pub mod switcher_designer;
 pub mod update_consent;
@@ -117,6 +119,9 @@ pub struct WindowRegistry {
     pub flow: Option<WindowHandle<Root>>,
     pub update_consent: Option<WindowHandle<Root>>,
     pub switcher_designer: Option<WindowHandle<Root>>,
+    /// The drag-and-drop panel shown over System Settings.
+    #[cfg(target_os = "macos")]
+    pub permission_helper: Option<WindowHandle<Root>>,
 }
 
 impl Global for WindowRegistry {}
@@ -208,7 +213,7 @@ pub trait AuxWindow: Render + Sized {
 }
 
 /// Focus the window stored in `slot` if it's still open, otherwise open a new
-/// one and record its handle.
+/// one at `size` (also its minimum size) and record its handle.
 ///
 /// `build_view` constructs the root view inside the freshly opened window; the
 /// helper wraps it in [`Root`], installs the same OS-appearance observer the
@@ -218,6 +223,19 @@ pub fn open_or_focus<V: AuxWindow + 'static>(
     slot: impl Fn(&mut WindowRegistry) -> &mut Option<WindowHandle<Root>>,
     title: impl Into<SharedString>,
     size: Size<Pixels>,
+    build_view: impl FnOnce(&mut gpui::Window, &mut Context<V>) -> V + 'static,
+    cx: &mut App,
+) {
+    open_or_focus_with_min(slot, title, size, size, build_view, cx);
+}
+
+/// Like [`open_or_focus`], for a responsive auxiliary window whose preferred
+/// opening size is larger than its minimum floor `min_size`.
+pub fn open_or_focus_with_min<V: AuxWindow + 'static>(
+    slot: impl Fn(&mut WindowRegistry) -> &mut Option<WindowHandle<Root>>,
+    title: impl Into<SharedString>,
+    preferred: Size<Pixels>,
+    min_size: Size<Pixels>,
     build_view: impl FnOnce(&mut gpui::Window, &mut Context<V>) -> V + 'static,
     cx: &mut App,
 ) {
@@ -236,11 +254,7 @@ pub fn open_or_focus<V: AuxWindow + 'static>(
         return;
     }
 
-    // Aux windows are fixed-content dialogs authored for `size`; that makes it
-    // the floor too, the way the main window sets one in `main_window` — below
-    // it rows clip their trailing controls. Only a work area too small to hold
-    // `size` lowers it.
-    let fit = WindowFit::on_primary_display(size, size, cx);
+    let fit = WindowFit::on_primary_display(preferred, min_size, cx);
     let options = WindowOptions {
         // Same identity as the main window (see `main_window`): a Wayland
         // app_id that doesn't match the desktop file's `StartupWMClass` leaves

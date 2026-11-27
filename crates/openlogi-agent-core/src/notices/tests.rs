@@ -374,5 +374,8 @@ fn empty_canvas() -> openlogi_core::switcher_layout::CanvasView {
         tab_cursor: None,
         full_scale: openlogi_core::switcher_layout::FullScale::Natural,
         appearance: openlogi_core::switcher_layout::Appearance::default(),
+        app_statuses: std::collections::BTreeMap::new(),
+        window_scale: openlogi_core::switcher_layout::DEFAULT_WINDOW_SCALE,
+        clipboard_page: None,
     }
 }

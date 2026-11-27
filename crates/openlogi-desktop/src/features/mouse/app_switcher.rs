@@ -7,8 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, IntoElement, ParentElement as _, Styled as _, Window,
-    prelude::FluentBuilder as _,
+    App, Context, IntoElement, ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     Selectable as _,
@@ -23,9 +22,10 @@ use super::inspector::{hold_range, hold_seconds};
 use super::view::MouseModelView;
 use crate::state::AppState;
 use crate::ui::commit_slider::{CommitSlider, SliderRange};
-use crate::ui::theme::SelectableStyle as _;
+use crate::ui::components::control_button;
 use crate::ui::number_entry::NumberEntry;
 use crate::ui::slider_row::{SliderRow, slider_with_entry};
+use crate::ui::theme::SelectableStyle as _;
 
 /// The step slider's range, in raw mouse counts. The ends are the config's
 /// own bounds ([`StepPx`]).
@@ -145,7 +145,11 @@ impl AppSwitcherControls {
     ) -> impl IntoElement {
         v_flex()
             .gap_3()
-            .child(interaction_row(params.interaction(), self.button.clone(), cx))
+            .child(interaction_row(
+                params.interaction(),
+                self.button.clone(),
+                cx,
+            ))
             .when(params.interaction() == SwitcherInteraction::Move, |col| {
                 let step = self.step_slider.shown(params.step().get());
                 let hold = hold_slider.shown(hold_ms(params));
@@ -168,5 +172,13 @@ impl AppSwitcherControls {
                     ),
                 )
             })
+            .child(
+                control_button("inspector-open-switcher-designer")
+                    .w_full()
+                    .label(tr!("switcher_designer.open"))
+                    .on_click(|_, _, cx| {
+                        crate::windows::switcher_designer::open(cx);
+                    }),
+            )
     }
 }

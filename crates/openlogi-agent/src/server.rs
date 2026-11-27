@@ -14,12 +14,17 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use openlogi_agent_core::action_ring::ActionRingManager;
 use openlogi_agent_core::backlight_overlay::BacklightOverlayManager;
+use openlogi_agent_core::clipboard::ClipboardManager;
 use openlogi_agent_core::event_monitor::SharedEventMonitor;
 use openlogi_agent_core::observable::ObservableState;
 use openlogi_agent_core::orchestrator::{self, Orchestrator, SharedHandles};
 use openlogi_agent_core::runtime::ActionDispatcher;
 use openlogi_core::binding::ActionRingSlot;
-use openlogi_core::config::{ConfigFile, ConfigRevision, Lighting};
+use openlogi_core::clipboard::{
+    ClearScope, ClipId, ClipSearchMode, ClipboardError, ClipboardPage, ClipboardPreviewData,
+    ClipboardRuntimeStatus, MaccyImportError, PasteOutcome, PasteboardPermission,
+};
+use openlogi_core::config::{ClipboardSettings, ConfigFile, ConfigRevision, Lighting};
 use openlogi_core::device::DeviceInventory;
 use openlogi_hid::{
     BacklightChange, BacklightState, DeviceRoute, Dpi, DpiInfo, EasySwitchHosts, FnLockState,
@@ -30,10 +35,11 @@ use openlogi_hid::{
 use openlogi_ipc::transport;
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, Agent, AgentSnapshot, AgentStatus,
-    BacklightObservation, ClientKind, ConfigReloadError, FlowIdentity, FlowPairTarget,
-    FlowPairingCommandError, Generation, Identity, LockKeyObservation, MonitorEvent,
-    NoticeObservation, Observation, PROTOCOL_VERSION, PairingCommandError, PairingFailure,
-    PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict,
+    BacklightObservation, ClientKind, ClipboardObservation, ConfigReloadError, FlowIdentity,
+    FlowPairTarget, FlowPairingCommandError, Generation, Identity, LockKeyObservation,
+    MonitorEvent, NoticeKind, NoticeObservation, Observation, PROTOCOL_VERSION,
+    PairingCommandError, PairingFailure, PairingUpdate, RingObservation, SavedConfig,
+    SavedConfigVerdict, SwitcherClipboardAction,
 };
 use succession::Compat;
 
@@ -122,6 +128,7 @@ impl AgentServer {
                 #[cfg(target_os = "macos")]
                 let show_in_menu_bar = config.app_settings.show_in_menu_bar;
                 let language = config.app_settings.language.clone();
+                let clipboard = config.app_settings.clipboard.clone();
                 match saved {
                     None => self.orchestrator.lock().await.reload_config(config),
                     Some(saved) => self
@@ -131,6 +138,7 @@ impl AgentServer {
                         .reload_saved_config(config, revision, saved),
                 }
                 self.dispatcher.cancel_all_buttons();
+                self.apply_clipboard(clipboard);
                 // The GUI's launch-at-login toggle reaches us through this
                 // reload, so re-reconcile the autostart from the new config.
                 crate::autostart::reconcile(launch_at_login);
@@ -157,6 +165,16 @@ impl AgentServer {
                     message: error.to_string(),
                 })
             }
+        }
+    }
+}
+
+impl AgentServer {
+    /// Apply clipboard settings, once the agent is armed. A dormant agent
+    /// polls nothing, and arming applies them itself.
+    fn apply_clipboard(&self, settings: ClipboardSettings) {
+        if self.demand.is_closed() {
+            crate::clipboard::apply(&self.observable, settings);
         }
     }
 }
@@ -676,6 +694,257 @@ impl Agent for AgentServer {
         })
         .await;
     }
+
+    async fn observe_clipboard(self, _: Context, since: Generation) -> ClipboardObservation {
+        crate::clipboard::observe(&self.observable, since).await
+    }
+
+    async fn clipboard_status(self, _: Context) -> ClipboardRuntimeStatus {
+        crate::clipboard::blocking(&self.observable, ClipboardManager::status)
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn clipboard_search(
+        self,
+        _: Context,
+        query: String,
+        mode: Option<ClipSearchMode>,
+        offset: u32,
+        limit: u32,
+    ) -> ClipboardPage {
+        crate::clipboard::blocking(&self.observable, move |manager| {
+            manager.search_wire_page(&query, mode, offset, limit)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    async fn clipboard_preview(self, _: Context, id: ClipId) -> Option<ClipboardPreviewData> {
+        crate::clipboard::blocking(&self.observable, move |manager| manager.preview_item(id))
+            .await
+            .flatten()
+    }
+
+    async fn clipboard_choose(
+        self,
+        _: Context,
+        id: ClipId,
+        plain: Option<bool>,
+    ) -> Result<(), ClipboardError> {
+        crate::clipboard::blocking(&self.observable, move |manager| {
+            manager.choose_item(id, plain)
+        })
+        .await
+        .unwrap_or(Err(ClipboardError::Disabled))
+    }
+
+    async fn clipboard_paste(
+        self,
+        _: Context,
+        id: ClipId,
+        plain: Option<bool>,
+    ) -> Result<PasteOutcome, ClipboardError> {
+        crate::clipboard::paste(&self.observable, id, plain).await
+    }
+
+    async fn clipboard_pin(
+        self,
+        _: Context,
+        id: ClipId,
+        pinned: Option<bool>,
+    ) -> Option<Option<char>> {
+        crate::clipboard::blocking(&self.observable, move |manager| {
+            manager.set_pinned(id, pinned)
+        })
+        .await
+        .flatten()
+    }
+
+    async fn clipboard_rename(self, _: Context, id: ClipId, title: Option<String>) -> bool {
+        crate::clipboard::blocking(&self.observable, move |manager| manager.rename(id, title))
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn clipboard_delete(self, _: Context, id: ClipId) -> bool {
+        crate::clipboard::blocking(&self.observable, move |manager| manager.delete(id))
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn clipboard_clear(self, _: Context, scope: ClearScope) -> u32 {
+        let removed =
+            crate::clipboard::blocking(&self.observable, move |manager| manager.clear(scope))
+                .await
+                .unwrap_or(0);
+        u32::try_from(removed).unwrap_or(u32::MAX)
+    }
+
+    async fn clipboard_set_paused(self, _: Context, paused: bool) {
+        crate::clipboard::blocking(&self.observable, move |manager| manager.set_paused(paused))
+            .await;
+    }
+
+    async fn clipboard_set_ignore_next(self, _: Context, ignore: bool) {
+        crate::clipboard::blocking(&self.observable, move |manager| {
+            manager.set_ignore_next_copy(ignore);
+        })
+        .await;
+    }
+
+    async fn clipboard_ignore_app_of(self, _: Context, id: ClipId) -> Option<String> {
+        let (app, settings) = crate::clipboard::ignore_app_of(&self.observable, id).await?;
+        self.apply_clipboard(settings);
+        Some(app)
+    }
+
+    async fn clipboard_toggle_panel(self, _: Context) {
+        crate::clipboard::toggle_panel(&self.observable);
+    }
+
+    async fn clipboard_close(self, _: Context, origin: Option<(i32, i32)>) {
+        crate::clipboard::blocking(&self.observable, move |manager| {
+            let _ = manager.close_panel(origin);
+        })
+        .await;
+    }
+
+    async fn clipboard_refresh_permission(self, _: Context) -> PasteboardPermission {
+        crate::clipboard::blocking(&self.observable, ClipboardManager::refresh_permission)
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn clipboard_import_maccy(
+        self,
+        _: Context,
+        store: Option<std::path::PathBuf>,
+    ) -> Result<u32, MaccyImportError> {
+        crate::clipboard::blocking(&self.observable, move |manager| {
+            manager.import_from_maccy(store.as_deref())
+        })
+        .await
+        .unwrap_or(Err(MaccyImportError::UnknownFormat))
+    }
+
+    async fn switcher_clipboard_action(
+        self,
+        _: Context,
+        action: SwitcherClipboardAction,
+    ) -> Result<(), ClipboardError> {
+        let observable = self.observable.clone();
+        // Choosing an item does what it does in the panel: copy it, and paste
+        // it too when "Paste when choosing an item" is on.
+        let action = match action {
+            SwitcherClipboardAction::Copy { id, plain }
+                if observable.clipboard().settings().paste_on_select =>
+            {
+                SwitcherClipboardAction::Paste { id, plain }
+            }
+            other => other,
+        };
+        match action {
+            SwitcherClipboardAction::Copy { id, plain } => {
+                crate::clipboard::blocking(&observable, move |manager| {
+                    manager.copy_item_to_pasteboard(id, plain.then_some(true))
+                })
+                .await
+                .unwrap_or(Err(ClipboardError::Disabled))?;
+                let _ = tokio::task::spawn_blocking(move || {
+                    ObservableSwitcher::new(observable).close_pinned();
+                })
+                .await;
+                Ok(())
+            }
+            SwitcherClipboardAction::Paste { id, plain } => {
+                let obs_for_close = observable.clone();
+                let (was_open, target) = tokio::task::spawn_blocking(move || {
+                    ObservableSwitcher::new(obs_for_close).close_pinned_for_paste()
+                })
+                .await
+                .unwrap_or((false, None));
+                let outcome = crate::clipboard::blocking(&observable, move |manager| {
+                    manager.paste_item_to(id, plain.then_some(true), target.as_ref(), was_open)
+                })
+                .await
+                .unwrap_or(Err(ClipboardError::Disabled))?;
+                if let PasteOutcome::CopiedOnly(reason) = outcome {
+                    let language = observable.read_switcher(|inputs| inputs.language.clone());
+                    observable
+                        .notices()
+                        .post(NoticeKind::ClipboardCopiedOnly { reason }, language);
+                }
+                Ok(())
+            }
+            SwitcherClipboardAction::TogglePin { id } => {
+                crate::clipboard::blocking(&observable, move |manager| {
+                    manager.set_pinned(id, None)
+                })
+                .await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    ObservableSwitcher::new(observable).refresh_pinned_if_open();
+                })
+                .await;
+                Ok(())
+            }
+            SwitcherClipboardAction::OpenPanel => {
+                open_clipboard_panel_over_switcher(&observable).await;
+                Ok(())
+            }
+            SwitcherClipboardAction::Delete { id } => {
+                crate::clipboard::blocking(&observable, move |manager| manager.delete(id)).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    ObservableSwitcher::new(observable).refresh_pinned_if_open();
+                })
+                .await;
+                Ok(())
+            }
+            SwitcherClipboardAction::ShowMore { page } => {
+                let obs = observable.clone();
+                let turned = tokio::task::spawn_blocking(move || {
+                    ObservableSwitcher::new(obs).show_more_clipboard(page)
+                })
+                .await
+                .unwrap_or(false);
+                if !turned {
+                    open_clipboard_panel_over_switcher(&observable).await;
+                }
+                Ok(())
+            }
+            SwitcherClipboardAction::SetView {
+                page,
+                row,
+                mode,
+                pinned_only,
+            } => {
+                let _ = tokio::task::spawn_blocking(move || {
+                    ObservableSwitcher::new(observable).set_clipboard_view(
+                        page,
+                        row,
+                        mode,
+                        pinned_only,
+                    );
+                })
+                .await;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Close the click-mode switcher and open the clipboard panel over the app it
+/// was opened over.
+async fn open_clipboard_panel_over_switcher(observable: &Arc<ObservableState>) {
+    let obs_for_close = observable.clone();
+    let (_, target) = tokio::task::spawn_blocking(move || {
+        ObservableSwitcher::new(obs_for_close).close_pinned_for_paste()
+    })
+    .await
+    .unwrap_or((false, None));
+    crate::clipboard::detached(observable, move |manager| {
+        manager.open_panel(target);
+    });
 }
 
 /// Coalescing Actions Ring haptic player: at most one waveform is in flight,

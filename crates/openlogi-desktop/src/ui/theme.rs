@@ -42,6 +42,32 @@ pub const STATUS_DISABLED: u32 = 0x00ef_4444;
 pub const HEADER_H: f32 = 64.;
 pub const FOOTER_H: f32 = 40.;
 pub const DETAIL_RAIL_W: f32 = 168.;
+/// The rail's width in a window narrower than [`DETAIL_RAIL_COLLAPSE_W`],
+/// where it shows icons only.
+const DETAIL_RAIL_COMPACT_W: f32 = 56.;
+const DETAIL_RAIL_COLLAPSE_W: f32 = 900.;
+
+/// The detail rail's width in a window `viewport_w` wide.
+#[must_use]
+pub fn detail_rail_w(viewport_w: gpui::Pixels) -> f32 {
+    if f32::from(viewport_w) < DETAIL_RAIL_COLLAPSE_W {
+        DETAIL_RAIL_COMPACT_W
+    } else {
+        DETAIL_RAIL_W
+    }
+}
+
+/// The room inside a full-width panel card on a detail page capped at `width`:
+/// the window less the rail, the page inset, and the card's padding and border.
+#[must_use]
+pub fn detail_content_w(window: &gpui::Window, width: ContentWidth) -> f32 {
+    let rem = window.rem_size();
+    let px = |length: Rems| f32::from(length.to_pixels(rem));
+    let page = f32::from(window.viewport_size().width)
+        - detail_rail_w(window.viewport_size().width)
+        - 2. * px(SCREEN_PAD.rems());
+    page.min(px(width.rems())) - 2. * px(CARD_PAD.rems()) - 2.
+}
 /// Height of standalone form controls: buttons, text inputs, tabs.
 /// gpui-component's `.small()` maps to a 24 px `h_6`, which reads undersized
 /// against this 30 px control rhythm — small controls pin the height

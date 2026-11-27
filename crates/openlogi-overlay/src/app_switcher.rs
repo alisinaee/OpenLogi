@@ -5,41 +5,55 @@
 //! module only places the card. The card is drawn by
 //! [`openlogi_ui::switcher_card::canvas_card`], which the designer's preview also
 //! uses, so the two stay identical. The card is shown at the layout's size,
-//! capped at 80% of the display's usable area, and centred. A full-screen
-//! layout scales up to fill that 80% instead, in a window over the whole usable
+//! scaled down to fit the display's usable area, and centred. A full-screen
+//! layout scales up to fill that area instead, in a window over the whole usable
 //! area with a dimmed backdrop; a click on the backdrop closes a click-mode card. A hold's card closes
 //! when the agent stops sending the notice, which it does when the press ends. A
 //! click-mode card stays until a tile is clicked or its Close button is pressed;
 //! only then does it take a click target over each tile and a Close button.
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollDelta,
-    ScrollWheelEvent, SharedString, Size, StatefulInteractiveElement as _, Styled, Window,
-    WindowBackgroundAppearance, WindowHandle, div, hsla,
-    prelude::FluentBuilder as _, px, white,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, BoxShadow,
+    Context, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels,
+    Render, ScrollDelta, ScrollWheelEvent, SharedString, Size, SpringAnimation, SpringConfig,
+    StatefulInteractiveElement as _, Styled, Window, WindowBackgroundAppearance, WindowHandle, div,
+    hsla, point, prelude::FluentBuilder as _, px, svg, white,
 };
 use openlogi_core::switcher_layout::{
-    CLOSE_INSET, CLOSE_SIZE, CanvasView, FullScale, Material, Presentation, RowKind, ViewEntry,
-    ViewRow, Widget, fit, fit_fill, logical_px,
+    CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CanvasView, ClipboardSectionMode,
+    FullScale, Material, Presentation, RowKind, ViewEntry, ViewRow, Widget, fit, fit_fill,
+    logical_px,
 };
-use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::switcher_card::{canvas_card, tile_radius_scaled, widget_title_key};
+use openlogi_ipc::{Notice, NoticeKind, SwitcherClipboardAction};
+use openlogi_ui::action_icons::RING_CANCEL_ICON;
+use openlogi_ui::switcher_card::{
+    ClipboardLabels, Selected, TileFrame, canvas_card_with_clipboard, card_radius, clip_viewport,
+    clipboard_scroll, clipboard_section_layout, tile_radius_scaled, widget_own_title,
+    widget_title_key,
+};
 use openlogi_ui::switcher_palette::Palette;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
 use crate::ipc::OverlayCommand;
 use crate::platform::NoticePlacement;
+use crate::text::tr;
 
 /// How long the card takes to fade in when its window opens.
-const OPEN_FADE: Duration = Duration::from_millis(120);
+const OPEN_FADE: Duration = Duration::from_millis(140);
+
+/// Snappy spring driving the 3D z-index lift when hovering a tile.
+const TILE_HOVER_SPRING: SpringConfig = SpringConfig::new(420.0, 30.0, 1.0);
 
 /// The least time between two page steps from the wheel, so one flick of the
 /// wheel turns one page.
 const PAGE_STEP: Duration = Duration::from_millis(120);
+
+/// The most of the usable area a zoomed card may fill.
+const MAX_ZOOM_FILL: f32 = 1.0;
 
 /// Take the switcher out of the agent's notices. Returns the newest canvas on
 /// show, if any, and the other notices.
@@ -55,8 +69,9 @@ pub(crate) fn split(notices: Vec<Notice>) -> (Option<CanvasView>, Vec<Notice>) {
     (shown, rest)
 }
 
-/// The backdrop of a full-screen card.
-const BACKDROP: f32 = 0.45;
+/// The backdrop scrim of a full-screen card in dark and light themes.
+const BACKDROP_DARK: f32 = 0.50;
+const BACKDROP_LIGHT: f32 = 0.28;
 
 /// The switcher window's view: the canvas, the scale it is drawn at, the
 /// window it sits in, and the channel a click on it is sent to the agent through.
@@ -68,23 +83,58 @@ pub(crate) struct Panel {
     commands: UnboundedSender<OverlayCommand>,
     /// The tile under the pointer, by row id and slot, on a click-mode card.
     hovered: Option<(u16, u16)>,
+    /// The tile most recently unhovered, kept above resting siblings while its
+    /// lift spring settles back to rest.
+    settling: Option<(u16, u16)>,
+    /// The page tab under the pointer on a click-mode card.
+    hovered_tab: Option<u8>,
+    /// Whether the pointer is hovering the top-right Close button.
+    hovered_close: bool,
     /// When the last wheel page step was sent; see [`PAGE_STEP`].
     page_step_at: Option<Instant>,
+    /// How far each Clipboard section is scrolled, by row id, in logical px.
+    clip_scroll: BTreeMap<u16, f32>,
+    /// The clipboard labels, rebuilt when the active locale changes.
+    clipboard_labels: CachedLabels,
 }
 
 impl Render for Panel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.clipboard_labels.refresh();
         let size = window_size(&self.view, self.scale);
+        let palette = Palette::of(&self.view.appearance);
         let mut layers: Vec<AnyElement> = Vec::new();
         if self.view.interactive {
             layers.extend(self.pick_targets(cx));
-            layers.push(close_button(self.scale, &self.commands));
+            layers.push(self.close_button(&palette, cx));
         }
         let full = self.frame != size;
         let commands = self.commands.clone();
         let interactive = self.view.interactive;
         let wheel = cx.listener(|this, event: &ScrollWheelEvent, _, _| this.scroll_page(event));
         let view = self.effective_view();
+        let clipboard_page = view.clipboard_page;
+        let hovered = self.hovered;
+        let settling = self.settling;
+        let scale = self.scale;
+        let tile_z_tier = move |row_id: u16, slot: u16, selected: Selected| -> u8 {
+            if (interactive && hovered == Some((row_id, slot))) || selected == Selected::Yes {
+                2
+            } else {
+                u8::from(interactive && settling == Some((row_id, slot)))
+            }
+        };
+        let wrap_tile = move |frame: &TileFrame, tile: gpui::Div| -> AnyElement {
+            if !interactive || !frame.clickable {
+                return tile.into_any_element();
+            }
+            animate_tile_hover(frame, tile, hovered, scale)
+        };
+        let backdrop_alpha = if palette.light {
+            BACKDROP_LIGHT
+        } else {
+            BACKDROP_DARK
+        };
         div()
             .size_full()
             .when(interactive, |root| root.on_scroll_wheel(wheel))
@@ -92,7 +142,7 @@ impl Render for Panel {
             .items_center()
             .justify_center()
             .when(full, |backdrop| {
-                backdrop.bg(hsla(0.0, 0.0, 0.0, BACKDROP)).when(
+                backdrop.bg(hsla(0.0, 0.0, 0.0, backdrop_alpha)).when(
                     interactive,
                     |backdrop| {
                         backdrop.on_mouse_down(MouseButton::Left, move |_, _, _| {
@@ -110,21 +160,27 @@ impl Render for Panel {
                     .when(full && interactive, |card| {
                         card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     })
-                    .child(canvas_card(
+                    .child(canvas_card_with_clipboard(
                         view.as_ref(),
                         self.scale,
                         &row_title,
                         &widget_title,
                         &widget_note,
-                        &page_title,
+                        &|index, name| page_title(index, name, clipboard_page),
+                        &tile_z_tier,
+                        &wrap_tile,
+                        &self.clipboard_labels.labels,
                     ))
                     .children(layers),
             )
-            // A fixed id: the fade runs once per window, not on in-place updates.
+            // A fixed id: the ease-out fade runs once per window, not on in-place updates.
             .with_animation(
                 "app-switcher-open",
                 Animation::new(OPEN_FADE),
-                Styled::opacity,
+                |root, delta| {
+                    let eased = 1.0 - (1.0 - delta).powi(2);
+                    root.opacity(eased)
+                },
             )
     }
 }
@@ -133,14 +189,65 @@ impl Panel {
     /// The view drawn by [`canvas_card`]: in click mode, pointer hover drives
     /// the card's tile selection so the hovered tile renders as selected.
     fn effective_view(&self) -> Cow<'_, CanvasView> {
-        if self.view.interactive && self.hovered.is_some() {
-            Cow::Owned(CanvasView {
-                cursor: self.hovered,
-                ..self.view.clone()
-            })
-        } else {
-            Cow::Borrowed(&self.view)
+        let hover = self.view.interactive && (self.hovered.is_some() || self.hovered_tab.is_some());
+        let scrolled = self.clip_scroll.values().any(|px| *px > 0.0);
+        if !hover && !scrolled {
+            return Cow::Borrowed(&self.view);
         }
+        let mut view = self.view.clone();
+        if hover {
+            view.cursor = self.hovered;
+            view.tab_cursor = self.hovered_tab;
+        }
+        for row in &mut view.rows {
+            let (skip, shift) = self.clip_position(row);
+            if let Some(clip) = row.clipboard.as_mut()
+                && (skip > 0 || shift > 0)
+            {
+                let skip = usize::try_from(skip)
+                    .unwrap_or(usize::MAX)
+                    .min(clip.items.len());
+                clip.items.drain(..skip);
+                clip.offset = u32::try_from(skip).unwrap_or(u32::MAX);
+                clip.shift = shift;
+            }
+        }
+        Cow::Owned(view)
+    }
+
+    /// Where the Clipboard section `row` (as the agent sent it) is scrolled
+    /// to: the items scrolled past, and the px of the next row out of view.
+    fn clip_position(&self, row: &ViewRow) -> (u32, u32) {
+        let Some(at) = self.clip_scroll.get(&row.id) else {
+            return (0, 0);
+        };
+        let scroll = clipboard_scroll(row);
+        let at = at.clamp(0.0, scroll.max);
+        let steps = (at / scroll.step).floor();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "non-negative and bounded by the history's height"
+        )]
+        let (steps, shift) = (steps as u32, (at - steps * scroll.step).round() as u32);
+        (steps * scroll.per, shift)
+    }
+
+    /// A wheel or trackpad turn over the Clipboard section `row_id` scrolls
+    /// it by the pixel, momentum included.
+    fn scroll_clipboard(&mut self, row_id: u16, event: &ScrollWheelEvent) {
+        /// What one notch of a line-based mouse wheel moves, in logical px.
+        const LINE_PX: f32 = 36.0;
+        let Some(row) = self.view.rows.iter().find(|row| row.id == row_id) else {
+            return;
+        };
+        let turn = match event.delta {
+            ScrollDelta::Pixels(delta) => f32::from(delta.y) / self.scale.max(0.1),
+            ScrollDelta::Lines(delta) => delta.y * LINE_PX,
+        };
+        let max = clipboard_scroll(row).max;
+        let at = self.clip_scroll.entry(row_id).or_insert(0.0);
+        *at = (*at - turn).clamp(0.0, max);
     }
 
     /// Update the panel in place for `next`, clearing a hover target that no
@@ -153,6 +260,28 @@ impl Panel {
                 .is_some_and(|(row_id, slot)| !tile_is_clickable(&next, row_id, slot))
         {
             self.hovered = None;
+        }
+        if self.view.page != next.page
+            || !next.interactive
+            || self
+                .settling
+                .is_some_and(|(row_id, slot)| !tile_is_clickable(&next, row_id, slot))
+        {
+            self.settling = None;
+        }
+        // Turning a page keeps the pointer on the tab it clicked.
+        if !next.interactive
+            || self
+                .hovered_tab
+                .is_some_and(|tab| usize::from(tab) >= next.tabs.len())
+        {
+            self.hovered_tab = None;
+        }
+        if !next.interactive {
+            self.hovered_close = false;
+        }
+        if self.view.page != next.page {
+            self.clip_scroll.clear();
         }
         self.view = next;
         self.scale = scale;
@@ -193,6 +322,153 @@ impl Panel {
         let _ = self.commands.send(OverlayCommand::SwitcherPage { page });
     }
 
+    /// The click targets of a Clipboard section's view controls.
+    fn clipboard_header_targets(
+        &self,
+        row: &ViewRow,
+        clip_layout: &openlogi_ui::switcher_card::ClipboardSectionLayout,
+    ) -> Vec<AnyElement> {
+        let (Some(header), Some(clip)) = (clip_layout.header, row.clipboard.as_ref()) else {
+            return Vec::new();
+        };
+        let page = self.view.page;
+        let view = |mode, pinned_only| SwitcherClipboardAction::SetView {
+            page,
+            row: row.id,
+            mode,
+            pinned_only,
+        };
+        let list = view(ClipboardSectionMode::List, clip.pinned_only);
+        let grid = view(ClipboardSectionMode::Grid, clip.pinned_only);
+        let pinned = view(clip.mode, !clip.pinned_only);
+        [
+            ("switcher-clip-list", header.list, list),
+            ("switcher-clip-grid", header.grid, grid),
+            ("switcher-clip-pinned", header.pinned, pinned),
+            (
+                "switcher-clip-panel",
+                header.open_panel,
+                SwitcherClipboardAction::OpenPanel,
+            ),
+        ]
+        .into_iter()
+        .map(|(id, rect, action)| {
+            clip_target((id, u32::from(row.id)), rect, self.scale)
+                .on_mouse_down(MouseButton::Left, clip_send(self.commands.clone(), action))
+                .into_any_element()
+        })
+        .collect()
+    }
+
+    /// The click targets of one Clipboard section: its view controls, each
+    /// item, and each item's pin, delete and paste buttons.
+    fn clipboard_targets(
+        &self,
+        row: &ViewRow,
+        clip_layout: openlogi_ui::switcher_card::ClipboardSectionLayout,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let scale = self.scale;
+        let send = |action| clip_send(self.commands.clone(), action);
+        let row_key = u32::from(row.id);
+        let row_id = row.id;
+        let mut targets = Vec::new();
+        // The wheel over the section scrolls it instead of turning the page.
+        let body = row.body;
+        let at = |v: u32| px(logical_px(v) * scale);
+        targets.push(
+            div()
+                .id(("switcher-clip-body", row_key))
+                .absolute()
+                .left(at(body.x))
+                .top(at(body.y))
+                .w(at(body.w))
+                .h(at(body.h))
+                .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.scroll_clipboard(row_id, event);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        if let Some(more) = clip_layout.more_btn {
+            let page = self.view.page;
+            targets.push(
+                clip_target(("switcher-clip-more", row_key), more, scale)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        send(SwitcherClipboardAction::ShowMore { page }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        targets.extend(self.clipboard_header_targets(row, &clip_layout));
+        if let Some(btn) = clip_layout.open_panel_btn {
+            targets.push(
+                clip_target(("switcher-clip-open", row_key), btn, scale)
+                    .on_mouse_down(MouseButton::Left, send(SwitcherClipboardAction::OpenPanel))
+                    .into_any_element(),
+            );
+        }
+        // The items scroll: their targets sit in the same clipped viewport,
+        // shifted by the same px, as the items drawn under them.
+        let area = clip_layout.items_area;
+        let shift = row.clipboard.as_ref().map_or(0, |clip| clip.shift);
+        let mut item_targets = Vec::new();
+        for item in clip_layout.items {
+            let id = item.id;
+            // By item, not by position: a target keeps its hover state while
+            // the list scrolls under the pointer.
+            let base_id = u32::try_from(id & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+            let targets = &mut item_targets;
+            let commands_copy = self.commands.clone();
+            let commands_paste = self.commands.clone();
+            targets.push(
+                clip_target(("switcher-clip-card", base_id), item.card, scale)
+                    .rounded(px((10.0 * scale).max(3.0)))
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        cx.stop_propagation();
+                        let plain = event.modifiers.alt;
+                        let _ = commands_copy.send(OverlayCommand::SwitcherClipboard(
+                            SwitcherClipboardAction::Copy { id, plain },
+                        ));
+                    })
+                    .into_any_element(),
+            );
+            for (name, rect, action) in [
+                (
+                    "switcher-clip-pin",
+                    item.pin_btn,
+                    SwitcherClipboardAction::TogglePin { id },
+                ),
+                (
+                    "switcher-clip-delete",
+                    item.delete_btn,
+                    SwitcherClipboardAction::Delete { id },
+                ),
+            ] {
+                targets.push(
+                    clip_target((name, base_id), rect, scale)
+                        .on_mouse_down(MouseButton::Left, send(action))
+                        .into_any_element(),
+                );
+            }
+            targets.push(
+                clip_target(("switcher-clip-paste", base_id), item.paste_btn, scale)
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        cx.stop_propagation();
+                        let plain = event.modifiers.alt;
+                        let _ = commands_paste.send(OverlayCommand::SwitcherClipboard(
+                            SwitcherClipboardAction::Paste { id, plain },
+                        ));
+                    })
+                    .into_any_element(),
+            );
+        }
+        targets.push(clip_viewport(area, shift, scale, item_targets));
+        targets
+    }
+
     /// One transparent click target over each clickable tile and page tab,
     /// tracking hover and sending clicks to the agent.
     fn pick_targets(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -214,13 +490,32 @@ impl Panel {
                     .w(at(rect.w))
                     .h(at(rect.h))
                     .cursor_pointer()
+                    .on_hover(cx.listener(move |this, hovered, _, cx| {
+                        let next = match (*hovered, this.hovered_tab) {
+                            (true, _) => Some(page),
+                            (false, Some(tab)) if tab == page => None,
+                            (false, other) => other,
+                        };
+                        if next != this.hovered_tab {
+                            this.hovered_tab = next;
+                            cx.notify();
+                        }
+                    }))
                     .on_mouse_down(MouseButton::Left, move |_, _, _| {
                         let _ = commands.send(OverlayCommand::SwitcherPage { page });
                     })
                     .into_any_element(),
             );
         }
+        let scrolled = self.effective_view();
         for row in &self.view.rows {
+            if row.kind == RowKind::Clipboard {
+                let shown = scrolled.rows.iter().find(|r| r.id == row.id).unwrap_or(row);
+                if let Some(clip_layout) = clipboard_section_layout(shown) {
+                    targets.extend(self.clipboard_targets(shown, clip_layout, cx));
+                }
+                continue;
+            }
             for (index, tile) in row.tiles.iter().enumerate() {
                 if !is_clickable(&tile.entry) {
                     continue;
@@ -247,9 +542,13 @@ impl Panel {
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             if *hovered && this.hovered != Some(key) {
+                                if let Some(prev) = this.hovered {
+                                    this.settling = Some(prev);
+                                }
                                 this.hovered = Some(key);
                                 cx.notify();
                             } else if !*hovered && this.hovered == Some(key) {
+                                this.settling = Some(key);
                                 this.hovered = None;
                                 cx.notify();
                             }
@@ -266,22 +565,142 @@ impl Panel {
         }
         targets
     }
+    /// The Close button of a click-mode card, in its top-right corner.
+    fn close_button(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let commands = self.commands.clone();
+        let scale = self.scale;
+        let rect = self.view.close_rect();
+        let icon_px = (14.0 * scale).max(7.0);
+        let hovered = self.hovered_close;
+        let bg = if hovered {
+            palette.alert
+        } else {
+            palette.tab_active
+        };
+        let border = if hovered {
+            palette.alert
+        } else {
+            palette.tile_border
+        };
+        let icon_color = if hovered { white() } else { palette.text };
+        div()
+            .id("switcher-close-button")
+            .absolute()
+            .left(px(logical_px(rect.x) * scale))
+            .top(px(logical_px(rect.y) * scale))
+            .size(px(logical_px(rect.w) * scale))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .cursor_pointer()
+            .on_hover(cx.listener(|this, is_hovered, _, cx| {
+                if this.hovered_close != *is_hovered {
+                    this.hovered_close = *is_hovered;
+                    cx.notify();
+                }
+            }))
+            .child(
+                svg()
+                    .path(RING_CANCEL_ICON)
+                    .size(px(icon_px))
+                    .text_color(icon_color),
+            )
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                let _ = commands.send(OverlayCommand::CloseSwitcher);
+            })
+            .into_any_element()
+    }
+}
+
+/// Spring-animate a clickable tile's 3D z-index lift on pointer hover: slight
+/// centered expansion, upward elevation, and a layered depth shadow.
+fn animate_tile_hover(
+    frame: &TileFrame,
+    tile: gpui::Div,
+    hovered: Option<(u16, u16)>,
+    scale: f32,
+) -> AnyElement {
+    let key = (frame.row_id, frame.slot);
+    let target = if hovered == Some(key) { 1.0 } else { 0.0 };
+    let id = (
+        "switcher-tile-lift",
+        (u32::from(frame.row_id) << 16) | u32::from(frame.slot),
+    );
+    let base_x = frame.x;
+    let base_y = frame.y;
+    let base_w = frame.w;
+    let base_h = frame.h;
+    let corner = frame.corner;
+    let shadow_color = frame.shadow;
+    let glow_color = frame.glow;
+    let expand = (base_w.min(base_h) * 0.05).clamp(2.0 * scale, 5.0 * scale);
+    let lift_y = 3.5 * scale;
+    tile.with_spring(
+        id,
+        SpringAnimation::new(TILE_HOVER_SPRING).to(target),
+        move |el, progress| {
+            let p = progress.clamp(0.0, 1.25);
+            if p <= 0.001 {
+                return el;
+            }
+            let dw = expand * p;
+            let dh = expand * p;
+            let mut el = el
+                .left(px(base_x - dw * 0.5))
+                .top(px(base_y - dh * 0.5 - lift_y * p))
+                .w(px(base_w + dw))
+                .h(px(base_h + dh))
+                .rounded(corner);
+            let shadow_p = p.clamp(0.0, 1.0);
+            if shadow_p > 0.01 {
+                el = el.shadow(vec![
+                    BoxShadow {
+                        color: Hsla {
+                            a: (shadow_color.a * 0.55 * shadow_p).clamp(0.0, 1.0),
+                            ..shadow_color
+                        },
+                        offset: point(px(0.0), px((5.0 * scale * shadow_p).max(0.5))),
+                        blur_radius: px((10.0 * scale * shadow_p).max(1.0)),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    },
+                    BoxShadow {
+                        color: Hsla {
+                            a: (shadow_color.a * 0.45 * shadow_p).clamp(0.0, 1.0),
+                            ..shadow_color
+                        },
+                        offset: point(px(0.0), px((12.0 * scale * shadow_p).max(1.0))),
+                        blur_radius: px((24.0 * scale * shadow_p).max(2.0)),
+                        spread_radius: px((1.0 * scale * shadow_p).max(0.0)),
+                        inset: false,
+                    },
+                    BoxShadow {
+                        color: Hsla {
+                            a: (glow_color.a * shadow_p).clamp(0.0, 1.0),
+                            ..glow_color
+                        },
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px((14.0 * scale * shadow_p).max(2.0)),
+                        spread_radius: px(0.5 * shadow_p),
+                        inset: false,
+                    },
+                ]);
+            }
+            el
+        },
+    )
+    .into_any_element()
 }
 
 /// Whether clicking `entry` does anything in click mode.
 fn is_clickable(entry: &ViewEntry) -> bool {
     match entry {
         ViewEntry::EmptySlot => false,
-        ViewEntry::Widget(view) => match &view.widget {
-            Widget::NowPlaying | Widget::KeyboardLayout => true,
-            Widget::Script(script) => !script.on_choose.is_empty(),
-            Widget::Clock(_)
-            | Widget::Cpu
-            | Widget::Memory
-            | Widget::Storage
-            | Widget::Network
-            | Widget::DeviceBattery => false,
-        },
+        ViewEntry::Widget(view) => view.widget.is_clickable(),
         ViewEntry::Window(_) | ViewEntry::App(_) | ViewEntry::Action(_) => true,
     }
 }
@@ -295,29 +714,6 @@ fn tile_is_clickable(view: &CanvasView, row_id: u16, slot: u16) -> bool {
         .is_some_and(|tile| is_clickable(&tile.entry))
 }
 
-/// The Close button of a click-mode card, in its top-right corner.
-fn close_button(scale: f32, commands: &UnboundedSender<OverlayCommand>) -> AnyElement {
-    let commands = commands.clone();
-    div()
-        .absolute()
-        .top(px(logical_px(CLOSE_INSET) * scale))
-        .right(px(logical_px(CLOSE_INSET) * scale))
-        .size(px(logical_px(CLOSE_SIZE) * scale))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(hsla(0.0, 0.0, 0.0, 0.35))
-        .text_size(px((13.0 * scale).max(6.0)))
-        .text_color(white())
-        .cursor_pointer()
-        .child("✕")
-        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-            let _ = commands.send(OverlayCommand::CloseSwitcher);
-        })
-        .into_any_element()
-}
-
 /// The title of a row, in the overlay's language: the built-in rows are
 /// translated, and a list shows the name the user gave it.
 fn row_title(row: &ViewRow) -> SharedString {
@@ -325,16 +721,96 @@ fn row_title(row: &ViewRow) -> SharedString {
         RowKind::Windows => "app_switcher.windows",
         RowKind::Recent => "app_switcher.recent",
         RowKind::MostUsed => "app_switcher.most_used",
+        // The clipboard page names its two sections.
+        RowKind::Clipboard => match row.id {
+            _ if row.name.is_empty() => "app_switcher.clipboard",
+            CLIPBOARD_PAGE_PINNED_ROW => "app_switcher.pinned",
+            CLIPBOARD_PAGE_HISTORY_ROW => "app_switcher.clipboard_history",
+            _ => "app_switcher.clipboard",
+        },
         RowKind::List => return SharedString::from(row.name.clone()),
     };
-    SharedString::from(rust_i18n::t!(key).into_owned())
+    tr(key)
+}
+
+/// A transparent, hover-lit click target over `rect` of a Clipboard section.
+fn clip_target(
+    id: (&'static str, u32),
+    rect: openlogi_core::switcher_layout::Rect,
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let at = |v: u32| px(logical_px(v) * scale);
+    let hover_bg = gpui::Hsla { a: 0.07, ..white() };
+    div()
+        .id(id)
+        .absolute()
+        .left(at(rect.x))
+        .top(at(rect.y))
+        .w(at(rect.w))
+        .h(at(rect.h))
+        .rounded(px((7.0 * scale).max(2.5)))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+}
+
+/// A mouse-down handler that sends `action` to the agent.
+fn clip_send(
+    commands: UnboundedSender<OverlayCommand>,
+    action: SwitcherClipboardAction,
+) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| {
+        cx.stop_propagation();
+        let _ = commands.send(OverlayCommand::SwitcherClipboard(action));
+    }
+}
+
+/// The clipboard labels, built for the locale they were translated into.
+struct CachedLabels {
+    locale: String,
+    labels: ClipboardLabels,
+}
+
+impl CachedLabels {
+    fn current() -> Self {
+        Self {
+            locale: rust_i18n::locale().to_string(),
+            labels: clipboard_labels(),
+        }
+    }
+
+    /// Rebuilds the labels when the overlay has switched locale since they were built.
+    fn refresh(&mut self) {
+        let stale = self.locale != *rust_i18n::locale();
+        if stale {
+            *self = Self::current();
+        }
+    }
+}
+
+/// The clipboard labels in the active locale.
+fn clipboard_labels() -> ClipboardLabels {
+    ClipboardLabels {
+        paste: tr("app_switcher.clipboard_paste"),
+        disabled: tr("app_switcher.clipboard_disabled"),
+        empty: tr("app_switcher.clipboard_empty"),
+        open_panel: tr("app_switcher.clipboard_open_panel"),
+        image: tr("app_switcher.clipboard_image"),
+        empty_pinned: tr("app_switcher.clipboard_empty_pinned"),
+        paused: tr("app_switcher.clipboard_paused"),
+        items: tr("app_switcher.clipboard_items"),
+        range: tr("app_switcher.clipboard_range"),
+        show_more: tr("app_switcher.clipboard_show_more"),
+        search_all: tr("app_switcher.clipboard_search_all"),
+    }
 }
 
 /// The text of a page tab: the first page has no name of its own and shows
 /// "Main" in the overlay's language.
-fn page_title(index: usize, name: &str) -> SharedString {
+fn page_title(index: usize, name: &str, clipboard_page: Option<u8>) -> SharedString {
     if index == 0 && name.is_empty() {
-        SharedString::from(rust_i18n::t!("app_switcher.page_main").into_owned())
+        tr("app_switcher.page_main")
+    } else if clipboard_page.is_some_and(|page| usize::from(page) == index) {
+        tr("app_switcher.clipboard")
     } else {
         SharedString::from(name.to_owned())
     }
@@ -346,18 +822,15 @@ fn widget_note(widget: &Widget) -> SharedString {
         Widget::NowPlaying => "app_switcher.nothing_playing",
         _ => "app_switcher.unavailable",
     };
-    SharedString::from(rust_i18n::t!(key).into_owned())
+    tr(key)
 }
 
 /// The title of a widget tile in the overlay's language; a script widget
 /// shows its own.
 fn widget_title(widget: &Widget) -> SharedString {
     match widget_title_key(widget) {
-        Some(key) => SharedString::from(rust_i18n::t!(key).into_owned()),
-        None => match widget {
-            Widget::Script(script) => SharedString::from(script.title.clone()),
-            _ => SharedString::default(),
-        },
+        Some(key) => tr(key),
+        None => SharedString::from(widget_own_title(widget).to_owned()),
     }
 }
 
@@ -377,8 +850,8 @@ fn window_size(view: &CanvasView, scale: f32) -> Size<Pixels> {
 }
 
 /// The scale `view` is drawn at on this display and the window it sits in. A
-/// card is the layout's own size, capped at 80% of the usable area; a full-screen
-/// card is scaled to fill that 80% and sits in a window over the whole usable
+/// card is the layout's own size, scaled down only to fit the usable area; a
+/// full-screen card can be scaled up to fill it and sits in a window over the whole usable
 /// area. Without a known display both fall back to the layout's own size.
 fn frame_for(cx: &App, view: &CanvasView) -> (f32, Size<Pixels>) {
     let Some(usable) = crate::platform::cursor_usable(cx) else {
@@ -393,9 +866,14 @@ fn frame_in(view: &CanvasView, usable: Size<Pixels>) -> (f32, Size<Pixels>) {
         f32::from(usable.width).max(1.0),
         f32::from(usable.height).max(1.0),
     );
+    // The user's zoom, kept within the usable area.
+    let largest = (usable_w / logical_px(view.w).max(1.0))
+        .min(usable_h / logical_px(view.h).max(1.0))
+        * MAX_ZOOM_FILL;
+    let zoomed = |scale: f32| (scale * f32::from(view.window_scale) / 100.0).min(largest);
     match view.presentation {
         Presentation::Card => {
-            let scale = fit(view.w, view.h, usable_w, usable_h).scale;
+            let scale = zoomed(fit(view.w, view.h, usable_w, usable_h).scale);
             (scale, window_size(view, scale))
         }
         Presentation::FullScreen => {
@@ -404,7 +882,7 @@ fn frame_in(view: &CanvasView, usable: Size<Pixels>) -> (f32, Size<Pixels>) {
                 // Never larger than the layout's own size; `fit` caps at 1.
                 FullScale::Natural => fit(view.w, view.h, usable_w, usable_h).scale,
             };
-            (scale, usable)
+            (zoomed(scale), usable)
         }
     }
 }
@@ -420,6 +898,24 @@ fn window_background(view: &CanvasView) -> WindowBackgroundAppearance {
         }
         _ => WindowBackgroundAppearance::Transparent,
     }
+}
+
+/// Put the system's glass behind the card of `view`, or take it away when the
+/// material is another one.
+fn apply_glass(window: &gpui::Window, view: &CanvasView, scale: f32, frame: Size<Pixels>) {
+    let glass = (view.appearance.material == Material::LiquidGlass).then(|| {
+        let card = window_size(view, scale);
+        let palette = Palette::of(&view.appearance);
+        crate::platform::Glass {
+            x: (f32::from(frame.width) - f32::from(card.width)) / 2.0,
+            y: (f32::from(frame.height) - f32::from(card.height)) / 2.0,
+            w: f32::from(card.width),
+            h: f32::from(card.height),
+            radius: card_radius(scale, palette.radius_scale),
+            light: palette.light,
+        }
+    });
+    crate::platform::set_glass(window, glass);
 }
 
 /// Show `shown`, or close the switcher when it is `None` or holds neither
@@ -459,6 +955,7 @@ pub(crate) fn present(
                     if !same_window {
                         return false;
                     }
+                    apply_glass(window, &next, scale, wanted);
                     panel.apply_view(next, scale, wanted);
                     cx.notify();
                     true
@@ -501,7 +998,12 @@ pub(crate) fn present(
                 frame: wanted,
                 commands: commands.clone(),
                 hovered: None,
+                settling: None,
+                hovered_tab: None,
+                hovered_close: false,
                 page_step_at: None,
+                clip_scroll: BTreeMap::new(),
+                clipboard_labels: CachedLabels::current(),
             })
         })
     });
@@ -510,6 +1012,7 @@ pub(crate) fn present(
     };
     let placed = handle
         .update(cx, |_, window, cx| {
+            apply_glass(window, &view, scale, wanted);
             #[cfg(target_os = "windows")]
             let shown = placement.show(window).map(|()| window.bounds_changed(cx));
             #[cfg(not(target_os = "windows"))]
@@ -585,12 +1088,15 @@ mod tests {
     fn a_card_is_its_layout_size_when_the_screen_has_room() {
         let view = sample_view(Presentation::Card);
         let (scale, size) = frame_in(&view, Size::new(px(4000.0), px(3000.0)));
-        assert!((scale - 1.0).abs() < f32::EPSILON, "a small layout is not enlarged");
+        assert!(
+            (scale - 1.0).abs() < f32::EPSILON,
+            "a small layout is not enlarged"
+        );
         assert_eq!(size, window_size(&view, 1.0));
     }
 
     #[test]
-    fn a_card_is_capped_at_eighty_percent_of_the_usable_area() {
+    fn a_card_never_exceeds_the_usable_area() {
         let view = sample_view(Presentation::Card);
         let usable = Size::new(px(200.0), px(200.0));
         let (_, size) = frame_in(&view, usable);
@@ -616,7 +1122,12 @@ mod tests {
             },
             commands,
             hovered: None,
+            settling: None,
+            hovered_tab: None,
+            hovered_close: false,
             page_step_at: None,
+            clip_scroll: BTreeMap::new(),
+            clipboard_labels: CachedLabels::current(),
         }
     }
 
@@ -691,18 +1202,19 @@ mod tests {
     fn the_close_button_scales_with_the_card(cx: &mut TestAppContext) {
         let view = sample_view(Presentation::Card);
         let scale = 0.5;
-        let width = logical_px(view.w) * scale;
+        let close = view.close_rect();
+        let centre = point(
+            px(logical_px(close.x) + logical_px(close.w) / 2.0),
+            px(logical_px(close.y) + logical_px(close.h) / 2.0),
+        );
         let (window, mut sent) = open_scaled(cx, view, scale);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
-        // At 0.5x scale the button sits 5 px in from the corner and is 13 px wide,
-        // so its centre is 11.5 px from the top-right corner (outside the unscaled 23 px spot).
-        click(&mut cx, point(px(width - 23.0), px(23.0)));
+        click(&mut cx, centre);
         assert!(
             sent.try_recv().is_err(),
             "unscaled close offset misses at 0.5x scale"
         );
-        let offset = (logical_px(CLOSE_INSET) + logical_px(CLOSE_SIZE) / 2.0) * scale;
-        click(&mut cx, point(px(width - offset), px(offset)));
+        click(&mut cx, point(centre.x * scale, centre.y * scale));
         assert!(matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)));
     }
 
@@ -925,13 +1437,16 @@ mod tests {
             .expect("panel is readable");
         assert_eq!(effective, Some((row_id, 0)));
 
-        // Moving away clears hovered and restores the underlying cursor.
+        // Moving away clears hovered and remembers the tile while it settles.
         cx.simulate_mouse_move(point(px(0.0), px(0.0)), None, Modifiers::default());
         cx.run_until_parked();
-        let effective = window
-            .read_with(&cx, |panel, _| panel.effective_view().cursor)
+        let (effective, settling) = window
+            .read_with(&cx, |panel, _| {
+                (panel.effective_view().cursor, panel.settling)
+            })
             .expect("panel is readable");
         assert_eq!(effective, None);
+        assert_eq!(settling, Some((row_id, 0)));
     }
 
     #[test]
@@ -940,7 +1455,10 @@ mod tests {
         view.full_scale = FullScale::Natural;
         let usable = Size::new(px(4000.0), px(3000.0));
         let (scale, frame) = frame_in(&view, usable);
-        assert!(scale <= 1.0 + f32::EPSILON, "natural keeps its own size at most");
+        assert!(
+            scale <= 1.0 + f32::EPSILON,
+            "natural keeps its own size at most"
+        );
         assert_eq!(frame, usable, "the window still covers the screen");
     }
 
@@ -948,14 +1466,26 @@ mod tests {
     fn the_window_background_follows_the_material_and_presentation() {
         let mut view = sample_view(Presentation::Card);
         view.appearance.material = Material::Solid;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        assert_eq!(
+            window_background(&view),
+            WindowBackgroundAppearance::Transparent
+        );
         view.appearance.material = Material::Translucent;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        assert_eq!(
+            window_background(&view),
+            WindowBackgroundAppearance::Transparent
+        );
         view.appearance.material = Material::Frosted;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        assert_eq!(
+            window_background(&view),
+            WindowBackgroundAppearance::Transparent
+        );
         view.presentation = Presentation::FullScreen;
         view.appearance.material = Material::Solid;
-        assert_eq!(window_background(&view), WindowBackgroundAppearance::Transparent);
+        assert_eq!(
+            window_background(&view),
+            WindowBackgroundAppearance::Transparent
+        );
         view.appearance.material = Material::Frosted;
         let frosted_full = window_background(&view);
         let expected = if cfg!(target_os = "macos") {
@@ -967,9 +1497,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn dismiss_interactive_closes_click_mode_cards_and_leaves_hold_cards(
-        cx: &mut TestAppContext,
-    ) {
+    fn dismiss_interactive_closes_click_mode_cards_and_leaves_hold_cards(cx: &mut TestAppContext) {
         let (commands, mut sent) = mpsc::unbounded_channel();
         let mut hold_view = sample_view(Presentation::Card);
         hold_view.interactive = false;
@@ -984,7 +1512,7 @@ mod tests {
             1,
             "a hold-mode card is not dismissed by click-away"
         );
-        assert!(sent.try_recv().is_err());
+        sent.try_recv().unwrap_err();
 
         let click_view = sample_view(Presentation::Card);
         cx.update(|cx| present(cx, Some(click_view), &commands));

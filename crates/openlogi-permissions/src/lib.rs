@@ -48,7 +48,7 @@ pub enum PermissionStatus {
 }
 
 /// A privacy permission with a platform action (deep-link or install guide).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Permission {
     /// macOS: Accessibility (event tap for button remapping).
     Accessibility,
@@ -61,6 +61,11 @@ pub enum Permission {
     /// macOS: Camera (AVFoundation) authorization for the webcam preview.
     #[cfg(target_os = "macos")]
     Camera,
+    /// macOS: Full Disk Access, which lets the agent read another app's data
+    /// (an existing Maccy history to import). macOS never prompts a
+    /// background agent for it and reports no status, so it is only guided.
+    #[cfg(target_os = "macos")]
+    FullDiskAccess,
 }
 
 #[cfg(target_os = "macos")]

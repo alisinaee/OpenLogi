@@ -47,7 +47,7 @@ pub(crate) fn detail(
 ) -> gpui::Div {
     visual_container()
         .flex_1()
-        .min_w(px(440.))
+        .min_w(px(400.))
         .h(px(520.))
         .rounded(pal.card_radius)
         .border_1()
@@ -70,6 +70,7 @@ fn product_image(asset: &ResolvedAsset, width: f32, height: f32, online: bool) -
         .items_center()
         .justify_center()
         .w(px(width))
+        .max_w_full()
         .h(px(height))
         .overflow_hidden()
         .opacity(image_opacity)

@@ -96,9 +96,14 @@ const CALLOUT_BAND_H: f32 = 84.;
 /// padding, footer) — the viewport height minus this and the callout band is
 /// what the render may occupy before it scales down to fit.
 const KEYS_VERTICAL_RESERVE: f32 = 224.;
-/// Horizontal chrome around the Keys tab body: the device rail and the tab's
-/// padding.
-const KEYS_HORIZONTAL_RESERVE: f32 = crate::ui::theme::DETAIL_RAIL_W + 48.;
+/// The tab's horizontal padding around the Keys body.
+const KEYS_HORIZONTAL_PAD: f32 = 48.;
+
+/// Horizontal chrome around the Keys tab body in a window `viewport_w` wide:
+/// the device rail and the tab's padding.
+fn keys_horizontal_reserve(viewport_w: f32) -> f32 {
+    crate::ui::theme::detail_rail_w(gpui::px(viewport_w)) + KEYS_HORIZONTAL_PAD
+}
 /// Floor on the render height so a tiny window still shows a usable model.
 const KEYBOARD_MIN_IMG_H: f32 = 160.;
 /// A callout carries one icon: a key pitch holds no readable name.
@@ -471,13 +476,14 @@ fn binding_line(
 /// column always fits beside it in the Keys tab, and shrinks further to keep
 /// the inspector beside it in a narrower window. Below
 /// [`KEYBOARD_MIN_BESIDE_W`] the inspector wraps under the board instead,
-/// which then keeps its full width.
+/// which then takes the whole row, up to its full width.
 fn keyboard_max_width(viewport_w: f32, side_bands_w: f32) -> f32 {
-    let beside = (viewport_w - KEYS_HORIZONTAL_RESERVE - INSPECTOR_W).min(KEYBOARD_W);
+    let room = viewport_w - keys_horizontal_reserve(viewport_w);
+    let beside = (room - INSPECTOR_W).min(KEYBOARD_W);
     let pane_w = if beside >= KEYBOARD_MIN_BESIDE_W {
         beside
     } else {
-        KEYBOARD_W
+        room.min(KEYBOARD_W)
     };
     pane_w - side_bands_w
 }

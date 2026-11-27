@@ -492,8 +492,24 @@ impl AppView {
         }))
     }
 
-    fn accessibility_gate(cx: &mut Context<Self>) -> impl IntoElement {
+    fn accessibility_gate(accessibility_granted: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = theme::palette(cx);
+        let (title, description) = if accessibility_granted {
+            (
+                tr!("permissions.input_monitoring_permission_required"),
+                tr!("permissions.input_monitoring_permission_description"),
+            )
+        } else {
+            (
+                tr!("permissions.accessibility_permission_required"),
+                tr!("permissions.accessibility_permission_description"),
+            )
+        };
+        let instructions = if cfg!(target_os = "macos") {
+            tr!("permissions.helper_instructions")
+        } else {
+            tr!("permissions.accessibility_agent_instructions")
+        };
         v_flex()
             .size_full()
             .bg(pal.page)
@@ -507,24 +523,20 @@ impl AppView {
                     .size_8()
                     .text_color(rgb(theme::STATUS_CONNECTING)),
             )
+            .child(div().text_title().child(title))
             .child(
                 div()
-                    .text_title()
-                    .child(tr!("permissions.accessibility_permission_required")),
+                    .max_w(ContentWidth::Narrow.rems())
+                    .text_body()
+                    .text_color(pal.text_muted)
+                    .child(description),
             )
             .child(
                 div()
                     .max_w(ContentWidth::Narrow.rems())
                     .text_body()
                     .text_color(pal.text_muted)
-                    .child(tr!("permissions.accessibility_permission_description")),
-            )
-            .child(
-                div()
-                    .max_w(ContentWidth::Narrow.rems())
-                    .text_body()
-                    .text_color(pal.text_muted)
-                    .child(tr!("permissions.accessibility_agent_instructions")),
+                    .child(instructions),
             )
             .child(
                 Button::new("open-accessibility")
@@ -557,6 +569,23 @@ impl AppView {
 }
 
 fn request_accessibility(cx: &mut App) {
+    // macOS: the pane with the app to drop into it, for whichever grant is missing.
+    #[cfg(target_os = "macos")]
+    {
+        use crate::windows::permission_helper::{first_missing, guide};
+        let missing = AppState::try_global(cx)
+            .map(|state| state.read(cx))
+            .and_then(AppState::agent_status)
+            .and_then(first_missing)
+            .unwrap_or(openlogi_permissions::Permission::Accessibility);
+        guide(missing, cx);
+    }
+    #[cfg(not(target_os = "macos"))]
+    open_accessibility(cx);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_accessibility(cx: &mut App) {
     use openlogi_permissions::{self as permissions, Permission};
     // Ask the *agent* to fire the prompt (it owns the hook, so the system dialog
     // must name and authorize openlogi-agent — prompting in the GUI would grant
@@ -681,9 +710,15 @@ impl AppView {
         };
 
         let granted = status.accessibility_granted;
-        if !granted && !self.accessibility_dismissed {
+        #[cfg(target_os = "macos")]
+        let missing = crate::windows::permission_helper::first_missing(&status).is_some();
+        #[cfg(not(target_os = "macos"))]
+        let missing = !granted;
+        if missing && !self.accessibility_dismissed {
             window.set_window_title("OpenLogi");
-            return root.child(Self::accessibility_gate(cx)).into_any_element();
+            return root
+                .child(Self::accessibility_gate(granted, cx))
+                .into_any_element();
         }
 
         let has_device = AppState::try_global(cx)
@@ -758,6 +793,7 @@ impl AppView {
                     &self.app_catalog,
                     &tabs,
                     active,
+                    window,
                     cx,
                 )
                 .into_any_element(),

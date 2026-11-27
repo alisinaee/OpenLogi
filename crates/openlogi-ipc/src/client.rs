@@ -33,8 +33,9 @@ use tarpc::client::{self, RpcError};
 use tarpc::context::{self, Context};
 
 use crate::{
-    AgentClient, BacklightObservation, ClientKind, Generation, LockKeyObservation,
-    NoticeObservation, OBSERVE_HOLD, Observation, PROTOCOL_VERSION, RingObservation, transport,
+    AgentClient, BacklightObservation, ClientKind, ClipboardObservation, Generation,
+    LockKeyObservation, NoticeObservation, OBSERVE_HOLD, Observation, PROTOCOL_VERSION,
+    RingObservation, transport,
 };
 
 /// Why a client could not be established.
@@ -227,6 +228,12 @@ impl Stamped for NoticeObservation {
     }
 }
 
+impl Stamped for ClipboardObservation {
+    fn generation(&self) -> Generation {
+        self.generation
+    }
+}
+
 impl Stamped for LockKeyObservation {
     fn generation(&self) -> Generation {
         self.generation
@@ -357,6 +364,17 @@ impl Observer<LockKeyObservation> {
         Self::new(client, |client, since| {
             let client = client.clone();
             Box::pin(async move { client.observe_lock_keys(observe_context(), since).await })
+        })
+    }
+}
+
+impl Observer<ClipboardObservation> {
+    /// Observe the clipboard panel over `client`.
+    #[must_use]
+    pub fn clipboard(client: AgentClient) -> Self {
+        Self::new(client, |client, since| {
+            let client = client.clone();
+            Box::pin(async move { client.observe_clipboard(observe_context(), since).await })
         })
     }
 }

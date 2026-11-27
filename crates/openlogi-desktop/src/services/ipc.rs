@@ -61,6 +61,8 @@ mod link;
 mod reflex;
 mod request;
 
+#[cfg(target_os = "macos")]
+pub(crate) use launch::agent_binary_path as agent_executable;
 pub use launch::mark_suite_quitting;
 use launch::spawn_agent;
 use link::Link;
@@ -69,13 +71,15 @@ use request::LinkLost;
 #[cfg(all(target_os = "macos", debug_assertions))]
 pub use request::PollEventMonitor;
 pub use request::{
-    CancelFlowPairing, CancelPairing, Command, ConfirmFlowPairing, LoadConfig, PairDevice,
-    PairFlowPeer, ReadBacklight, ReadDisableKeys, ReadDpi, ReadEasySwitchHosts, ReadFnLock,
-    ReadForceSensing, ReadOnboard, ReadPointerSpeed, ReadReportRate, ReadSidetone, ReadSmartShift,
-    ReadSwitcherSources, ReloadConfig, RenameEasySwitchHost, RequestAccessibilityPrompt,
-    RetryConnection, SetBacklight, SetDisableKeys, SetDpi, SetFnLock, SetForceSensing, SetLight,
-    SetLightManualPower, SetLighting, SetPointerSpeed, SetReportRate, SetSidetone, SetSmartShift,
-    StartFlowPairing, StartPairing, StopFlowPairing, UnpairDevice,
+    CancelFlowPairing, CancelPairing, ClipboardClear, ClipboardImportMaccy,
+    ClipboardRefreshPermission, ClipboardSetPaused, Command, ConfirmFlowPairing, LoadConfig,
+    PairDevice, PairFlowPeer, ReadBacklight, ReadClipboardStatus, ReadDisableKeys, ReadDpi,
+    ReadEasySwitchHosts, ReadFnLock, ReadForceSensing, ReadOnboard, ReadPointerSpeed,
+    ReadReportRate, ReadSidetone, ReadSmartShift, ReadSwitcherSources, ReloadConfig,
+    RenameEasySwitchHost, RequestAccessibilityPrompt, RetryConnection, SetBacklight,
+    SetDisableKeys, SetDpi, SetFnLock, SetForceSensing, SetLight, SetLightManualPower, SetLighting,
+    SetPointerSpeed, SetReportRate, SetSidetone, SetSmartShift, StartFlowPairing, StartPairing,
+    StopFlowPairing, UnpairDevice,
 };
 
 /// Complete identity of one Disable Keys write/reload transaction.

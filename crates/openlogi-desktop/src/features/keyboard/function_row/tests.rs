@@ -491,10 +491,18 @@ fn the_board_keeps_the_inspector_beside_it_while_the_window_has_room() {
     assert_approx_eq(keyboard_max_width(1400., side) + side, KEYBOARD_W);
     // Narrower, the render shrinks so the pane and the inspector still fit.
     let w = keyboard_max_width(1100., side);
-    assert_approx_eq(w + side + INSPECTOR_W, 1100. - KEYS_HORIZONTAL_RESERVE);
+    assert_approx_eq(
+        w + side + INSPECTOR_W,
+        1100. - keys_horizontal_reserve(1100.),
+    );
     // Too narrow for a usable board beside it, the inspector wraps under
     // the board, which keeps its full width.
     assert_approx_eq(keyboard_max_width(1000., side) + side, KEYBOARD_W);
+    // In the narrowest window the board takes the row, never more.
+    assert_approx_eq(
+        keyboard_max_width(720., side) + side,
+        720. - keys_horizontal_reserve(720.),
+    );
 }
 
 /// Points sampled along each leader segment when checking it against cards.

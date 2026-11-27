@@ -468,7 +468,7 @@ fn an_app_device_setting_applies_only_to_that_app() {
     use crate::config::device::AppDeviceSettings;
     use crate::hid::Dpi;
 
-    let dpi = Dpi::try_from(1600_u16).expect("1600 is a valid DPI");
+    let dpi = Dpi::from(1600_u16);
     let mut cfg = Config::default();
     cfg.devices
         .entry("2b042".to_string())
@@ -477,7 +477,7 @@ fn an_app_device_setting_applies_only_to_that_app() {
         .insert(
             "com.microsoft.VSCode".to_string(),
             AppDeviceSettings {
-                dpi: Some(dpi.clone()),
+                dpi: Some(dpi),
                 invert_scroll: Some(true),
                 ..AppDeviceSettings::default()
             },
@@ -554,7 +554,7 @@ fn app_dpi_is_the_apps_own_override_only() {
     use crate::config::device::AppDeviceSettings;
     use crate::hid::Dpi;
 
-    let dpi = Dpi::try_from(1600_u16).expect("1600 is a valid DPI");
+    let dpi = Dpi::from(1600_u16);
     let mut cfg = Config::default();
     cfg.devices
         .entry("2b042".to_string())

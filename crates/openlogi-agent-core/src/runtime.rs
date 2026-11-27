@@ -82,6 +82,8 @@ pub enum ActionRequest {
         /// Which way.
         turn: PageTurn,
     },
+    /// Open or close the clipboard panel ([`Action::ClipboardHistory`]).
+    ToggleClipboardPanel,
 }
 
 /// Application identity captured with a physical press and retained through
@@ -192,6 +194,7 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
             device_key,
             turn: PageTurn::Next,
         }),
+        Action::ClipboardHistory => Some(ActionRequest::ToggleClipboardPanel),
         _ => None,
     }
 }

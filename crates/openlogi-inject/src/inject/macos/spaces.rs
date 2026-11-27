@@ -696,7 +696,7 @@ enum Output {
     /// Dock then slides exactly as it does for the keyboard. `fallback` is
     /// the slide to post instead if a held chord owns the shortcut's key.
     Shortcut {
-        shortcut: super::symbolic_hotkey::SpaceShortcut,
+        shortcut: super::symbolic_hotkey::EnabledShortcut,
         fallback: Vec<(Duration, CFRetained<CGEvent>)>,
     },
 }
@@ -1057,6 +1057,30 @@ static API: LazyLock<Option<Api>> = LazyLock::new(|| {
 });
 
 impl Api {
+    /// The ids of every Space of every display.
+    fn all_spaces(&self, connection: c_int) -> Vec<u64> {
+        // SAFETY: connection belongs to this process; Copy result is owned or null.
+        let Some(spaces) = NonNull::new(unsafe { (self.spaces)(connection) }) else {
+            return Vec::new();
+        };
+        // SAFETY: adopt the Copy-rule result once.
+        let spaces = unsafe { CFRetained::from_raw(spaces) };
+        // SAFETY: the result is a CF-object array, each element downcast before use.
+        let displays = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(spaces) };
+        displays
+            .into_iter()
+            .filter_map(dictionary)
+            .filter_map(|display| array(get(&display, "Spaces")?))
+            .flat_map(|spaces| {
+                spaces
+                    .into_iter()
+                    .filter_map(dictionary)
+                    .collect::<Vec<_>>()
+            })
+            .filter_map(|space| number(&space, "id64"))
+            .collect()
+    }
+
     fn state(&self, uuid: &str) -> Option<SpaceState> {
         // SAFETY: resolved read-only SPI with no arguments.
         let connection = unsafe { (self.connection)() };
@@ -1153,7 +1177,7 @@ fn number(info: &Dictionary, key: &'static str) -> Option<u64> {
 }
 
 mod schema;
-pub(crate) use schema::{app_icons, open_windows};
+pub(crate) use schema::{AppPresence, app_icons, app_names, app_presence, open_windows};
 
 #[cfg(test)]
 mod tests;

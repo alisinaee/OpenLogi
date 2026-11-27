@@ -18,6 +18,7 @@ rust_i18n::i18n!("../openlogi-ui/locales", fallback = "en");
 
 mod app_switcher;
 mod backlight;
+mod clipboard;
 mod desktop_switch;
 mod ipc;
 mod lock_key;
@@ -25,6 +26,7 @@ mod notice;
 mod platform;
 mod ring;
 mod session;
+mod text;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -61,6 +63,9 @@ fn main() -> Result<()> {
         mut backlights,
         mut notices,
         mut lock_keys,
+        mut clipboards,
+        clipboard_requests,
+        mut clipboard_replies,
         commands,
     } = ipc::spawn();
 
@@ -101,6 +106,23 @@ fn main() -> Result<()> {
                     continue;
                 };
                 cx.update(|cx| notice::present(cx, &shelf, &cards));
+            }
+        })
+        .detach();
+        let clipboard_live = Arc::clone(&live_session);
+        cx.spawn(async move |cx| {
+            while let Some(observed) = clipboards.recv().await {
+                openlogi_core::locale::activate(observed.language.as_deref());
+                cx.update(|cx| {
+                    clipboard::present(cx, observed.panel, &clipboard_requests);
+                    clipboard_live.set_clipboard(clipboard::is_open(cx));
+                });
+            }
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            while let Some(reply) = clipboard_replies.recv().await {
+                cx.update(|cx| clipboard::reply(cx, &reply));
             }
         })
         .detach();

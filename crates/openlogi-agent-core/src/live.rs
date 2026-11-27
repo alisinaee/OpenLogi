@@ -10,7 +10,10 @@ use openlogi_core::switcher_layout::{CanvasView, Freshness, Reading, Widget};
 
 use crate::observable::ObservableState;
 
-mod media;
+mod ai_usage;
+pub(crate) mod control;
+pub(crate) mod media;
+pub(crate) mod network;
 mod script;
 mod system;
 
@@ -134,7 +137,8 @@ fn run_sampler_loop(
             .as_ref()
             .filter(|shown| shown.showing == showing)
             .map(|shown| (shown.view.widgets(), shown.view.interactive));
-        let Some((wanted, interactive)) = shown.filter(|(wanted, _)| !wanted.is_empty()) else {
+        // A page without widgets keeps the sampler: the next page may have some.
+        let Some((wanted, interactive)) = shown else {
             return;
         };
         if !interactive && started.elapsed() >= APP_SWITCHER_HOLD_LIMIT {
@@ -143,18 +147,19 @@ fn run_sampler_loop(
             return;
         }
         let now = Instant::now();
-        let due = observable.live().due(&wanted, now);
-        let mut updated = false;
+        let mut due = observable.live().due(&wanted, now);
+        // The ones that run a command come last, and each reading is posted as
+        // it is taken, so a slow command never holds up the clock.
+        due.sort_by_key(Widget::is_slow);
         for widget in &due {
             let reading = system::sample(widget, &mut state);
             if reading.freshness != Freshness::Waiting {
                 observable.live().store(widget.clone(), reading, now);
-                updated = true;
+                repost(showing);
             }
         }
-        if updated {
-            repost(showing);
-        }
+        // Readings taken in the background arrive between passes.
+        repost(showing);
         std::thread::sleep(TICK);
     }
 }
@@ -241,7 +246,9 @@ mod tests {
                     widget: Widget::Clock(ClockStyle::H24),
                     reading: Reading::default(),
                 }),
+                tint: None,
             }],
+            clipboard: None,
         }];
         *observable
             .shown_canvas()

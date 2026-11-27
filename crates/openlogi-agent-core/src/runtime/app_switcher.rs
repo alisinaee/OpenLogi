@@ -58,7 +58,8 @@ impl Overlay {
             ..
         } = self;
         let opened = selection.is_none();
-        let selection = selection.get_or_insert_with(|| CanvasSelection::open_from(port.snapshot(), port.start_on()));
+        let selection = selection
+            .get_or_insert_with(|| CanvasSelection::open_from(port.snapshot(), port.start_on()));
         let moved = selection.motion_with_step(dx, dy, *step);
         // The pointer reached the tab of another page: the hold goes on there,
         // with the pointer on that same tab.

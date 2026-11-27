@@ -419,6 +419,10 @@ fn observe_backlight() {
 /// The overlay long-polls the notices by generation; a low-battery notice
 /// carries the device's name and kind and the reading that made it low.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one golden per notice kind; splitting would scatter the wire goldens"
+)]
 fn notices() {
     assert_wire(&AgentRequest::ObserveNotices { since: 5 }, "2605");
     assert_wire(
@@ -558,16 +562,19 @@ fn switcher_canvas() {
                         tab_cursor: Some(1),
                         full_scale: openlogi_core::switcher_layout::FullScale::Natural,
                         appearance: openlogi_core::switcher_layout::Appearance::default(),
+                        app_statuses: std::collections::BTreeMap::new(),
+                        window_scale: openlogi_core::switcher_layout::DEFAULT_WINDOW_SCALE,
+                        clipboard_page: None,
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb100202000000000001000200014201010e0e14120101010000000001000100",
+        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b00640000",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),
-        "0000000000000000",
+        "0000000000000000000000000000",
     );
 }
 
@@ -1582,4 +1589,403 @@ fn disable_keys_requests_are_appended() {
         },
         "2d000846303044434146450101",
     );
+}
+
+/// Switcher tiles inside a canvas: an unset optional field is still encoded, so
+/// what follows it stays readable.
+#[test]
+fn a_switcher_tile_without_icon_or_label_survives_the_wire() {
+    use bincode::Options as _;
+    use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
+    use openlogi_core::switcher_layout::{ScriptWidget, Widget};
+    let plain = || ActionRingEntry::new(RingAction::new(Action::Copy).expect("valid"));
+    let script = Widget::Script(ScriptWidget {
+        command: "x".into(),
+        every_s: 5,
+        title: "t".into(),
+        on_choose: String::new(),
+    });
+    let sent = (
+        vec![
+            plain(),
+            plain().with_label("Downloads"),
+            plain().with_icon(ActionRingIcon::Grid),
+        ],
+        script,
+        77_u32,
+    );
+    let options = || bincode::DefaultOptions::new();
+    let bytes = options().serialize(&sent).expect("encodes");
+    let back: (Vec<ActionRingEntry>, Widget, u32) = options().deserialize(&bytes).expect("decodes");
+    assert_eq!(back, sent);
+}
+
+#[test]
+fn a_clipboard_tile_survives_the_wire() {
+    use bincode::Options as _;
+    use openlogi_core::switcher_layout::{Reading, ReadingRow, Widget, WidgetView};
+    let view = WidgetView {
+        widget: Widget::Clipboard,
+        reading: Reading {
+            primary: "Meeting notes".into(),
+            secondary: "2".into(),
+            rows: vec![ReadingRow {
+                label: String::new(),
+                value: "Meeting notes".into(),
+                percent: None,
+            }],
+            ..Reading::default()
+        },
+    };
+    let options = || bincode::DefaultOptions::new();
+    let bytes = options().serialize(&view).expect("encodes");
+    let back: WidgetView = options().deserialize(&bytes).expect("decodes");
+    assert_eq!(back, view);
+}
+
+/// Serialize and deserialize `value` with the transport's bincode options and
+/// assert the decoded value equals the original.
+#[track_caller]
+fn assert_round_trip<T>(value: &T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let bytes = bincode::DefaultOptions::new()
+        .serialize(value)
+        .expect("wire types serialize");
+    let decoded: T = bincode::DefaultOptions::new()
+        .deserialize(&bytes)
+        .expect("wire types deserialize");
+    assert_eq!(&decoded, value, "round trip changed the value");
+}
+
+fn clip_summary(filled: bool) -> openlogi_core::clipboard::ClipSummary {
+    use openlogi_core::clipboard::{ClipKind, ClipSummary, MatchSpan, TextDirection};
+    use openlogi_core::switcher_layout::Rgb;
+    ClipSummary {
+        id: 9,
+        kind: if filled {
+            ClipKind::Image
+        } else {
+            ClipKind::Text
+        },
+        preview: "héllo".into(),
+        direction: if filled {
+            TextDirection::Rtl
+        } else {
+            TextDirection::Ltr
+        },
+        source_app_id: filled.then(|| "com.example.app".into()),
+        source_app_name: filled.then(|| "Example".into()),
+        first_copied_ms: 1_700_000_000_000,
+        last_copied_ms: 1_700_000_100_000,
+        copy_count: 3,
+        byte_size: 4096,
+        pin_key: filled.then_some('z'),
+        custom_title: filled.then(|| "Title".into()),
+        image_size: filled.then_some(openlogi_core::clipboard::ImageSize {
+            width: 2,
+            height: 3,
+        }),
+        file_count: if filled { 2 } else { 0 },
+        swatch: filled.then_some(Rgb { r: 1, g: 2, b: 3 }),
+        thumbnail_path: filled.then(|| "/tmp/thumb.png".into()),
+        preview_matches: if filled {
+            vec![MatchSpan { start: 0, end: 2 }]
+        } else {
+            Vec::new()
+        },
+        title_matches: if filled {
+            vec![MatchSpan { start: 1, end: 3 }]
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+fn clip_meta(filled: bool) -> openlogi_core::clipboard::ClipMeta {
+    use openlogi_core::clipboard::{ClipKind, ClipMeta, ImageSize};
+    ClipMeta {
+        id: 4,
+        kind: if filled {
+            ClipKind::Files
+        } else {
+            ClipKind::Text
+        },
+        preview: "preview".into(),
+        source_app_id: filled.then(|| "com.example.app".into()),
+        source_app_name: filled.then(|| "Example".into()),
+        first_copied_ms: 1,
+        last_copied_ms: 2,
+        copy_count: 1,
+        byte_size: 7,
+        pin_key: filled.then_some('q'),
+        custom_title: filled.then(|| "Named".into()),
+        image_size: filled.then_some(ImageSize {
+            width: 10,
+            height: 20,
+        }),
+        ocr_text: filled.then(|| "recognized".into()),
+        file_count: if filled { 3 } else { 0 },
+    }
+}
+
+fn clipboard_panel(filled: bool) -> openlogi_core::clipboard::ClipboardPanelView {
+    use openlogi_core::clipboard::{
+        ClipSearchMode, ClipboardPage, PasteboardPermission, PinsPosition, PopupPosition,
+        StorageBacking,
+    };
+    openlogi_core::clipboard::ClipboardPanelView {
+        appearance: openlogi_core::switcher_layout::Appearance::default(),
+        window_scale: 100,
+        reduced_motion: filled,
+        popup_position: if filled {
+            PopupPosition::LastPosition
+        } else {
+            PopupPosition::Cursor
+        },
+        cursor_origin: filled.then_some((-10, 20)),
+        last_origin: filled.then_some((300, -40)),
+        pins_position: if filled {
+            PinsPosition::Bottom
+        } else {
+            PinsPosition::Top
+        },
+        search_mode: ClipSearchMode::Mixed,
+        preview_delay_ms: 0,
+        image_row_height: 40,
+        show_app_icon: filled,
+        show_title: filled,
+        show_footer: filled,
+        paste_on_select: filled,
+        paste_plain_by_default: !filled,
+        paused: filled,
+        permission: if filled {
+            PasteboardPermission::Denied
+        } else {
+            PasteboardPermission::Allowed
+        },
+        storage: if filled {
+            StorageBacking::InMemoryKeychainRefused {
+                reason: "keychain locked".into(),
+            }
+        } else {
+            StorageBacking::EncryptedSqlite
+        },
+        initial_page: if filled {
+            ClipboardPage {
+                items: vec![clip_summary(true)],
+                total_matches: 1,
+                regex_error: Some("unclosed group".into()),
+            }
+        } else {
+            ClipboardPage::default()
+        },
+        app_icons: if filled {
+            BTreeMap::from([("com.example.app".to_owned(), "/tmp/icon.png".to_owned())])
+        } else {
+            BTreeMap::new()
+        },
+    }
+}
+
+#[test]
+fn clipboard_observation_round_trips() {
+    use openlogi_ipc::ClipboardObservation;
+    assert_round_trip(&ClipboardObservation {
+        generation: 11,
+        panel: None,
+        language: None,
+    });
+    assert_round_trip(&ClipboardObservation {
+        generation: 12,
+        panel: Some(clipboard_panel(true)),
+        language: Some("fa".into()),
+    });
+    assert_round_trip(&ClipboardObservation {
+        generation: 13,
+        panel: Some(clipboard_panel(false)),
+        language: None,
+    });
+}
+
+#[test]
+fn clip_summary_round_trips() {
+    assert_round_trip(&clip_summary(true));
+    assert_round_trip(&clip_summary(false));
+}
+
+#[test]
+fn clipboard_page_round_trips() {
+    use openlogi_core::clipboard::ClipboardPage;
+    assert_round_trip(&ClipboardPage::default());
+    assert_round_trip(&ClipboardPage {
+        items: vec![clip_summary(true), clip_summary(false)],
+        total_matches: 42,
+        regex_error: Some("bad pattern".into()),
+    });
+}
+
+#[test]
+fn clipboard_preview_data_round_trips() {
+    use openlogi_core::clipboard::ClipboardPreviewData;
+    assert_round_trip(&ClipboardPreviewData {
+        meta: clip_meta(true),
+        full_text: Some("full text".into()),
+        file_paths: vec!["/a".into(), "/b".into()],
+        image_path: Some("/tmp/full.png".into()),
+    });
+    assert_round_trip(&ClipboardPreviewData {
+        meta: clip_meta(false),
+        full_text: None,
+        file_paths: Vec::new(),
+        image_path: None,
+    });
+}
+
+#[test]
+fn clipboard_runtime_status_round_trips_every_storage_backing() {
+    use openlogi_core::clipboard::{
+        ClipIndexStats, ClipboardRuntimeStatus, MaccyPresence, PasteboardPermission, StorageBacking,
+    };
+    for storage in [
+        StorageBacking::Disabled,
+        StorageBacking::EncryptedSqlite,
+        StorageBacking::InMemoryKeychainRefused {
+            reason: "refused".into(),
+        },
+        StorageBacking::UnsupportedPlatform,
+    ] {
+        assert_round_trip(&ClipboardRuntimeStatus {
+            supported: true,
+            enabled: true,
+            paused: true,
+            ignore_next_copy: true,
+            permission: PasteboardPermission::Ask,
+            storage,
+            recovered_corrupt_store: true,
+            stats: ClipIndexStats {
+                total_items: 5,
+                pinned_items: 2,
+                total_bytes: 1234,
+            },
+            disk_bytes: 9_999,
+            hotkey_error: Some("conflict".into()),
+            maccy: MaccyPresence {
+                store_available: true,
+                maccy_running: true,
+            },
+        });
+    }
+    assert_round_trip(&ClipboardRuntimeStatus::default());
+}
+
+#[test]
+fn paste_outcome_round_trips_every_copy_only_reason() {
+    use openlogi_core::clipboard::{CopyOnlyReason, PasteOutcome};
+    assert_round_trip(&PasteOutcome::Pasted);
+    for reason in [
+        CopyOnlyReason::AccessibilityMissing,
+        CopyOnlyReason::SecureInputActive,
+        CopyOnlyReason::NoTargetApp,
+        CopyOnlyReason::FrontmostAppChanged {
+            expected: "Notes".into(),
+            actual: Some("Mail".into()),
+        },
+        CopyOnlyReason::FrontmostAppChanged {
+            expected: "Notes".into(),
+            actual: None,
+        },
+        CopyOnlyReason::TargetAppTimedOut,
+    ] {
+        assert_round_trip(&PasteOutcome::CopiedOnly(reason.clone()));
+        assert_round_trip(&NoticeKind::ClipboardCopiedOnly { reason });
+    }
+}
+
+#[test]
+fn clipboard_error_round_trips() {
+    use openlogi_core::clipboard::ClipboardError;
+    for error in [
+        ClipboardError::Disabled,
+        ClipboardError::UnsupportedPlatform,
+        ClipboardError::NotFound(7),
+        ClipboardError::PasteboardFailed("denied".into()),
+    ] {
+        assert_round_trip(&error);
+    }
+}
+
+#[test]
+fn maccy_import_error_round_trips() {
+    use openlogi_core::clipboard::MaccyImportError;
+    for error in [
+        MaccyImportError::NotFound,
+        MaccyImportError::CopyFailed("busy".into()),
+        MaccyImportError::UnknownFormat,
+        MaccyImportError::PermissionDenied,
+    ] {
+        assert_round_trip(&error);
+    }
+}
+
+/// Clipboard requests and the action that opens the history: the overlay
+/// long-polls the panel by generation, and a binding names the history action.
+#[test]
+fn clipboard_history_wire() {
+    use openlogi_core::switcher_layout::{
+        ClipboardRowData, ClipboardSectionMode, ClipboardViewData, Rect, RowKind, ViewRow,
+    };
+    use openlogi_ipc::SwitcherClipboardAction;
+
+    assert_wire(&AgentRequest::ObserveClipboard { since: 7 }, "3d07");
+    assert_wire(&Action::ClipboardHistory, "3e");
+    assert_wire(&RowKind::Clipboard, "04");
+    assert_round_trip(&ClipboardSectionMode::List);
+    assert_round_trip(&ClipboardSectionMode::Grid);
+    assert_round_trip(&ClipboardRowData::default());
+    assert_round_trip(&ViewRow {
+        id: 5,
+        kind: RowKind::Clipboard,
+        name: String::new(),
+        title: None,
+        body: Rect {
+            x: 10,
+            y: 20,
+            w: 400,
+            h: 200,
+        },
+        tiles: Vec::new(),
+        clipboard: Some(ClipboardViewData {
+            mode: ClipboardSectionMode::Grid,
+            max_items: 10,
+            pinned_only: false,
+            show_contents: true,
+            enabled: true,
+            paused: false,
+            total_items: 1,
+            items: vec![clip_summary(true)],
+            offset: 3,
+            shift: 0,
+        }),
+    });
+    for action in [
+        SwitcherClipboardAction::Copy {
+            id: 1,
+            plain: false,
+        },
+        SwitcherClipboardAction::Paste { id: 2, plain: true },
+        SwitcherClipboardAction::TogglePin { id: 3 },
+        SwitcherClipboardAction::OpenPanel,
+        SwitcherClipboardAction::Delete { id: 4 },
+        SwitcherClipboardAction::SetView {
+            page: 1,
+            row: 5,
+            mode: ClipboardSectionMode::Grid,
+            pinned_only: true,
+        },
+        SwitcherClipboardAction::ShowMore { page: 2 },
+    ] {
+        assert_round_trip(&action);
+    }
 }

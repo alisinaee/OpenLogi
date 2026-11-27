@@ -6,18 +6,68 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Appearance, CardSize, CellSize, FullScale, Presentation, Reading, Rect, Row, RowAlign,
-    RowFilter, RowKind, StartOn, SwitcherLayout, TileContent, Visibility, Widget, WidgetView,
-    WindowsMode, expand_tabs, logical_px, shift_right,
+    AppStatus, Appearance, CardSize, CellSize, ClipboardSectionMode, DEFAULT_WINDOW_SCALE,
+    FullScale, MAX_CLIPBOARD_ROWS, Presentation, Reading, Rect, Row, RowAlign, RowFilter, RowKind,
+    StartOn, SwitcherLayout, TileContent, TileTint, Visibility, Widget, WidgetView, WindowsMode,
+    expand_tabs, logical_px, shift,
 };
 use crate::app::ForegroundApp;
 use crate::binding::{ActionRingEntry, StepPx};
+use crate::clipboard::ClipSummary;
 use crate::switcher_rows::{RowApp, SwitcherRows, SwitcherWindow};
 
 /// Mouse counts that carry the pointer across one tile. The gain is per tile, so
 /// the same hand travel moves the selection the same number of tiles whatever the
 /// cell size, the overlay's fit, or the mouse's resolution.
 pub const COUNTS_PER_TILE: f32 = 24.0;
+
+/// Live clipboard items and runtime state carried in [`SwitcherSources`] for
+/// [`RowKind::Clipboard`] sections.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardRowData {
+    /// Whether clipboard history is enabled in settings.
+    pub enabled: bool,
+    /// Whether clipboard capture is currently paused.
+    pub paused: bool,
+    /// Lightweight item summaries of the whole history, in display order.
+    pub items: Vec<ClipSummary>,
+    /// Total number of items currently stored.
+    pub total_items: u32,
+}
+
+/// Resolved clipboard section payload inside [`ViewRow::clipboard`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "ClipboardViewData carries independent section options and runtime state flags"
+)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardViewData {
+    /// List or responsive grid display mode.
+    pub mode: ClipboardSectionMode,
+    /// How many items the section shows at once (`1..=MAX_CLIPBOARD_ROWS`);
+    /// the rest are reached by scrolling.
+    pub max_items: u8,
+    /// Whether only pinned items are shown.
+    pub pinned_only: bool,
+    /// Whether item previews/thumbnails are revealed (`false` redacts in overlay).
+    pub show_contents: bool,
+    /// Whether clipboard history is enabled in settings.
+    pub enabled: bool,
+    /// Whether clipboard capture is paused.
+    pub paused: bool,
+    /// Total items in clipboard history.
+    pub total_items: u32,
+    /// Every item the section can show, from `offset` on: the agent sends
+    /// them all and the overlay scrolls by dropping the ones above.
+    pub items: Vec<ClipSummary>,
+    /// How many items were scrolled past: `items[0]` is item `offset + 1`.
+    #[serde(default)]
+    pub offset: u32,
+    /// How many logical px of `items[0]`'s row are scrolled out of view
+    /// above, for a scroll that moves by the pixel. Set by the overlay only.
+    #[serde(skip)]
+    pub shift: u32,
+}
 
 /// Everything the agent knows that a switcher view is filled from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +84,17 @@ pub struct SwitcherSources {
     pub badges: BTreeMap<String, String>,
     /// The latest reading per widget the agent has sampled.
     pub readings: BTreeMap<Widget, Reading>,
+    /// Runtime lifecycle status per running app bundle id (Active, Open, Minimized).
+    /// Apps absent from this map are [`AppStatus::Closed`].
+    #[serde(default)]
+    pub app_statuses: BTreeMap<String, AppStatus>,
+    /// The name of each installed app a list shows, by id: what an app that is
+    /// not running is called.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
+    /// Live clipboard items and status for [`RowKind::Clipboard`] sections.
+    #[serde(default)]
+    pub clipboard: ClipboardRowData,
 }
 
 impl SwitcherSources {
@@ -73,9 +134,17 @@ impl SwitcherSources {
                 most_used: vec![row_app("com.apple.Finder", "Finder", true)],
             },
             icons: BTreeMap::new(),
-            frontmost: None,
+            frontmost: Some("com.apple.Safari".to_owned()),
             badges: BTreeMap::new(),
             readings: BTreeMap::new(),
+            names: BTreeMap::new(),
+            app_statuses: BTreeMap::from([
+                ("com.apple.Safari".to_owned(), AppStatus::Active),
+                ("com.apple.Terminal".to_owned(), AppStatus::Open),
+                ("com.apple.Finder".to_owned(), AppStatus::Open),
+                ("com.apple.Notes".to_owned(), AppStatus::Minimized),
+            ]),
+            clipboard: ClipboardRowData::default(),
         }
     }
 }
@@ -103,10 +172,7 @@ impl ViewEntry {
     pub fn is_selectable(&self) -> bool {
         match self {
             Self::Window(_) | Self::App(_) | Self::Action(_) => true,
-            Self::Widget(view) => {
-                matches!(view.widget, Widget::NowPlaying | Widget::KeyboardLayout)
-                    || matches!(&view.widget, Widget::Script(script) if !script.on_choose.is_empty())
-            }
+            Self::Widget(view) => view.widget.is_selectable(),
             Self::EmptySlot => false,
         }
     }
@@ -119,6 +185,36 @@ pub struct ViewTile {
     pub rect: Rect,
     /// What the tile shows.
     pub entry: ViewEntry,
+    /// Optional custom solid or gradient colour fill for this tile.
+    pub tint: Option<TileTint>,
+}
+
+/// Whether `row` draws its shown tiles in the middle instead of on its cells.
+#[must_use]
+pub fn centres_shown(row: &Row) -> bool {
+    row.kind.is_automatic() && row.fill && row.align == RowAlign::Centre
+}
+
+/// Move the tiles `row` shows to the middle of its `body`, when the row does that.
+/// Every line of a purely automatic row is centred by itself; a row with tiles of
+/// its own moves as one block, so they keep their places among each other.
+pub fn centre_shown(row: &Row, body: Rect, rects: &mut [&mut Rect]) {
+    if !centres_shown(row) {
+        return;
+    }
+    let mut lines: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    let line_of = |rect: &Rect| if row.tiles.is_empty() { rect.y } else { 0 };
+    for rect in rects.iter() {
+        let span = lines
+            .entry(line_of(rect))
+            .or_insert((rect.x, rect.x + rect.w));
+        *span = (span.0.min(rect.x), span.1.max(rect.x + rect.w));
+    }
+    for rect in rects.iter_mut() {
+        let (left, right) = lines[&line_of(rect)];
+        let spare = body.w.saturating_sub(right - left);
+        rect.x = rect.x - left + body.x + spare / 2;
+    }
 }
 
 /// One row in the view.
@@ -136,6 +232,9 @@ pub struct ViewRow {
     pub body: Rect,
     /// The tiles that show something.
     pub tiles: Vec<ViewTile>,
+    /// Clipboard section data when `kind == RowKind::Clipboard`.
+    #[serde(default)]
+    pub clipboard: Option<ClipboardViewData>,
 }
 
 /// Everything the overlay draws. Built from a layout by [`SwitcherLayout::view`],
@@ -178,6 +277,20 @@ pub struct CanvasView {
     pub full_scale: FullScale,
     /// How the card looks: colours, material, corners, tiles and density.
     pub appearance: Appearance,
+    /// Live lifecycle state per running app id (absent = Closed).
+    #[serde(default)]
+    pub app_statuses: BTreeMap<String, AppStatus>,
+    /// Overlay window scale in percent (`60..=150`, default `100`).
+    #[serde(default = "default_view_window_scale")]
+    pub window_scale: u8,
+    /// The page that shows only the clipboard history, when the switcher has
+    /// one. The overlay names its tab.
+    #[serde(default)]
+    pub clipboard_page: Option<u8>,
+}
+
+const fn default_view_window_scale() -> u8 {
+    DEFAULT_WINDOW_SCALE
 }
 
 /// What the pointer is on: a tile of a row or a page tab.
@@ -190,21 +303,89 @@ pub enum Pick {
 }
 
 impl CanvasView {
+    /// Where a click-mode card draws its Close button: at the end of the line of
+    /// page tabs, level with them, or in the corner of a card without tabs.
+    #[must_use]
+    pub fn close_rect(&self) -> Rect {
+        let (inset, y, side) = match self.tabs.first() {
+            // The tabs start one padding in, so the button ends one padding in.
+            Some(tab) => (tab.x, tab.y, tab.h),
+            None => (super::CLOSE_INSET, super::CLOSE_INSET, super::CLOSE_SIZE),
+        };
+        Rect {
+            x: self.w.saturating_sub(inset + side),
+            y,
+            w: side,
+            h: side,
+        }
+    }
+
     /// Grow the card to `size`, never shrink it, with the same rules as
-    /// [`Geometry::expand_to`](super::Geometry::expand_to): the rectangles move
-    /// right by half the extra width and the rows stay at the top.
+    /// [`Geometry::expand_to`](super::Geometry::expand_to): the rows move by
+    /// half the extra width and height and the page tabs stay at the top.
     pub fn expand_to(&mut self, size: CardSize) {
-        let dx = size.w.saturating_sub(self.w) / 2;
+        let by = size.inset_of(self.w, self.h);
         self.w = self.w.max(size.w);
         self.h = self.h.max(size.h);
         for row in &mut self.rows {
-            shift_right(row.title.as_mut(), dx);
-            shift_right(Some(&mut row.body), dx);
+            shift(row.title.as_mut(), by);
+            shift(Some(&mut row.body), by);
             for tile in &mut row.tiles {
-                shift_right(Some(&mut tile.rect), dx);
+                shift(Some(&mut tile.rect), by);
             }
         }
         expand_tabs(&mut self.tabs, self.w);
+    }
+
+    /// Finish the view of [`SwitcherLayout::clipboard_page`] for a card of
+    /// `size`: the History section lists what the Pinned section above it
+    /// does not, every section keeps its place at the top instead of
+    /// floating in the middle, and History runs down to the card's bottom
+    /// edge, showing as many items as fit.
+    pub fn finish_clipboard_page(&mut self, size: CardSize) {
+        use super::{CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW};
+        let has_pins_row = self
+            .rows
+            .iter()
+            .any(|row| row.id == CLIPBOARD_PAGE_PINNED_ROW);
+        if has_pins_row
+            && let Some(clip) = self
+                .rows
+                .iter_mut()
+                .find(|row| row.id == CLIPBOARD_PAGE_HISTORY_ROW)
+                .and_then(|row| row.clipboard.as_mut())
+            && !clip.pinned_only
+        {
+            clip.items.retain(|item| item.pin_key.is_none());
+        }
+        let natural: Vec<(Option<u32>, u32)> = self
+            .rows
+            .iter()
+            .map(|row| (row.title.map(|title| title.y), row.body.y))
+            .collect();
+        let pad = self.tabs.first().map_or(0, |tab| tab.y);
+        let least =
+            super::CLIPBOARD_LIST_ROW_H + super::CLIPBOARD_LIST_GAP + super::CLIPBOARD_FOOTER_H;
+        let history_y = self
+            .rows
+            .iter()
+            .find(|row| row.id == CLIPBOARD_PAGE_HISTORY_ROW)
+            .map_or(0, |row| row.body.y);
+        self.expand_to(size);
+        // The card's own height, not this page's: History takes what is left,
+        // unless the pins leave it less than one row.
+        let h = size.h.max(history_y + least + pad);
+        self.h = h;
+        for (row, (title_y, body_y)) in self.rows.iter_mut().zip(natural) {
+            if let (Some(title), Some(y)) = (row.title.as_mut(), title_y) {
+                title.y = y;
+            }
+            row.body.y = body_y;
+            if row.id == CLIPBOARD_PAGE_HISTORY_ROW {
+                // Exactly to the bottom edge, longer or shorter than laid out.
+                row.body.h = h.saturating_sub(body_y + pad).max(least);
+            }
+        }
     }
 
     /// The target nearest the point `(x, y)`: a tile or a page tab. `None` only
@@ -366,10 +547,11 @@ impl SwitcherLayout {
         let mut layout = self.for_context(sources.frontmost.as_deref());
         layout.rows.retain(|row| {
             row.enabled
-                && self
-                    .entries_for(row, sources, ViewScope::Overlay)
-                    .iter()
-                    .any(Option::is_some)
+                && (row.kind == RowKind::Clipboard
+                    || self
+                        .entries_for(row, sources, ViewScope::Overlay)
+                        .iter()
+                        .any(Option::is_some))
         });
         layout
     }
@@ -421,35 +603,33 @@ impl SwitcherLayout {
             .zip(geometry.rows.iter());
         let rows = laid_out
             .map(|(row, rows)| {
-                let effective = self.effective_tiles(row);
-                let entries = self.entries_for(row, sources, scope);
-                let mut tiles: Vec<ViewTile> = entries
-                    .into_iter()
-                    .zip(rows.tiles.iter())
-                    .filter_map(|(entry, rect)| entry.map(|entry| ViewTile { rect: *rect, entry }))
-                    .collect();
-                if scope == ViewScope::Overlay
-                    && row.kind.is_automatic()
-                    && row.fill
-                    && row.align == RowAlign::Centre
-                    && !tiles.is_empty()
-                {
-                    let min_x = tiles.iter().map(|t| t.rect.x).min().unwrap_or(rows.body.x);
-                    let max_right = tiles
-                        .iter()
-                        .map(|t| t.rect.x + t.rect.w)
-                        .max()
-                        .unwrap_or(min_x);
-                    let used_w = max_right.saturating_sub(min_x);
-                    if used_w < rows.body.w {
-                        let offset = (rows.body.w - used_w) / 2;
-                        let start_x = rows.body.x + offset;
-                        for tile in &mut tiles {
-                            tile.rect.x = tile.rect.x - min_x + start_x;
-                        }
+                let tiles = if row.kind == RowKind::Clipboard {
+                    Vec::new()
+                } else {
+                    let effective = self.effective_tiles(row);
+                    let entries = self.entries_for(row, sources, scope);
+                    let mut tiles: Vec<ViewTile> = entries
+                        .into_iter()
+                        .zip(rows.tiles.iter())
+                        .zip(effective.iter())
+                        .filter_map(|((entry, rect), tile)| {
+                            entry.map(|entry| ViewTile {
+                                rect: *rect,
+                                entry,
+                                tint: tile.tint,
+                            })
+                        })
+                        .collect();
+                    if scope == ViewScope::Overlay {
+                        let mut rects: Vec<&mut Rect> =
+                            tiles.iter_mut().map(|tile| &mut tile.rect).collect();
+                        centre_shown(row, rows.body, &mut rects);
                     }
-                }
-                debug_assert_eq!(effective.len(), rows.tiles.len());
+                    debug_assert_eq!(effective.len(), rows.tiles.len());
+                    tiles
+                };
+                let clipboard = (row.kind == RowKind::Clipboard)
+                    .then(|| build_clipboard_view_data(row, sources, scope));
                 ViewRow {
                     id: row.id,
                     kind: row.kind,
@@ -457,6 +637,7 @@ impl SwitcherLayout {
                     title: rows.title,
                     body: rows.body,
                     tiles,
+                    clipboard,
                 }
             })
             .collect();
@@ -481,6 +662,9 @@ impl SwitcherLayout {
             tab_cursor: None,
             full_scale: self.full_scale,
             appearance: Appearance::default(),
+            app_statuses: sources.app_statuses.clone(),
+            window_scale: self.window_scale,
+            clipboard_page: None,
         }
     }
 
@@ -550,7 +734,7 @@ impl SwitcherLayout {
                 .cloned()
                 .map(ViewEntry::App)
                 .collect(),
-            RowKind::List => Vec::new(),
+            RowKind::List | RowKind::Clipboard => Vec::new(),
         };
         let mut slots: Vec<usize> = (0..effective.len())
             .filter(|&index| effective[index].content == TileContent::Slot)
@@ -569,6 +753,41 @@ impl SwitcherLayout {
     }
 }
 
+fn build_clipboard_view_data(
+    row: &Row,
+    sources: &SwitcherSources,
+    scope: ViewScope,
+) -> ClipboardViewData {
+    let max_items = row.clipboard_rows.clamp(1, MAX_CLIPBOARD_ROWS);
+    let mut items: Vec<ClipSummary> = sources
+        .clipboard
+        .items
+        .iter()
+        .filter(|item| !row.clipboard_pinned_only || item.pin_key.is_some())
+        .cloned()
+        .collect();
+    if scope == ViewScope::Overlay && !row.clipboard_show_contents {
+        for item in &mut items {
+            "• • •".clone_into(&mut item.preview);
+            item.custom_title = None;
+            item.thumbnail_path = None;
+            item.swatch = None;
+        }
+    }
+    ClipboardViewData {
+        mode: row.clipboard_mode,
+        max_items,
+        pinned_only: row.clipboard_pinned_only,
+        show_contents: row.clipboard_show_contents || scope == ViewScope::Designer,
+        enabled: sources.clipboard.enabled || scope == ViewScope::Designer,
+        paused: sources.clipboard.paused,
+        total_items: sources.clipboard.total_items,
+        items,
+        offset: 0,
+        shift: 0,
+    }
+}
+
 /// The entry for an app named in a list. Running state comes from the open
 /// windows and the app rows; an app nothing knows is shown as not running,
 /// named by its id.
@@ -582,7 +801,7 @@ fn app_entry(id: &str, sources: &SwitcherSources) -> RowApp {
         .chain(&sources.rows.most_used)
         .find(|app| app.app.id == id)
         .cloned();
-    match known {
+    let mut entry = match known {
         Some(app) => RowApp {
             open: app.open || open,
             ..app
@@ -595,7 +814,11 @@ fn app_entry(id: &str, sources: &SwitcherSources) -> RowApp {
                 .map_or_else(|| ForegroundApp::unnamed(id.to_owned()), |w| w.app.clone()),
             open,
         },
+    };
+    if let Some(name) = sources.names.get(id) {
+        entry.app.display_name.clone_from(name);
     }
+    entry
 }
 
 /// Pointer selection over a view. Moving the pointer selects the tile under it;
@@ -682,8 +905,7 @@ impl CanvasSelection {
     /// never leave a stale selection. Returns whether the selection changed.
     pub fn motion_with_step(&mut self, dx: i16, dy: i16, step: StepPx) -> bool {
         let pitch = logical_px(self.view.cell.px() + self.view.cell.gap());
-        let counts =
-            COUNTS_PER_TILE * (f32::from(step.get()) / f32::from(StepPx::DEFAULT.get()));
+        let counts = COUNTS_PER_TILE * (f32::from(step.get()) / f32::from(StepPx::DEFAULT.get()));
         let gain = pitch / counts.max(1.0);
         let x = (self.pointer.0 + f32::from(dx) * gain).clamp(0.0, last_px(self.view.w));
         let y = (self.pointer.1 + f32::from(dy) * gain).clamp(0.0, last_px(self.view.h));
@@ -878,6 +1100,7 @@ mod tests {
             h: 1,
             content: TileContent::App("com.example.tool".to_owned()),
             locked: false,
+            tint: None,
         });
         let mut src = sources(&[]);
         src.frontmost = Some("com.example.other".to_owned());

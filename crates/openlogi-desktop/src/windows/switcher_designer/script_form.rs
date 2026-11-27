@@ -3,21 +3,19 @@
 //! [`ScriptWidget`] tile; the running of it belongs to the agent.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, ElementId, IntoElement as _, ParentElement as _,
-    Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, ElementId, IntoElement as _, ParentElement as _,
+    Styled as _, Subscription, Window, div,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _,
-    button::Button,
-    h_flex,
+    Disableable as _, h_flex,
     input::{InputEvent, InputState},
     v_flex,
 };
 use openlogi_core::switcher_layout::{MAX_NAME_CHARS, ScriptWidget, TileContent, Widget};
 
 use super::SwitcherDesignerView;
-use crate::ui::components::control_input;
-use crate::ui::theme::Palette;
+use crate::ui::components::{control_button, control_input, localize_placeholder};
+use crate::ui::theme::{Palette, Typography as _};
 
 /// Seconds between runs when the field is blank or not a number.
 const DEFAULT_EVERY_S: u16 = 10;
@@ -86,6 +84,34 @@ impl ScriptForm {
             _subs: subs,
         }
     }
+
+    /// Refresh every script-form placeholder after a live language switch.
+    pub(super) fn localize_placeholders(&self, window: &mut Window, cx: &mut App) {
+        localize_placeholder(
+            &self.title,
+            tr!("switcher_designer.script_title_hint"),
+            window,
+            cx,
+        );
+        localize_placeholder(
+            &self.command,
+            tr!("switcher_designer.script_command_hint"),
+            window,
+            cx,
+        );
+        localize_placeholder(
+            &self.every,
+            tr!("switcher_designer.script_every_hint"),
+            window,
+            cx,
+        );
+        localize_placeholder(
+            &self.on_choose,
+            tr!("switcher_designer.script_choose_hint"),
+            window,
+            cx,
+        );
+    }
 }
 
 /// The tile a filled-in form makes. `None` while the command is blank. A blank
@@ -153,14 +179,18 @@ impl SwitcherDesignerView {
     }
 }
 
-fn label(pal: Palette, text: gpui::SharedString) -> impl gpui::IntoElement {
-    div()
-        .text_size(px(12.0))
-        .text_color(pal.text_muted)
-        .child(text)
+fn field_group(
+    pal: Palette,
+    label: gpui::SharedString,
+    control: impl gpui::IntoElement,
+) -> impl gpui::IntoElement {
+    v_flex()
+        .gap_1()
+        .child(div().text_caption().text_color(pal.text_muted).child(label))
+        .child(control)
 }
 
-/// The Script form, shown under the widget list.
+/// The Script form, separated cleanly under the built-in widget list.
 pub(super) fn section(
     view: &SwitcherDesignerView,
     pal: Palette,
@@ -168,11 +198,11 @@ pub(super) fn section(
 ) -> AnyElement {
     let form = &view.script;
     let ready = script_content("", form.command.read(cx).value().as_ref(), "", "").is_some();
-    let mut examples = h_flex().gap_1().flex_wrap();
+    let mut examples = h_flex().gap_1p5().flex_wrap();
     for (index, (key, title, command)) in EXAMPLES.into_iter().enumerate() {
         examples = examples.child(
-            Button::new(ElementId::Name(format!("script-example-{index}").into()))
-                .small()
+            control_button(ElementId::Name(format!("script-example-{index}").into()))
+                .outline()
                 .label(tr!(key).to_string())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.fill_script_example(title, command, window, cx);
@@ -180,25 +210,43 @@ pub(super) fn section(
         );
     }
     v_flex()
-        .gap_2()
-        .pt_4()
+        .gap_2p5()
+        .pt_3()
+        .border_t_1()
+        .border_color(pal.border)
         .child(super::sidebar::heading(
             pal,
             tr!("switcher_designer.script").to_string().into(),
         ))
-        .child(label(pal, tr!("switcher_designer.script_examples")))
-        .child(examples)
-        .child(label(pal, tr!("switcher_designer.script_title")))
-        .child(control_input(&form.title))
-        .child(label(pal, tr!("switcher_designer.script_command")))
-        .child(control_input(&form.command))
-        .child(label(pal, tr!("switcher_designer.script_every")))
-        .child(control_input(&form.every))
-        .child(label(pal, tr!("switcher_designer.script_choose")))
-        .child(control_input(&form.on_choose))
+        .child(field_group(
+            pal,
+            tr!("switcher_designer.script_examples"),
+            examples,
+        ))
+        .child(field_group(
+            pal,
+            tr!("switcher_designer.script_title"),
+            control_input(&form.title),
+        ))
+        .child(field_group(
+            pal,
+            tr!("switcher_designer.script_command"),
+            control_input(&form.command),
+        ))
+        .child(field_group(
+            pal,
+            tr!("switcher_designer.script_every"),
+            control_input(&form.every),
+        ))
+        .child(field_group(
+            pal,
+            tr!("switcher_designer.script_choose"),
+            control_input(&form.on_choose),
+        ))
         .child(
-            Button::new("add-script-widget")
-                .small()
+            control_button("add-script-widget")
+                .w_full()
+                .outline()
                 .disabled(!ready)
                 .label(tr!("switcher_designer.add").to_string())
                 .on_click(cx.listener(|this, _, _, cx| this.add_script(cx))),

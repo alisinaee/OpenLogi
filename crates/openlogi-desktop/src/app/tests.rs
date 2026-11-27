@@ -349,6 +349,46 @@ fn a_tab_opens_at_its_top_after_another_tab_scrolled(cx: &mut gpui::TestAppConte
     );
 }
 
+/// Nothing on a device page reaches past the window edge at the minimum
+/// width. The page slot once grew to its widest unwrapped line, which put
+/// every toggle of the Switcher tab outside the window.
+#[gpui::test]
+fn detail_pages_fit_the_window_at_every_width(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, px, size};
+
+    use crate::services::i18n::LOCALE_LOCK;
+    use crate::state::tests::direct_inventory;
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    let (_view, cx) = open_device_detail(
+        cx,
+        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
+        openlogi_core::config::Config::ephemeral(),
+    );
+    for width in [720., 899., 900., 1280.] {
+        cx.simulate_resize(size(px(width), px(800.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let item = cx
+            .debug_bounds("detail-navigation-Switcher")
+            .expect("the rail lists the Switcher tab");
+        cx.simulate_click(item.center(), Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for selector in [
+            "detail-content-slot",
+            "detail-tab-body",
+            "mouse-animate-desktop-switch-row-control",
+        ] {
+            let bounds = cx.debug_bounds(selector).expect("the Switcher tab shows");
+            assert!(
+                bounds.right() <= px(width),
+                "{selector} fits a {width} px window: {bounds:?}"
+            );
+        }
+        let rail = cx.debug_bounds("detail-rail").expect("the rail shows");
+        assert_eq!(rail.size.width < px(100.), width < 900.);
+    }
+}
+
 /// "Charging" replaces the bogus percentage only when charging *and* the
 /// reading is still 0% or absent with no level (cold start, no cached
 /// pre-charge value). A non-zero charge, a real 0% while discharging, or a

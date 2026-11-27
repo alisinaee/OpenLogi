@@ -158,9 +158,11 @@ fn validate_ring_action(action: &Action) -> Result<(), RingActionError> {
 #[serde(deny_unknown_fields)]
 pub struct ActionRingEntry {
     action: RingAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Always encoded: entries cross the positional bincode IPC inside a switcher
+    // canvas, where a skipped field corrupts the frame. TOML omits `None` itself.
+    #[serde(default)]
     icon: Option<ActionRingIcon>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     label: Option<String>,
 }
 

@@ -1,46 +1,54 @@
-//! The designer's page tabs above the stage: one tab per page with its name and
-//! tile count, a button to add a page, and a context menu per tab to rename,
-//! duplicate, reorder or delete it. Every change of the page list is one step of
-//! the model's shared history, so undo also brings a deleted page back.
+//! The designer's page tabs docked above the stage: one tab per page with its
+//! name and tile count pill, double-click to rename, a visible menu trigger on
+//! the active tab (plus right-click on any tab), and a button to add a page.
+//! Every change of the page list is one step of the model's shared history.
+
+use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    Anchor, App, AppContext as _, ClickEvent, Context, FontFeatures, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, WindowExt as _,
-    button::{ButtonVariant, ButtonVariants as _},
+    Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _},
     dialog::DialogButtonProps,
     h_flex,
     input::InputState,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement as _,
     tooltip::Tooltip,
 };
-use openlogi_core::switcher_layout::{LayoutError, MAX_NAME_CHARS, MAX_PAGES};
+use openlogi_core::switcher_layout::{LayoutError, MAX_PAGES};
 
-use super::SwitcherDesignerView;
 use super::stage::{PLUS_ICON, lucide};
+use super::{StageBackdrop, StageMode, SwitcherDesignerView};
 use crate::ui::components::{control_button, control_input, save_cancel_footer};
-use crate::ui::theme;
+use crate::ui::theme::{self, SelectableStyle as _};
 
 /// Height the page strip takes above the stage, in px.
-pub(super) const STRIP_H: f32 = 40.0;
+pub(super) const STRIP_H: f32 = 54.0;
 /// Widest a page's name grows in its tab before it is cut short, in px.
-const NAME_MAX_W: f32 = 160.0;
+const NAME_MAX_W: f32 = 210.0;
+
+const MORE_ICON: &str = "icons/ellipsis.svg";
 
 impl SwitcherDesignerView {
     /// Show page `index` on the stage. Not an edit: nothing is saved.
     pub(super) fn show_page(&mut self, index: usize, cx: &mut Context<Self>) {
         self.model.show_page(index);
-        self.refresh_motion();
+        self.reset_motion();
         cx.notify();
     }
 
     /// Add a page after the others and show it.
     pub(super) fn add_page(&mut self, cx: &mut Context<Self>) {
         let number = self.model.page_names().len() + 1;
-        let name = tr!("switcher_designer.page_default_name", number => number).to_string();
+        let name = self
+            .model
+            .unique_name(&tr!("switcher_designer.page_default_name", number => number));
         let added = self.model.add_page(name);
         self.finish_page_change(added, cx);
     }
@@ -48,10 +56,9 @@ impl SwitcherDesignerView {
     /// Copy page `index` right after itself and show the copy.
     fn duplicate_page(&mut self, index: usize, cx: &mut Context<Self>) {
         let title = page_name(index, self.model.page_names());
-        let name: String = tr!("switcher_designer.page_copy_name", name => title)
-            .chars()
-            .take(MAX_NAME_CHARS)
-            .collect();
+        let name = self
+            .model
+            .unique_name(&tr!("switcher_designer.page_copy_name", name => title));
         let done = self.model.duplicate_page(index, name);
         self.finish_page_change(done, cx);
     }
@@ -165,7 +172,7 @@ fn open_delete_dialog(
     });
 }
 
-/// What a tab's context menu needs to know about its page.
+/// What a tab's context or dropdown menu needs to know about its page.
 #[derive(Clone)]
 struct TabMenu {
     index: usize,
@@ -215,7 +222,7 @@ fn tab_menu(
             )
         };
         menu.item(
-            PopupMenuItem::new(tr!("switcher_designer.page_rename").to_string())
+            PopupMenuItem::new(format!("{}…", tr!("switcher_designer.page_rename")))
                 .disabled(first)
                 .on_click(move |_, window, cx| {
                     open_rename_dialog(window, cx, w_rename.clone(), index, rename_name.clone());
@@ -248,7 +255,184 @@ fn tab_menu(
     }
 }
 
-/// The strip above the stage.
+/// One tab in the page strip: rounded pill card with name, count pill,
+/// double-click rename, context menu, and a visible `⋯` menu trigger when active.
+fn page_tab(
+    menu: TabMenu,
+    tile_count: usize,
+    selected: bool,
+    pal: theme::Palette,
+    weak: &WeakEntity<SwitcherDesignerView>,
+    cx: &mut Context<SwitcherDesignerView>,
+) -> impl IntoElement {
+    let index = menu.index;
+    let name = menu.name.clone();
+    let tip = SharedString::from(name.clone());
+    let rename_weak = weak.clone();
+    let rename_name = name.clone();
+    let more_tip = SharedString::from(tr!("switcher_designer.page_actions").to_string());
+    h_flex()
+        .id(("designer-page", index))
+        .h(px(38.0))
+        .pl_3p5()
+        .pr(if selected { px(8.0) } else { px(14.0) })
+        .gap_2()
+        .items_center()
+        .flex_none()
+        .rounded(pal.control_radius)
+        .border_1()
+        .border_color(if selected {
+            theme::accent()
+        } else {
+            pal.border
+        })
+        .bg(if selected {
+            theme::accent_tint()
+        } else {
+            pal.panel
+        })
+        .text_size(px(14.0))
+        .font_weight(if selected {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_color(if selected {
+            pal.text_primary
+        } else {
+            pal.text_muted
+        })
+        .when(!selected, |tab| {
+            tab.hover(|s| {
+                s.bg(pal.control_hover)
+                    .border_color(theme::accent().opacity(0.45))
+                    .text_color(pal.text_primary)
+            })
+        })
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if event.click_count() >= 2 && index > 0 {
+                open_rename_dialog(window, cx, rename_weak.clone(), index, rename_name.clone());
+            } else {
+                this.show_page(index, cx);
+            }
+        }))
+        .child(div().max_w(px(NAME_MAX_W)).min_w_0().truncate().child(name))
+        .child(
+            div()
+                .px_2()
+                .h(px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(if selected {
+                    theme::accent().opacity(0.22)
+                } else {
+                    pal.control
+                })
+                .text_size(px(11.5))
+                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                .text_color(if selected {
+                    pal.text_primary
+                } else {
+                    pal.text_muted
+                })
+                .child(tile_count.to_string()),
+        )
+        .when(selected, |tab| {
+            tab.child(
+                Button::new(("designer-page-menu", index))
+                    .xsmall()
+                    .ghost()
+                    .icon(lucide(MORE_ICON))
+                    .accessibility_label(more_tip.clone())
+                    .tooltip(more_tip)
+                    .dropdown_menu_with_anchor(
+                        Anchor::TopRight,
+                        tab_menu(weak.clone(), menu.clone()),
+                    ),
+            )
+        })
+        .context_menu(tab_menu(weak.clone(), menu))
+}
+
+/// Compact `Edit | Preview` and backdrop switcher docked at the right end of
+/// the workspace strip.
+fn studio_controls(
+    view: &SwitcherDesignerView,
+    pal: theme::Palette,
+    cx: &mut Context<SwitcherDesignerView>,
+) -> impl IntoElement {
+    let mode = view.stage_mode;
+    let backdrop = view.stage_backdrop;
+    let mode_group = ButtonGroup::new("stage-mode")
+        .outline()
+        .child(
+            Button::new("stage-mode-edit")
+                .xsmall()
+                .label(tr!("switcher_designer.mode_edit"))
+                .selected(mode == StageMode::Edit)
+                .selected_segment(mode == StageMode::Edit, cx)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_stage_mode(StageMode::Edit, cx);
+                })),
+        )
+        .child(
+            Button::new("stage-mode-preview")
+                .xsmall()
+                .label(tr!("switcher_designer.mode_preview"))
+                .selected(mode == StageMode::Preview)
+                .selected_segment(mode == StageMode::Preview, cx)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_stage_mode(StageMode::Preview, cx);
+                })),
+        );
+
+    let backdrops = [
+        (
+            StageBackdrop::Studio,
+            "backdrop-studio",
+            "switcher_designer.backdrop_studio",
+        ),
+        (
+            StageBackdrop::Wallpaper,
+            "backdrop-wallpaper",
+            "switcher_designer.backdrop_wallpaper",
+        ),
+        (
+            StageBackdrop::Light,
+            "backdrop-light",
+            "switcher_designer.backdrop_light",
+        ),
+    ];
+    let mut backdrop_group = ButtonGroup::new("stage-backdrop").outline();
+    for (kind, id, key) in backdrops {
+        let selected = backdrop == kind;
+        backdrop_group = backdrop_group.child(
+            Button::new(id)
+                .xsmall()
+                .label(tr!(key))
+                .selected(selected)
+                .selected_segment(selected, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.stage_backdrop = kind;
+                    cx.notify();
+                })),
+        );
+    }
+
+    h_flex()
+        .flex_none()
+        .gap_2()
+        .items_center()
+        .child(div().w(px(1.0)).h(px(18.0)).bg(pal.border))
+        .child(backdrop_group)
+        .child(mode_group)
+}
+
+/// The docked workspace strip above the stage: page tabs on the left, studio
+/// backdrop and live Preview controls on the right.
 pub(super) fn page_strip(
     view: &SwitcherDesignerView,
     cx: &mut Context<SwitcherDesignerView>,
@@ -257,75 +441,52 @@ pub(super) fn page_strip(
     let current = view.model.current_page();
     let names = view.model.page_names();
     let weak = cx.entity().downgrade();
-    let mut tabs = h_flex()
-        .h_full()
-        .gap_2()
-        .items_center()
-        .min_w_0()
-        .overflow_hidden();
+    let mut tabs = h_flex().h_full().gap_1().items_center();
     for index in 0..names.len() {
-        let name = page_name(index, names);
-        let count = view.model.tile_count(index);
-        let selected = index == current;
-        let tip = SharedString::from(name.clone());
         let menu = TabMenu {
             index,
-            name: name.clone(),
+            name: page_name(index, names),
             count: names.len(),
         };
-        tabs = tabs.child(
-            h_flex()
-                .id(("designer-page", index))
-                .h_full()
-                .px_3()
-                .gap_2()
-                .items_center()
-                .flex_none()
-                .cursor_pointer()
-                .border_b_2()
-                .border_color(if selected {
-                    theme::accent()
-                } else {
-                    gpui::transparent_black()
-                })
-                .text_size(px(13.0))
-                .text_color(if selected {
-                    pal.text_primary
-                } else {
-                    pal.text_muted
-                })
-                .when(!selected, |tab| tab.hover(|s| s.bg(pal.control_hover)))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |this, _, _, cx| this.show_page(index, cx)))
-                .child(div().max_w(px(NAME_MAX_W)).min_w_0().truncate().child(name))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(pal.text_muted)
-                        .child(count.to_string()),
-                )
-                .context_menu(tab_menu(weak.clone(), menu)),
-        );
+        tabs = tabs.child(page_tab(
+            menu,
+            view.model.tile_count(index),
+            index == current,
+            pal,
+            &weak,
+            cx,
+        ));
     }
     let add = SharedString::from(tr!("switcher_designer.page_add").to_string());
+    tabs = tabs.child(
+        control_button("designer-page-add")
+            .outline()
+            .h(px(36.0))
+            .icon(lucide(PLUS_ICON))
+            .label(add.clone())
+            .accessibility_label(add.clone())
+            .tooltip(add)
+            .disabled(names.len() >= MAX_PAGES)
+            .on_click(cx.listener(|this, _, _, cx| this.add_page(cx))),
+    );
     h_flex()
+        .debug_selector(|| "designer-page-strip".into())
         .w_full()
         .h(px(STRIP_H))
         .flex_none()
-        .px_4()
+        .px_3()
         .gap_2()
         .items_center()
         .border_b_1()
         .border_color(pal.border)
-        .child(tabs)
+        .bg(pal.page)
         .child(
-            control_button("designer-page-add")
-                .ghost()
-                .w(px(theme::CONTROL_H))
-                .icon(lucide(PLUS_ICON))
-                .accessibility_label(add.clone())
-                .tooltip(add)
-                .disabled(names.len() >= MAX_PAGES)
-                .on_click(cx.listener(|this, _, _, cx| this.add_page(cx))),
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_x_scrollbar()
+                .child(tabs.gap_1p5()),
         )
+        .child(studio_controls(view, pal, cx))
 }

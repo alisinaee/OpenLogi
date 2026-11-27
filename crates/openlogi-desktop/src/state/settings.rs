@@ -6,9 +6,9 @@ use super::{AppState, StateEvent};
 use crate::platform::app_icon::AppIconExt as _;
 use gpui_component::ThemeMode;
 use openlogi_core::config::{
-    AppIcon, AppSettings, Appearance, AssetSourcePreference, DesktopSwitcherSize, DeviceViewMode,
-    MomentumScrolling, MouseProfileTarget, ThumbwheelSensitivity, UiScale,
-    VerticalScrollSensitivity, WheelEasing, WheelFeel,
+    AppDeviceSettings, AppIcon, AppSettings, Appearance, AssetSourcePreference,
+    DesktopSwitcherSize, DeviceViewMode, MomentumScrolling, MouseProfileTarget,
+    ThumbwheelSensitivity, UiScale, VerticalScrollSensitivity, WheelEasing, WheelFeel,
 };
 use openlogi_core::update_feed::UpdateChannel;
 
@@ -33,14 +33,9 @@ impl AppState {
         self.config
             .edit(|config| config.app_settings.launch_at_login = enabled);
         if self.persist_and_reload("launch-at-login setting") {
-            if let Err(error) = crate::platform::registration::ensure_registered() {
-                tracing::warn!(error, enabled, "service registration failed");
-            }
             // SMAppService is a blocking framework call: keep it off the UI thread.
             std::thread::spawn(move || {
-                if let Err(error) = crate::platform::registration::ensure_gui_login_item(enabled) {
-                    tracing::warn!(error, enabled, "GUI login item registration failed");
-                }
+                crate::platform::registration::sync_login_registration(enabled);
             });
         }
         StateEvent::SettingsChanged.into()
@@ -583,7 +578,7 @@ impl AppState {
             .get(key)
             .and_then(|device| device.per_app_settings.get(app))
             .and_then(|settings| settings.dpi);
-        Some(own.map_or((self.dpi_for_current(), false), |dpi| (dpi, true)))
+        Some(own.map_or_else(|| (self.dpi_for_current(), false), |dpi| (dpi, true)))
     }
 
     /// Sets (or, with `None`, clears) the open application profile's DPI on the
@@ -625,7 +620,7 @@ impl AppState {
             let device = config.devices.entry(device_key.to_string()).or_default();
             let settings = device.per_app_settings.entry(app.to_string()).or_default();
             settings.dpi = dpi;
-            if *settings == Default::default() {
+            if *settings == AppDeviceSettings::default() {
                 device.per_app_settings.remove(app);
             }
         });

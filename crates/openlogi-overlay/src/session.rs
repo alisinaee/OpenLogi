@@ -21,12 +21,14 @@ pub(crate) struct ClickAwaySession {
     session_id: AtomicU64,
     windows: AtomicUsize,
     interactive_switcher: AtomicBool,
+    clipboard: AtomicBool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ClickAwayAction {
     ring_session: Option<u64>,
     switcher: bool,
+    clipboard: bool,
 }
 
 /// Publication guard tied to one window of a ring.
@@ -46,12 +48,18 @@ impl ClickAwaySession {
             session_id: AtomicU64::new(0),
             windows: AtomicUsize::new(0),
             interactive_switcher: AtomicBool::new(false),
+            clipboard: AtomicBool::new(false),
         }
     }
 
     /// Record whether an interactive click-mode app switcher is currently open.
     pub(crate) fn set_interactive_switcher(&self, active: bool) {
         self.interactive_switcher.store(active, Ordering::Release);
+    }
+
+    /// Record whether the clipboard panel is open.
+    pub(crate) fn set_clipboard(&self, open: bool) {
+        self.clipboard.store(open, Ordering::Release);
     }
 
     /// Publish `session_id` until the last guard opened for this ring is dropped.
@@ -85,9 +93,11 @@ impl ClickAwaySession {
     fn observe_click_away(&self) -> Option<ClickAwayAction> {
         let ring_session = self.observe();
         let switcher = self.interactive_switcher.load(Ordering::Acquire);
-        (ring_session.is_some() || switcher).then_some(ClickAwayAction {
+        let clipboard = self.clipboard.load(Ordering::Acquire);
+        (ring_session.is_some() || switcher || clipboard).then_some(ClickAwayAction {
             ring_session,
             switcher,
+            clipboard,
         })
     }
 }
@@ -148,6 +158,10 @@ pub(crate) fn spawn_click_away_dismissal(
             cx.update(|cx| {
                 if let Some(session_id) = action.ring_session {
                     dismiss_click_away(cx, session_id);
+                }
+                if action.clipboard {
+                    crate::clipboard::dismiss(cx);
+                    live.set_clipboard(crate::clipboard::is_open(cx));
                 }
                 if action.switcher {
                     crate::app_switcher::dismiss_interactive(cx, &commands);
@@ -344,6 +358,7 @@ mod tests {
             Some(ClickAwayAction {
                 ring_session: None,
                 switcher: true,
+                clipboard: false,
             })
         );
 
@@ -353,6 +368,7 @@ mod tests {
             Some(ClickAwayAction {
                 ring_session: Some(9),
                 switcher: true,
+                clipboard: false,
             })
         );
 
@@ -362,6 +378,7 @@ mod tests {
             Some(ClickAwayAction {
                 ring_session: Some(9),
                 switcher: false,
+                clipboard: false,
             })
         );
 

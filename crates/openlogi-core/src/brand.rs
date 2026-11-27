@@ -184,6 +184,42 @@ impl Helper {
     }
 }
 
+/// OpenLogi's own app bundle, as the app the user knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnApp {
+    /// Its bundle identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The bundle's path.
+    pub bundle: std::path::PathBuf,
+}
+
+/// The OpenLogi app `executable` belongs to: the outermost bundle around it, so a
+/// helper inside the app names the app. `None` for a bare binary.
+#[must_use]
+pub fn own_app(executable: &Path) -> Option<OwnApp> {
+    let bundle = executable
+        .ancestors()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "app"))
+        .last()?;
+    // Only a dev bundle nests the helpers under their dev names.
+    let dev = bundle.join(Helper::Agent.dev_bundle_dir()).is_dir();
+    Some(OwnApp {
+        id: if dev {
+            dev_id(APP_ID)
+        } else {
+            APP_ID.to_owned()
+        },
+        name: if dev {
+            dev_name(APP_NAME)
+        } else {
+            APP_NAME.to_owned()
+        },
+        bundle: bundle.to_path_buf(),
+    })
+}
+
 /// The `.app` root of a packaged helper binary — `…/Foo.app/Contents/MacOS/foo`
 /// gives `…/Foo.app` — and `None` for a bare binary such as a cargo build
 /// output.
@@ -349,6 +385,20 @@ mod tests {
         DeeplinkCommand::CheckForUpdates,
         DeeplinkCommand::Quit,
     ];
+
+    #[test]
+    fn a_helper_names_the_app_around_it() {
+        let app = super::own_app(std::path::Path::new(
+            "/A/OpenLogi.app/Contents/Library/LoginItems/OpenLogi Agent.app/Contents/MacOS/x",
+        ))
+        .expect("a bundle");
+        assert_eq!(app.bundle, std::path::Path::new("/A/OpenLogi.app"));
+        assert_eq!(app.id, super::APP_ID);
+        assert_eq!(
+            super::own_app(std::path::Path::new("/target/debug/x")),
+            None
+        );
+    }
 
     #[test]
     fn url_round_trips() {

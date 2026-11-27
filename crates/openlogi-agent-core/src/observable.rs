@@ -24,8 +24,9 @@ use std::sync::{Mutex, PoisonError, RwLock};
 
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::brand::is_openlogi_foreground_id;
+use openlogi_core::clipboard::ClipboardSettings;
 use openlogi_core::device::{DeviceInventory, StandaloneDevice};
-use openlogi_core::switcher_layout::CanvasView;
+use openlogi_core::switcher_layout::{CanvasView, SwitcherSources};
 use openlogi_hook::Hook;
 use openlogi_ipc::{
     AgentSnapshot, AgentStatus, FlowPairingPhase, FlowPeerStatus, FlowStatus, ForegroundApps,
@@ -34,6 +35,7 @@ use openlogi_ipc::{
 };
 use tokio::sync::watch;
 
+use crate::clipboard::{ClipboardManager, ClipboardManagerOptions};
 use crate::live::{LiveBoard, Shown};
 use crate::lock_keys::LockKeyIndicator;
 use crate::notices::NoticeBoard;
@@ -44,6 +46,7 @@ pub struct ObservableState {
     tx: watch::Sender<Observation>,
     notices: NoticeBoard,
     lock_keys: LockKeyIndicator,
+    clipboard: ClipboardManager,
     switcher: RwLock<SwitcherInputs>,
     /// The canvas a click-mode switcher left open, awaiting a tile click or
     /// Close. `None` while no such switcher is open.
@@ -52,6 +55,12 @@ pub struct ObservableState {
     live: LiveBoard,
     /// The canvas on screen now and the id of its showing, for the live sampler.
     shown_canvas: Mutex<Option<Shown>>,
+    /// The view each overlay Clipboard section was switched to, by
+    /// `(page, row)`. See [`crate::switcher::ClipboardViewChoice`].
+    clipboard_views:
+        Mutex<std::collections::BTreeMap<(u8, u16), crate::switcher::ClipboardViewChoice>>,
+    /// The sources the switcher last read and when, for quick page turns.
+    switcher_sources: Mutex<Option<(std::time::Instant, SwitcherSources)>>,
     /// The id the next showing takes.
     next_showing: AtomicU64,
 }
@@ -102,12 +111,27 @@ impl ObservableState {
             tx,
             notices: NoticeBoard::default(),
             lock_keys: LockKeyIndicator::default(),
+            // Off until the agent arms and applies the settings, so a dormant
+            // agent polls nothing and opens no store.
+            clipboard: ClipboardManager::new(
+                ClipboardSettings::default(),
+                ClipboardManagerOptions::default(),
+            ),
             switcher: RwLock::default(),
             pinned_canvas: Mutex::default(),
             live: LiveBoard::default(),
             shown_canvas: Mutex::default(),
+            clipboard_views: Mutex::default(),
+            switcher_sources: Mutex::default(),
             next_showing: AtomicU64::new(1),
         }
+    }
+
+    /// The views the overlay's Clipboard sections were switched to.
+    pub(crate) fn clipboard_views(
+        &self,
+    ) -> &Mutex<std::collections::BTreeMap<(u8, u16), crate::switcher::ClipboardViewChoice>> {
+        &self.clipboard_views
     }
 
     /// The canvas a click-mode switcher left open, if any.
@@ -123,6 +147,11 @@ impl ObservableState {
     /// The canvas on screen now, with the id of its showing.
     pub(crate) fn shown_canvas(&self) -> &Mutex<Option<Shown>> {
         &self.shown_canvas
+    }
+
+    /// The sources the switcher last read and when it read them.
+    pub(crate) fn switcher_sources(&self) -> &Mutex<Option<(std::time::Instant, SwitcherSources)>> {
+        &self.switcher_sources
     }
 
     /// The id for a new showing.
@@ -153,6 +182,12 @@ impl ObservableState {
     #[must_use]
     pub fn lock_keys(&self) -> &LockKeyIndicator {
         &self.lock_keys
+    }
+
+    /// The clipboard history.
+    #[must_use]
+    pub const fn clipboard(&self) -> &ClipboardManager {
+        &self.clipboard
     }
 
     /// Replace what the app switcher builds its rows from.

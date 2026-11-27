@@ -84,6 +84,18 @@ pub fn ensure_gui_login_item(enabled: bool) -> Result<(), String> {
     platform::ensure_gui_login_item(enabled)
 }
 
+/// Converge both login registrations with the launch-at-login setting: the
+/// agent service, then the GUI's own login item. Blocking framework calls, so
+/// run it off the UI thread. Never fails off macOS.
+pub fn sync_login_registration(enabled: bool) {
+    if let Err(error) = ensure_registered() {
+        tracing::warn!(error, "service registration failed");
+    }
+    if let Err(error) = ensure_gui_login_item(enabled) {
+        tracing::warn!(error, enabled, "GUI login item registration failed");
+    }
+}
+
 /// Open System Settings on the Login Items pane — where the user re-enables a
 /// service whose status is [`ServiceStatus::RequiresApproval`].
 pub fn open_login_items_settings() {

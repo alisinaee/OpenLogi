@@ -2,9 +2,11 @@
 //! then replaces the layout, so a rejected edit changes nothing.
 
 use super::{
-    CellSize, Fill, FullScale, LayoutError, MAX_NAME_CHARS, MAX_ROW_HEIGHT, Membership,
-    Presentation, Row, RowAlign, RowKind, StartOn, SwitcherLayout, Tile, TileContent, Visibility,
-    WindowsMode, tiles_overlap,
+    CellSize, ClipboardSectionMode, Fill, FullScale, LayoutError, MAX_CLIPBOARD_ROWS,
+    MAX_CUSTOM_HEIGHT, MAX_CUSTOM_WIDTH, MAX_NAME_CHARS, MAX_ROW_HEIGHT, MAX_WINDOW_SCALE,
+    MIN_CUSTOM_HEIGHT, MIN_CUSTOM_WIDTH, MIN_WINDOW_SCALE, Membership, Presentation, Row, RowAlign,
+    RowKind, StartOn, SwitcherLayout, Tile, TileContent, TileTint, Visibility, WindowsMode,
+    tiles_overlap,
 };
 
 impl SwitcherLayout {
@@ -109,6 +111,99 @@ impl SwitcherLayout {
     pub fn set_start_on(&mut self, start: StartOn) -> Result<(), LayoutError> {
         self.transact(|layout| {
             layout.start = start;
+            Ok(())
+        })
+    }
+
+    /// Set the optional minimum overlay card width and height in logical px.
+    /// `None` lets that axis fit the grid tightly. Out-of-bounds values clamp
+    /// into the supported window size range.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_custom_size(
+        &mut self,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.custom_width = width.map(|w| w.clamp(MIN_CUSTOM_WIDTH, MAX_CUSTOM_WIDTH));
+            layout.custom_height = height.map(|h| h.clamp(MIN_CUSTOM_HEIGHT, MAX_CUSTOM_HEIGHT));
+            Ok(())
+        })
+    }
+
+    /// Set the overlay window zoom scale in percent (`MIN_WINDOW_SCALE..=MAX_WINDOW_SCALE`).
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; returns `Result` so every edit reads the same.
+    pub fn set_window_scale(&mut self, scale: u8) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            layout.window_scale = scale.clamp(MIN_WINDOW_SCALE, MAX_WINDOW_SCALE);
+            Ok(())
+        })
+    }
+
+    /// Set or clear the custom colour/gradient tint on tile `index` of row `row_id`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the row or tile is unknown.
+    pub fn set_tile_tint(
+        &mut self,
+        row_id: u16,
+        index: usize,
+        tint: Option<TileTint>,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            tile_mut(layout, row_id, index)?.tint = tint;
+            Ok(())
+        })
+    }
+
+    /// Configure a [`RowKind::Clipboard`] row's item count (`1..=MAX_CLIPBOARD_ROWS`).
+    pub fn set_clipboard_rows(&mut self, id: u16, rows: u8) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            let row = row_mut(layout, id)?;
+            row.clipboard_rows = rows.clamp(1, MAX_CLIPBOARD_ROWS);
+            Ok(())
+        })
+    }
+
+    /// Configure a [`RowKind::Clipboard`] row's layout mode (`List` or `Grid`).
+    pub fn set_clipboard_mode(
+        &mut self,
+        id: u16,
+        mode: ClipboardSectionMode,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, id)?.clipboard_mode = mode;
+            Ok(())
+        })
+    }
+
+    /// Toggle whether a [`RowKind::Clipboard`] row shows only pinned items.
+    pub fn set_clipboard_pinned_only(
+        &mut self,
+        id: u16,
+        pinned_only: bool,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, id)?.clipboard_pinned_only = pinned_only;
+            Ok(())
+        })
+    }
+
+    /// Toggle whether a [`RowKind::Clipboard`] row reveals item previews.
+    pub fn set_clipboard_show_contents(
+        &mut self,
+        id: u16,
+        show_contents: bool,
+    ) -> Result<(), LayoutError> {
+        self.transact(|layout| {
+            row_mut(layout, id)?.clipboard_show_contents = show_contents;
             Ok(())
         })
     }
@@ -301,6 +396,7 @@ impl SwitcherLayout {
                 h,
                 content,
                 locked: false,
+                tint: None,
             });
             Ok(())
         })
@@ -333,6 +429,7 @@ impl SwitcherLayout {
                         h,
                         content: TileContent::Slot,
                         locked: false,
+                        tint: None,
                     };
                     u32::from(col) + u32::from(w) <= u32::from(columns)
                         && line + h <= lines
@@ -347,6 +444,7 @@ impl SwitcherLayout {
                 h,
                 content,
                 locked: false,
+                tint: None,
             });
             Ok(cell)
         })
@@ -373,10 +471,15 @@ impl SwitcherLayout {
                 return Err(LayoutError::Locked);
             }
             let mut tile = layout.rows[source].tiles.remove(index);
+            let vacated = (tile.col, tile.line);
             tile.col = col;
             tile.line = line;
             let columns = layout.columns;
             let row = row_mut(layout, to_row)?;
+            // Within a row, neighbours close the gap the tile leaves behind.
+            if from_row == to_row {
+                shift_into_gap(row, &tile, vacated);
+            }
             row.tiles.push(tile);
             let anchor = row.tiles.len() - 1;
             // The moved tile takes its place and pushes whatever it lands on.
@@ -411,6 +514,7 @@ impl SwitcherLayout {
                 h,
                 content: TileContent::Slot,
                 locked: false,
+                tint: None,
             };
             if row
                 .tiles
@@ -435,6 +539,7 @@ impl SwitcherLayout {
                 h,
                 content,
                 locked: false,
+                tint: None,
             });
             Ok(())
         })
@@ -658,6 +763,7 @@ fn first_free_from(
                 h,
                 content: TileContent::Slot,
                 locked: false,
+                tint: None,
             };
             u32::from(col) + u32::from(w) <= u32::from(columns)
                 && u32::from(line) + u32::from(h) <= u32::from(row.height)
@@ -697,6 +803,74 @@ fn set_member(list: &mut Vec<String>, app: &str, membership: Membership) {
             }
         }
         Membership::Unlisted => list.retain(|id| id != app),
+    }
+}
+
+/// Make room for `moved`, which has left `vacated` in the same row, using that
+/// gap. On one line, same-size neighbours shift one place toward it; otherwise a
+/// same-size tile it lands on exactly swaps into it. When a tile in the way is
+/// locked or of another size, nothing changes and [`reflow`] decides.
+fn shift_into_gap(row: &mut Row, moved: &Tile, vacated: (u8, u8)) {
+    let same_spot = |row: &Row, (col, line): (u8, u8)| {
+        row.tiles.iter().position(|tile| {
+            (tile.col, tile.line, tile.w, tile.h) == (col, line, moved.w, moved.h)
+                && !is_fixed(row, tile)
+        })
+    };
+    let Some(landed_on) = same_spot(row, (moved.col, moved.line)) else {
+        return;
+    };
+    let distance = moved.col.abs_diff(vacated.0);
+    if moved.line == vacated.1 && distance.is_multiple_of(moved.w) {
+        let toward = |col: u8| {
+            if vacated.0 < moved.col {
+                col.saturating_sub(moved.w)
+            } else {
+                col + moved.w
+            }
+        };
+        let mut chain: Vec<(usize, u8)> = Vec::new();
+        let mut col = moved.col;
+        while col != vacated.0 {
+            let spot = Tile {
+                col,
+                ..moved.clone()
+            };
+            let Some(index) = same_spot(row, (col, moved.line)) else {
+                if row.tiles.iter().any(|tile| tiles_overlap(tile, &spot)) {
+                    return;
+                }
+                break;
+            };
+            chain.push((index, toward(col)));
+            col = toward(col);
+        }
+        for (index, col) in chain {
+            row.tiles[index].col = col;
+        }
+    } else {
+        let overlaps_others = row.tiles.iter().enumerate().any(|(index, tile)| {
+            index != landed_on
+                && tiles_overlap(
+                    tile,
+                    &Tile {
+                        col: vacated.0,
+                        line: vacated.1,
+                        ..moved.clone()
+                    },
+                )
+        });
+        let gap_overlaps_moved = tiles_overlap(
+            moved,
+            &Tile {
+                col: vacated.0,
+                line: vacated.1,
+                ..moved.clone()
+            },
+        );
+        if !overlaps_others && !gap_overlaps_moved {
+            (row.tiles[landed_on].col, row.tiles[landed_on].line) = vacated;
+        }
     }
 }
 

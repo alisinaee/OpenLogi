@@ -19,13 +19,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
-    FontWeight, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString, Size, Styled,
-    Window, WindowHandle, div, hsla, img, px, size,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Background,
+    BoxShadow, Context, FontFeatures, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Render,
+    SharedString, Size, Styled, Window, WindowHandle, div, hsla, img, linear_color_stop,
+    linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
 use openlogi_core::config::DesktopSwitcherSize;
 use openlogi_core::desktop_schema::{DesktopSchema, MAX_ICONS, SchemaApp, tint_hue};
 use openlogi_ipc::{DESKTOP_SWITCH_FADE, DESKTOP_SWITCH_HOLD, Notice, NoticeKind};
+use openlogi_ui::switcher_card::try_icon_palette;
 use tracing::warn;
 
 use crate::platform::NoticePlacement;
@@ -133,7 +135,9 @@ pub(crate) fn split(notices: Vec<Notice>) -> (Option<Switcher>, Vec<Notice>) {
                     size,
                 });
             }
-            NoticeKind::LowBattery { .. } => cards.push(notice),
+            NoticeKind::LowBattery { .. } | NoticeKind::ClipboardCopiedOnly { .. } => {
+                cards.push(notice);
+            }
             // Drawn by `app_switcher`, not here, until its module is wired in.
             NoticeKind::AppSwitcher { .. } | NoticeKind::AppCanvas { .. } => {}
         }
@@ -213,6 +217,9 @@ fn window_size((boxes, mapped): (u16, bool), scale: Scale) -> Size<Pixels> {
 #[derive(Clone, Debug, PartialEq)]
 struct Outline {
     hue: f32,
+    /// Two-stop `(primary, secondary)` palette auto-detected from the owning
+    /// app's icon PNG when available on disk.
+    palette: Option<(Hsla, Hsla)>,
     /// `[x, y, width, height]` in the map, in points.
     rect: [f32; 4],
 }
@@ -251,8 +258,11 @@ fn contents(schema: &DesktopSchema, index: usize) -> Contents {
                 .rev()
                 .filter_map(|window| {
                     let app = schema.app(window.app)?;
+                    let palette = try_icon_palette(app.icon.as_deref());
+                    let hue = palette.map_or_else(|| tint_hue(&app.id), |(primary, _)| primary.h);
                     Some(Outline {
-                        hue: tint_hue(&app.id),
+                        hue,
+                        palette,
                         rect: window.frame.scaled(MAP_W, MAP_H, MIN_OUTLINE),
                     })
                 })
@@ -265,11 +275,259 @@ fn contents(schema: &DesktopSchema, index: usize) -> Contents {
     }
 }
 
+fn tnum() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
+
 fn icon_element(path: &Path, side: f32) -> AnyElement {
-    img(path.to_path_buf())
-        .w(px(side))
-        .h(px(side))
-        .into_any_element()
+    let color_path = path.with_extension("color.png");
+    let chosen = if color_path.is_file() {
+        color_path
+    } else {
+        path.to_path_buf()
+    };
+    img(chosen).w(px(side)).h(px(side)).into_any_element()
+}
+
+/// The dominant two-stop app-icon palette for a desktop tile, extracted from
+/// its fullscreen app icon or its frontmost / largest windows' app icons.
+fn dominant_palette(contents: &Contents) -> Option<(Hsla, Hsla)> {
+    match contents {
+        Contents::Fullscreen { icon, .. } => {
+            try_icon_palette(icon.as_deref().and_then(Path::to_str))
+        }
+        Contents::Windows { outlines, icons } => {
+            let primary_pair = icons
+                .iter()
+                .flatten()
+                .find_map(|path| try_icon_palette(path.to_str()))
+                .or_else(|| outlines.last().and_then(|outline| outline.palette))
+                .or_else(|| {
+                    outlines.last().map(|outline| {
+                        (
+                            hsla(outline.hue, 0.76, 0.54, 1.0),
+                            hsla((outline.hue + 0.06).fract(), 0.80, 0.42, 1.0),
+                        )
+                    })
+                })?;
+            let (c1, default_c2) = primary_pair;
+            let distinct_second = outlines
+                .iter()
+                .rev()
+                .filter_map(|outline| outline.palette.map(|(p, _)| p))
+                .chain(
+                    icons
+                        .iter()
+                        .flatten()
+                        .filter_map(|path| try_icon_palette(path.to_str()).map(|(p, _)| p)),
+                )
+                .find(|p| {
+                    let diff = (p.h - c1.h).abs();
+                    diff.min(1.0 - diff) > 0.055
+                });
+            Some((c1, distinct_second.unwrap_or(default_c2)))
+        }
+    }
+}
+
+/// Renders one scaled window outline inside a desktop's mini-map using the
+/// owning app's extracted original icon colour palette.
+fn window_outline_element(outline: &Outline, is_current: bool, scale: Scale) -> impl IntoElement {
+    let [x, y, width, height] = outline.rect;
+    let (c1, c2) = outline.palette.unwrap_or_else(|| {
+        (
+            hsla(outline.hue, 0.78, 0.56, 1.0),
+            hsla((outline.hue + 0.05).fract(), 0.80, 0.44, 1.0),
+        )
+    });
+    let (fill_a1, fill_a2) = if is_current {
+        (0.88, 0.70)
+    } else {
+        (0.54, 0.38)
+    };
+    let fill = linear_gradient(
+        135.0,
+        linear_color_stop(
+            Hsla {
+                s: c1.s.clamp(0.66, 0.95),
+                l: c1.l.clamp(0.45, 0.60),
+                a: fill_a1,
+                ..c1
+            },
+            0.0,
+        ),
+        linear_color_stop(
+            Hsla {
+                s: c2.s.clamp(0.62, 0.92),
+                l: c2.l.clamp(0.35, 0.52),
+                a: fill_a2,
+                ..c2
+            },
+            1.0,
+        ),
+    );
+    div()
+        .absolute()
+        .left(scale.px(x))
+        .top(scale.px(y))
+        .w(scale.px(width))
+        .h(scale.px(height))
+        .rounded(scale.px(2.5))
+        .overflow_hidden()
+        // Fill alone tells the windows apart; a frame around each one, inside
+        // the map's and the tile's, reads as boxes in boxes.
+        .bg(fill)
+        .when(height >= 8.0, |window_box| {
+            window_box.child(div().w_full().h(px(1.0)).bg(hsla(
+                0.0,
+                0.0,
+                1.0,
+                if is_current { 0.30 } else { 0.16 },
+            )))
+        })
+}
+
+/// A 135° diagonal gradient blending `c1` and `c2` at controlled saturation,
+/// lightness, and alpha.
+fn diagonal_wash(c1: Hsla, c2: Hsla, sat_scale: f32, l1: f32, l2: f32, alpha: f32) -> Background {
+    linear_gradient(
+        135.0,
+        linear_color_stop(
+            Hsla {
+                s: (c1.s * sat_scale).clamp(0.10, 0.96),
+                l: l1,
+                a: alpha,
+                ..c1
+            },
+            0.0,
+        ),
+        linear_color_stop(
+            Hsla {
+                s: (c2.s * (sat_scale * 0.94)).clamp(0.08, 0.92),
+                l: l2,
+                a: alpha,
+                ..c2
+            },
+            1.0,
+        ),
+    )
+}
+
+/// The inner mini-map or full-screen stage of a mapped desktop tile.
+fn mapped_face(
+    contents: &Contents,
+    dominant: Option<(Hsla, Hsla)>,
+    is_current: bool,
+    scale: Scale,
+) -> AnyElement {
+    match contents {
+        Contents::Windows { outlines, .. } => {
+            let map_bg: Background = match (dominant, is_current) {
+                (Some((c1, c2)), true) => diagonal_wash(c1, c2, 0.72, 0.22, 0.15, 1.0),
+                (Some((c1, c2)), false) => diagonal_wash(c1, c2, 0.22, 0.14, 0.11, 1.0),
+                (None, _) => MAP_BACKDROP.into(),
+            };
+            div()
+                .relative()
+                .w(scale.px(MAP_W))
+                .h(scale.px(MAP_H))
+                .rounded(scale.px(5.0))
+                .overflow_hidden()
+                .bg(map_bg)
+                .children(
+                    outlines
+                        .iter()
+                        .map(|outline| window_outline_element(outline, is_current, scale)),
+                )
+                .into_any_element()
+        }
+        Contents::Fullscreen { name, icon } => {
+            // No box of its own: the icon and name sit on the tile, whose wash
+            // already carries the app's colours.
+            div()
+                .w(scale.px(MAP_W))
+                .h(scale.px(MAP_H))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(scale.px(3.0))
+                .children(
+                    icon.as_ref()
+                        .map(|icon| icon_element(icon, scale.len(BIG_ICON))),
+                )
+                .child(
+                    div()
+                        .max_w(scale.px(MAP_W - 8.0))
+                        .truncate()
+                        .font_weight(if is_current {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_size(scale.px(10.0))
+                        .text_color(if is_current { CURRENT_TEXT } else { IDLE_TEXT })
+                        .child(SharedString::from(name.clone())),
+                )
+                .into_any_element()
+        }
+    }
+}
+
+/// The desktop number badge pill in the bottom bar of a mapped tile.
+fn number_pill(
+    number: u16,
+    is_current: bool,
+    dominant: Option<(Hsla, Hsla)>,
+    scale: Scale,
+) -> impl IntoElement {
+    let pill_bg: Background = if is_current {
+        dominant.map_or_else(
+            || CURRENT_BOX.into(),
+            |(c1, c2)| {
+                linear_gradient(
+                    135.0,
+                    linear_color_stop(
+                        Hsla {
+                            s: c1.s.clamp(0.75, 0.98),
+                            l: c1.l.clamp(0.48, 0.60),
+                            ..c1
+                        },
+                        0.0,
+                    ),
+                    linear_color_stop(
+                        Hsla {
+                            s: c2.s.clamp(0.70, 0.94),
+                            l: c2.l.clamp(0.38, 0.52),
+                            ..c2
+                        },
+                        1.0,
+                    ),
+                )
+            },
+        )
+    } else {
+        IDLE_TEXT_BACKING.into()
+    };
+    let text = if is_current { CURRENT_TEXT } else { IDLE_TEXT };
+    div()
+        .min_w(scale.px(ROW_H))
+        .h(scale.px(ROW_H - 4.0))
+        .px(scale.px(5.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(scale.px(7.0))
+        .font_weight(if is_current {
+            FontWeight::BOLD
+        } else {
+            FontWeight::SEMIBOLD
+        })
+        .font_features(tnum())
+        .text_size(scale.px(12.0))
+        .bg(pill_bg)
+        .text_color(text)
+        .child(number.to_string())
 }
 
 /// One mapped box.
@@ -279,66 +537,79 @@ fn mapped_tile(
     contents: &Contents,
     scale: Scale,
 ) -> impl IntoElement {
-    let text = if is_current { CURRENT_TEXT } else { IDLE_TEXT };
-    let face = match contents {
-        Contents::Windows { outlines, .. } => div()
-            .relative()
-            .w(scale.px(MAP_W))
-            .h(scale.px(MAP_H))
-            .rounded(scale.px(4.0))
-            .overflow_hidden()
-            .bg(MAP_BACKDROP)
-            .children(outlines.iter().map(|outline| {
-                let [x, y, width, height] = outline.rect;
-                div()
-                    .absolute()
-                    .left(scale.px(x))
-                    .top(scale.px(y))
-                    .w(scale.px(width))
-                    .h(scale.px(height))
-                    .rounded(scale.px(2.0))
-                    .border_1()
-                    .border_color(hsla(outline.hue, 0.70, 0.66, 0.9))
-                    .bg(hsla(outline.hue, 0.70, 0.55, 0.38))
-            })),
-        Contents::Fullscreen { name, icon } => div()
-            .w(scale.px(MAP_W))
-            .h(scale.px(MAP_H))
-            .rounded(scale.px(4.0))
-            .bg(MAP_BACKDROP)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(scale.px(3.0))
-            .children(
-                icon.as_ref()
-                    .map(|icon| icon_element(icon, scale.len(BIG_ICON))),
-            )
-            .child(
-                div()
-                    .max_w(scale.px(MAP_W - 8.0))
-                    .truncate()
-                    .text_size(scale.px(10.0))
-                    .text_color(IDLE_TEXT)
-                    .child(SharedString::from(name.clone())),
-            ),
-    };
+    let dominant = dominant_palette(contents);
+    let face = mapped_face(contents, dominant, is_current, scale);
     let icons: &[Option<PathBuf>] = match contents {
         Contents::Windows { icons, .. } => icons,
         Contents::Fullscreen { .. } => &[],
     };
+    let tile_bg: Background = match (dominant, is_current) {
+        (Some((c1, c2)), true) => diagonal_wash(
+            c1,
+            c2,
+            0.94,
+            c1.l.clamp(0.40, 0.52),
+            c2.l.clamp(0.28, 0.40),
+            0.98,
+        ),
+        (Some((c1, c2)), false) => diagonal_wash(c1, c2, 0.22, 0.20, 0.16, 0.94),
+        (None, true) => linear_gradient(
+            135.0,
+            linear_color_stop(hsla(0.58, 0.72, 0.44, 0.98), 0.0),
+            linear_color_stop(hsla(0.60, 0.68, 0.32, 0.98), 1.0),
+        ),
+        (None, false) => IDLE_BOX.into(),
+    };
+    let border_colour = if is_current {
+        dominant.map_or(hsla(0.58, 0.90, 0.72, 1.0), |(c1, _)| Hsla {
+            s: (c1.s + 0.14).min(1.0),
+            l: (c1.l + 0.26).clamp(0.72, 0.88),
+            a: 1.0,
+            ..c1
+        })
+    } else {
+        dominant.map_or(hsla(0.0, 0.0, 1.0, 0.09), |(c1, _)| Hsla {
+            s: (c1.s * 0.35).clamp(0.12, 0.40),
+            l: 0.34,
+            a: 0.28,
+            ..c1
+        })
+    };
+    let glow_colour = dominant.map_or(CURRENT_BOX, |(c1, _)| c1);
     div()
+        .relative()
         .w(scale.px(TILE_W))
         .h(scale.px(TILE_H))
         .p(scale.px(TILE_PAD))
         .flex()
         .flex_col()
         .gap(scale.px(4.0))
-        .rounded(scale.px(8.0))
-        .border_2()
-        .border_color(if is_current { CURRENT_BOX } else { IDLE_BOX })
-        .bg(IDLE_BOX)
+        .rounded(scale.px(9.0))
+        // One frame in the whole card: the ring of the desktop you are on.
+        .when(is_current, |tile| tile.border(px(2.0)).border_color(border_colour))
+        .bg(tile_bg)
+        .opacity(if is_current { 1.0 } else { 0.82 })
+        .when(is_current, |tile| {
+            tile.shadow(vec![
+                BoxShadow {
+                    color: Hsla {
+                        a: 0.52,
+                        ..glow_colour
+                    },
+                    offset: point(px(0.0), px(3.0)),
+                    blur_radius: scale.px(14.0),
+                    spread_radius: px(0.5),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hsla(0.0, 0.0, 0.0, 0.38),
+                    offset: point(px(0.0), px(2.0)),
+                    blur_radius: scale.px(6.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ])
+        })
         .child(face)
         .child(
             div()
@@ -347,25 +618,7 @@ fn mapped_tile(
                 .flex_row()
                 .items_center()
                 .gap(scale.px(4.0))
-                .child(
-                    div()
-                        .min_w(scale.px(ROW_H))
-                        .h(scale.px(ROW_H - 4.0))
-                        .px(scale.px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(scale.px(7.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(scale.px(12.0))
-                        .bg(if is_current {
-                            CURRENT_BOX
-                        } else {
-                            IDLE_TEXT_BACKING
-                        })
-                        .text_color(text)
-                        .child(number.to_string()),
-                )
+                .child(number_pill(number, is_current, dominant, scale))
                 .children(icons.iter().filter_map(|icon| {
                     icon.as_ref()
                         .map(|icon| icon_element(icon, scale.len(ICON)))
@@ -388,14 +641,42 @@ impl Render for SwitcherView {
             .clone()
             .filter(|_| mapped(&self.switcher));
         let row = div()
+            .relative()
+            .overflow_hidden()
             .flex()
             .flex_row()
             .items_center()
             .gap(scale.px(BOX_GAP))
             .p(scale.px(CARD_PAD))
-            .rounded(scale.px(14.0))
+            .rounded(scale.px(15.0))
+            .border_1()
+            .border_color(hsla(0.0, 0.0, 1.0, 0.13))
             .bg(CARD)
-            .shadow_lg()
+            .shadow(vec![
+                BoxShadow {
+                    color: hsla(0.0, 0.0, 0.0, 0.45),
+                    offset: point(px(0.0), px(10.0)),
+                    blur_radius: px(24.0),
+                    spread_radius: px(-2.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hsla(0.0, 0.0, 0.0, 0.25),
+                    offset: point(px(0.0), px(2.0)),
+                    blur_radius: px(6.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ])
+            .child(
+                div()
+                    .absolute()
+                    .left(scale.px(12.0))
+                    .right(scale.px(12.0))
+                    .top(px(0.0))
+                    .h(px(1.0))
+                    .bg(hsla(0.0, 0.0, 1.0, 0.20)),
+            )
             .children((1..=boxes(&self.switcher)).map(|number| {
                 let is_current = number == current;
                 if let Some(schema) = &schema {
@@ -408,9 +689,22 @@ impl Render for SwitcherView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(scale.px(8.0))
+                    .rounded(scale.px(9.0))
+                    .when(is_current, |tile| {
+                        tile.border(px(2.0))
+                            .border_color(hsla(0.58, 0.85, 0.70, 1.0))
+                    })
                     .font_weight(FontWeight::SEMIBOLD)
-                    .bg(if is_current { CURRENT_BOX } else { IDLE_BOX })
+                    .font_features(tnum())
+                    .bg(if is_current {
+                        linear_gradient(
+                            135.0,
+                            linear_color_stop(CURRENT_BOX, 0.0),
+                            linear_color_stop(hsla(0.61, 0.78, 0.44, 1.0), 1.0),
+                        )
+                    } else {
+                        IDLE_BOX.into()
+                    })
                     .text_color(if is_current { CURRENT_TEXT } else { IDLE_TEXT })
                     .child(number.to_string())
                     .into_any_element()
@@ -569,7 +863,13 @@ pub(crate) fn present(cx: &mut App, shown: Option<Switcher>) {
     if let Err(error) = placed {
         warn!(%error, "could not position the desktop switcher window");
         let _ = handle.update(cx, |_, window, _| window.remove_window());
+        return;
     }
+    // Outside the update above, as the app switcher does: without it macOS
+    // keeps the window's own shadow and outline, a second frame around the
+    // card as big as the whole window.
+    #[cfg(not(target_os = "windows"))]
+    cx.defer(|_| crate::platform::configure_windows());
 }
 
 #[cfg(test)]
@@ -800,5 +1100,14 @@ mod tests {
             width(DesktopSwitcherSize::Medium),
             window_size((3, true), Scale(1.0)).width
         );
+    }
+
+    #[test]
+    fn real_app_icons_drive_window_outline_and_desktop_tile_colours() {
+        let fallback = contents(&schema(), 0);
+        let Some((dom_c1, _)) = dominant_palette(&fallback) else {
+            panic!("windowed desktop resolves a dominant palette");
+        };
+        assert!((dom_c1.h - tint_hue("com.b")).abs() < f32::EPSILON);
     }
 }

@@ -104,11 +104,11 @@ use menu_shortcut::{MenuPress, MenuShortcut};
 use scroll::dispatch_scroll;
 pub(super) use scroll::{post_phased_scroll, post_scroll, post_smooth_scroll};
 pub(super) use spaces::{
-    app_icons, natural_scrolling, open_windows, set_desktop_observer, set_desktop_schema,
-    set_desktop_switch,
+    AppPresence, app_icons, app_names, app_presence, natural_scrolling, open_windows,
+    set_desktop_observer, set_desktop_schema, set_desktop_switch,
 };
 use spaces::{next_desktop, previous_desktop};
-use symbolic_hotkey::{capture_region, screenshot};
+use symbolic_hotkey::{capture_region, screenshot, spotlight};
 pub use virtual_keyboard::{VirtualKeyboard, is_virtual_keyboard_product};
 
 // NX_KEYTYPE_* constants from <IOKit/hidsystem/ev_keymap.h>.
@@ -287,6 +287,7 @@ fn dispatch_native(native: NativeAction) {
         NativeAction::NextDesktop => next_desktop(),
         NativeAction::ShowDesktop => show_desktop(),
         NativeAction::LaunchpadShow => launchpad(),
+        NativeAction::Spotlight => spotlight(),
         NativeAction::LockScreen => press_combo(&super::parse_shortcut(LOCK_SCREEN_CHORD)),
         NativeAction::Screenshot => screenshot(),
         NativeAction::CaptureRegion => capture_region(),
@@ -459,6 +460,14 @@ pub(super) fn press_combo(combo: &KeyCombo) {
         return;
     };
     post_key(vk, combo_flags(combo));
+}
+
+/// Resolve the macOS virtual key code (`kVK_*`) for `combo`'s key under the
+/// active keyboard layout (falling back to US ANSI physical position), for
+/// Carbon `RegisterEventHotKey`.
+#[must_use]
+pub fn macos_virtual_keycode(combo: &KeyCombo) -> Option<u16> {
+    key_for(combo.key(), combo.has_command() || combo.has_super())
 }
 
 /// The key that types `usage`'s character under the user's keyboard layout;

@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::binding::{ButtonId, StepPx};
-use openlogi_core::switcher_layout::{CanvasView, SwitcherLayout, SwitcherSources};
+use openlogi_core::switcher_layout::{
+    CanvasView, ClipboardRowData, SwitcherLayout, SwitcherSources,
+};
 use openlogi_core::switcher_rows::{SwitcherRows, SwitcherWindow};
 
 use super::*;
@@ -35,6 +37,9 @@ fn window_page_view(ids: &[u32], pages: &[String], page: u8) -> CanvasView {
         frontmost: None,
         badges: BTreeMap::new(),
         readings: BTreeMap::new(),
+        app_statuses: BTreeMap::new(),
+        names: BTreeMap::new(),
+        clipboard: ClipboardRowData::default(),
     };
     SwitcherLayout::default_layout().view_page(&sources, pages, page)
 }

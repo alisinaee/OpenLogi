@@ -37,12 +37,16 @@ use objc2_app_kit::{
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
 };
 use objc2_foundation::{NSNotification, NSString};
+use openlogi_agent_core::clipboard::ClipboardManager;
+use openlogi_agent_core::observable::ObservableState;
 use openlogi_core::brand::{self, DeeplinkCommand};
+use openlogi_core::clipboard::ClearScope;
 use openlogi_core::config::AppIcon;
 use openlogi_hid::DeviceIoSignal;
 use tracing::{info, warn};
 
 use crate::activity_macos::{self, ActivityGate};
+use crate::clipboard;
 use crate::shutdown::{self, ShutdownRequestSender};
 use crate::status_item;
 
@@ -60,6 +64,8 @@ thread_local! {
     /// on the main thread, which is the same thread that installed it, so the
     /// affinity AppKit demands is the affinity the storage already has.
     static TRAY: RefCell<Option<TrayState>> = const { RefCell::new(None) };
+    /// The clipboard items' state, once the agent is armed.
+    static CLIPBOARD: RefCell<Option<ClipboardMenu>> = const { RefCell::new(None) };
     /// Where menu actions hand process termination to the async lifecycle.
     /// Kept separately because the AppKit loop still exists when the status
     /// item is hidden by preference.
@@ -134,6 +140,81 @@ pub fn set_visible(show: bool, app_icon: AppIcon) {
     });
 }
 
+/// Run `work` with the observable state, once the agent is armed.
+fn with_clipboard(work: impl FnOnce(&Arc<ObservableState>)) {
+    CLIPBOARD.with_borrow(|state| {
+        if let Some(state) = state {
+            work(&state.observable);
+        }
+    });
+}
+
+/// What the menu shows of the clipboard history.
+struct ClipboardMenu {
+    observable: Arc<ObservableState>,
+    enabled: bool,
+    paused: bool,
+    ignoring_next: bool,
+}
+
+/// Keep the menu's clipboard items in step with the history, for the life of
+/// the process. Must be called inside a Tokio runtime.
+pub fn follow_clipboard(observable: Arc<ObservableState>) {
+    tokio::spawn(async move {
+        let mut revisions = observable.clipboard().subscribe();
+        let mut shown = None;
+        loop {
+            if let Some(status) =
+                clipboard::blocking(&observable, ClipboardManager::menu_state).await
+                && shown != Some(status)
+            {
+                shown = Some(status);
+                let (enabled, paused, ignoring_next) = status;
+                let observable = Arc::clone(&observable);
+                DispatchQueue::main().exec_async(move || {
+                    CLIPBOARD.set(Some(ClipboardMenu {
+                        observable,
+                        enabled,
+                        paused,
+                        ignoring_next,
+                    }));
+                });
+                relocalize();
+            }
+            if revisions.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// Add the clipboard items, when the history is on.
+fn add_clipboard_items(menu: &objc2_app_kit::NSMenu, mtm: MainThreadMarker, target: &MenuTarget) {
+    CLIPBOARD.with_borrow(|state| {
+        let Some(state) = state.as_ref().filter(|state| state.enabled) else {
+            return;
+        };
+        let items = [
+            ("clipboard.menu_history", sel!(clipboardHistory:), false),
+            ("clipboard.menu_pause", sel!(clipboardPause:), state.paused),
+            (
+                "clipboard.menu_ignore_next",
+                sel!(clipboardIgnoreNext:),
+                state.ignoring_next,
+            ),
+            ("clipboard.menu_clear", sel!(clipboardClear:), false),
+        ];
+        for (key, action, checked) in items {
+            let item = status_item::new_action_item(mtm, &rust_i18n::t!(key), action, target, "");
+            if checked {
+                item.setState(objc2_app_kit::NSControlStateValueOn);
+            }
+            menu.addItem(&item);
+        }
+        status_item::add_separator(menu, mtm);
+    });
+}
+
 struct SessionTargetIvars {
     gate: Arc<ActivityGate>,
 }
@@ -194,6 +275,39 @@ define_class!(
         #[unsafe(method(checkForUpdates:))]
         fn check_for_updates(&self, _sender: Option<&AnyObject>) {
             open_command(DeeplinkCommand::CheckForUpdates);
+        }
+
+        #[unsafe(method(clipboardHistory:))]
+        fn clipboard_history(&self, _sender: Option<&AnyObject>) {
+            with_clipboard(clipboard::toggle_panel);
+        }
+
+        #[unsafe(method(clipboardPause:))]
+        fn clipboard_pause(&self, _sender: Option<&AnyObject>) {
+            with_clipboard(|observable| {
+                clipboard::detached(observable, |manager| {
+                    let _ = manager.toggle_paused();
+                });
+            });
+        }
+
+        #[unsafe(method(clipboardIgnoreNext:))]
+        fn clipboard_ignore_next(&self, _sender: Option<&AnyObject>) {
+            with_clipboard(|observable| {
+                clipboard::detached(observable, |manager| {
+                    let ignoring = manager.status().ignore_next_copy;
+                    manager.set_ignore_next_copy(!ignoring);
+                });
+            });
+        }
+
+        #[unsafe(method(clipboardClear:))]
+        fn clipboard_clear(&self, _sender: Option<&AnyObject>) {
+            with_clipboard(|observable| {
+                clipboard::detached(observable, |manager| {
+                    let _ = manager.clear(ClearScope::UnpinnedOnly);
+                });
+            });
         }
 
         #[unsafe(method(quitOpenLogi:))]
@@ -378,6 +492,7 @@ fn build_menu(mtm: MainThreadMarker, target: &MenuTarget) -> Retained<objc2_app_
     );
     menu.addItem(&show);
     status_item::add_separator(&menu, mtm);
+    add_clipboard_items(&menu, mtm, target);
 
     let settings = status_item::new_action_item(
         mtm,

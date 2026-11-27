@@ -17,6 +17,7 @@ use gpui::{
     Pixels, Render, SharedString, Size, StatefulInteractiveElement as _, Styled, Window,
     WindowBackgroundAppearance, WindowKind, WindowOptions, div, px, size, svg,
 };
+use openlogi_core::clipboard::CopyOnlyReason;
 use openlogi_ipc::{Notice, NoticeKind};
 use openlogi_ui::action_icons::LOW_BATTERY_ICON;
 use tracing::warn;
@@ -206,11 +207,27 @@ pub(crate) fn notice_text(kind: &NoticeKind) -> NoticeText {
             title: format!("{current} / {count}").into(),
             detail: SharedString::default(),
         },
+        NoticeKind::ClipboardCopiedOnly { reason } => NoticeText {
+            title: rust_i18n::t!("clipboard.copied_only").into_owned().into(),
+            detail: rust_i18n::t!(copied_only_key(reason)).into_owned().into(),
+        },
         // Drawn by `app_switcher`, never as a card.
         NoticeKind::AppSwitcher { .. } | NoticeKind::AppCanvas { .. } => NoticeText {
             title: SharedString::default(),
             detail: SharedString::default(),
         },
+    }
+}
+
+/// The catalog key that says why an item was copied and not pasted.
+const fn copied_only_key(reason: &CopyOnlyReason) -> &'static str {
+    match reason {
+        CopyOnlyReason::AccessibilityMissing => "clipboard.copied_only_accessibility",
+        CopyOnlyReason::SecureInputActive => "clipboard.copied_only_secure_input",
+        CopyOnlyReason::NoTargetApp => "clipboard.copied_only_no_target",
+        CopyOnlyReason::FrontmostAppChanged { .. } | CopyOnlyReason::TargetAppTimedOut => {
+            "clipboard.copied_only_app_changed"
+        }
     }
 }
 

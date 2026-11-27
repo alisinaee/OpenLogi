@@ -56,6 +56,7 @@ mod about;
 mod ai_agent;
 mod appearance;
 mod assets;
+mod clipboard;
 // Event-tap enumeration is a macOS (`CGEventTap`) concept; the Diagnostics page
 // that surfaces it is macOS-only.
 #[cfg(target_os = "macos")]
@@ -96,9 +97,9 @@ impl SettingsPage {
             // there (see the `mod permissions` cfg).
             Self::About => {
                 if cfg!(any(target_os = "macos", target_os = "linux")) {
-                    7
+                    8
                 } else {
-                    6
+                    7
                 }
             }
         }
@@ -130,6 +131,9 @@ pub struct SettingsView {
     _state_obs: Subscription,
     /// Refreshes installation metadata when the startup probe completes.
     _installation_obs: Subscription,
+    /// The Clipboard page's live state: the agent's status and the ignore-list fields.
+    clipboard_panel: Entity<clipboard::ClipboardPanel>,
+    _clipboard_obs: Subscription,
     /// Which themes the Appearance grid shows (All / Light / Dark).
     theme_filter: ThemeFilter,
     /// Free-text filter for the Appearance theme grid (search 50+ themes by name).
@@ -194,6 +198,9 @@ impl SettingsView {
         let updater_obs = cx.observe(&updater, |_, _, cx| cx.notify());
         let installation_obs =
             cx.observe_global::<crate::platform::installation::Installation>(|_, cx| cx.notify());
+        let clipboard_panel = cx.new(|cx| clipboard::ClipboardPanel::new(window, cx));
+        clipboard_panel.update(cx, |_, cx| clipboard::ClipboardPanel::refresh(cx));
+        let clipboard_obs = cx.observe(&clipboard_panel, |_, _, cx| cx.notify());
         let state_obs = Self::observe_app_state(cx);
         let activation_obs = Self::observe_registration_status(window, cx);
 
@@ -260,6 +267,8 @@ impl SettingsView {
             _activation_obs: activation_obs,
             _state_obs: state_obs,
             _installation_obs: installation_obs,
+            clipboard_panel,
+            _clipboard_obs: clipboard_obs,
             theme_filter: ThemeFilter::All,
             theme_search,
             initial_page,
@@ -649,6 +658,7 @@ impl Render for SettingsView {
                 self.asset_cache_desc.clone(),
             ))
             .page(ai_agent::ai_agent_page(view.clone()))
+            .page(clipboard::clipboard_page(&self.clipboard_panel, cx))
             .page(about::about_page(view, self.copied));
         // Surfaces competing macOS event taps (a pointer-lag cause) and, in debug
         // builds, the full tap list and a live event monitor. Appended after

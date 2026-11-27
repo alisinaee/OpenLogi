@@ -241,6 +241,9 @@ impl Wanted {
             demand,
         } = core;
         observable.set_virtual_keyboard(virtual_keyboard.status());
+        crate::clipboard::apply_saved(&observable);
+        #[cfg(target_os = "macos")]
+        crate::tray::follow_clipboard(Arc::clone(&observable));
         // Closing the channel turns post-arming declarations into no-ops in
         // the server's `declare_client` handler.
         drop(demand);
@@ -348,6 +351,9 @@ impl Armed {
                             .lock()
                             .await
                             .turn_keypad_page(device_key.as_deref(), turn);
+                    }
+                    ActionRequest::ToggleClipboardPanel => {
+                        crate::clipboard::toggle_panel(&running.observable);
                     }
                 },
                 Ok(()) = ring.changed() => {
@@ -544,6 +550,7 @@ impl Running {
         if self.orchestrator.lock().await.set_current_app(app) {
             self.inputs.dispatcher.cancel_all_buttons();
         }
+        crate::clipboard::front_app_changed(&self.observable);
     }
 
     /// While the ring is showing, the pointer is over the ring's own floating
@@ -798,6 +805,8 @@ impl Running {
         reason: &str,
         tray_guard: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> ! {
+        // "Clear on quit" means the user's Quit, not a relaunch or a signal.
+        self.observable.clipboard().shutdown(tray_guard.is_some());
         shutdown::release_hook_and_exit(
             self.hook.take(),
             &mut self.inputs,

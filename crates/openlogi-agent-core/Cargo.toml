@@ -23,18 +23,53 @@ openlogi-ui = { path = "../openlogi-ui", default-features = false }
 futures-lite = { workspace = true }
 # The keypad LCD watcher's doubling retry delay.
 backon = { workspace = true }
-# Keypad LCD tiles: rasterize an action icon's SVG and encode it as the JPEG
-# the keypad's image write carries. resvg matches the version gpui links.
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+atomic-write-file = { workspace = true }
+ring = { workspace = true }
+rusqlite = { workspace = true }
+# Keypad LCD tiles and clipboard image thumbnails. resvg matches the version gpui links.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 resvg = { version = "0.46", default-features = false }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 # The machine name Flow peers show for this computer.
 gethostname = "1.1.0"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk", "network"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 wait-timeout = "0.2.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = [
+    "NSBitmapImageRep",
+    "NSImageRep",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSRunningApplication",
+    "NSSound",
+    "NSWorkspace",
+] }
+objc2-foundation = { workspace = true, features = [
+    "NSArray",
+    "NSData",
+    "NSDictionary",
+    "NSError",
+    "NSString",
+    "NSURL",
+    "NSValue",
+] }
+objc2-vision = { workspace = true, features = [
+    "std",
+    "VNObservation",
+    "VNRecognizeTextRequest",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNTypes",
+] }
+security-framework = { workspace = true }
 
 [lints]
 workspace = true

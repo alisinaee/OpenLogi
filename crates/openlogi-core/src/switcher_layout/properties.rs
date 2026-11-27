@@ -31,6 +31,7 @@ fn arb_kind() -> impl Strategy<Value = RowKind> {
         Just(RowKind::Recent),
         Just(RowKind::MostUsed),
         Just(RowKind::List),
+        Just(RowKind::Clipboard),
     ]
 }
 
@@ -162,10 +163,7 @@ proptest! {
         prop_assert!(layout.validate().is_ok());
         for op in &ops {
             let before = layout.clone();
-            match apply(&mut layout, op) {
-                Ok(()) => prop_assert!(layout.validate().is_ok(), "{op:?} broke the layout"),
-                Err(_) => prop_assert_eq!(&layout, &before, "failed {:?} changed the layout", op),
-            }
+            if let Ok(()) = apply(&mut layout, op) { prop_assert!(layout.validate().is_ok(), "{op:?} broke the layout") } else { prop_assert_eq!(&layout, &before, "failed {:?} changed the layout", op) }
         }
     }
 
@@ -190,13 +188,8 @@ proptest! {
     fn no_tab_sits_under_the_close_button(layout in arb_layout(), pages in 2usize..=MAX_PAGES) {
         let names: Vec<String> = (0..pages).map(|i| format!("Page {i}")).collect();
         let view = layout.view_for_designer_page(&SwitcherSources::default(), &names, 0);
-        let width = view.w;
-        let close = Rect {
-            x: width - CLOSE_INSET - CLOSE_SIZE,
-            y: CLOSE_INSET,
-            w: CLOSE_SIZE,
-            h: CLOSE_SIZE,
-        };
+        let close = view.close_rect();
+        prop_assert!(close.x + close.w <= view.w);
         for tab in &view.tabs {
             prop_assert!(!overlaps(*tab, close), "tab {tab:?} under the close button {close:?}");
         }
@@ -231,7 +224,7 @@ proptest! {
             if u32::from(col) + u32::from(w) > u32::from(columns) {
                 break;
             }
-            tiles.push(Tile { col, line: 0, w, h: 1, content: TileContent::App("a".to_owned()), locked: false });
+            tiles.push(Tile { col, line: 0, w, h: 1, content: TileContent::App("a".to_owned()), locked: false, tint: None });
             col = col.saturating_add(w).saturating_add(skip % 3);
         }
         prop_assume!(!tiles.is_empty());
@@ -248,6 +241,10 @@ proptest! {
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
+            clipboard_rows: DEFAULT_CLIPBOARD_ROWS,
+            clipboard_mode: ClipboardSectionMode::List,
+            clipboard_pinned_only: false,
+            clipboard_show_contents: true,
         };
         let shift = centring_shift(&row, columns);
         let mut last_right = i32::MIN;

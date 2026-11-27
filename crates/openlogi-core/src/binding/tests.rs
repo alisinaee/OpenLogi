@@ -464,6 +464,7 @@ fn persisted_action_variant_names_are_stable() {
         "NextTrack",
         "None",
         "OpenApplication",
+        "OpenSpotlight",
         "Paste",
         "PlayPause",
         "PrevTab",
@@ -484,6 +485,7 @@ fn persisted_action_variant_names_are_stable() {
         "SelectAll",
         "SetDpiPreset",
         "ShowActionsRing",
+        "ClipboardHistory",
         "ShowDesktop",
         "Sleep",
         "TapKeyHoldingModifiers",
@@ -582,6 +584,7 @@ fn category_navigation_variants() {
     assert_eq!(Action::NextDesktop.category(), Category::Navigation);
     assert_eq!(Action::ShowDesktop.category(), Category::Navigation);
     assert_eq!(Action::LaunchpadShow.category(), Category::Navigation);
+    assert_eq!(Action::OpenSpotlight.category(), Category::Navigation);
 }
 
 #[test]
@@ -752,6 +755,7 @@ fn power_user_and_device_side_actions_lower_to_the_expected_bucket() {
         Action::SetDpiPreset(2),
         Action::ToggleSmartShift,
         Action::ShowActionsRing,
+        Action::ClipboardHistory,
     ] {
         assert_matches!(action.effect(), Effect::AgentSide);
     }

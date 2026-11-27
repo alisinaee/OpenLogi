@@ -114,7 +114,9 @@ pub(super) fn profiles_menu(
     let weak = cx.entity().downgrade();
     let label = tr!("switcher_designer.profiles").to_string();
     let button = control_button("profiles")
+        .outline()
         .icon(lucide(PROFILES_ICON))
+        .accessibility_label(label.clone())
         .tooltip(label.clone());
     let button = if narrow {
         button.w(px(theme::CONTROL_H))
@@ -200,10 +202,11 @@ fn profile_item(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> PopupMenuItem {
     let tip = SharedString::from(name.clone());
+    let elem_id = gpui::ElementId::Name(format!("{id}-{name}").into());
     PopupMenuItem::element(move |_, _| {
         let tip = tip.clone();
         div()
-            .id((id, 0usize))
+            .id(elem_id.clone())
             .max_w(px(NAME_MAX_W))
             .truncate()
             .child(name.clone())

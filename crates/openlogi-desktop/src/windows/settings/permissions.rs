@@ -245,13 +245,16 @@ fn permission_field(
                 .focus_visible(move |s| s.focus_ring(pal))
                 .child(action_label)
                 .on_click(move |_, _, cx| {
-                    // Accessibility must be prompted in the agent (it owns the
-                    // hook); prompting in the GUI would authorize the wrong
-                    // binary. Other panes just deep-link to System Settings.
-                    if matches!(permission, Permission::Accessibility)
-                        && let Some(state) = crate::state::AppState::try_global(cx)
+                    // The agent's own grants come with the app to drop into the
+                    // list. Prompting in the GUI would authorize the wrong binary.
+                    if status != PermissionStatus::Granted
+                        && matches!(
+                            permission,
+                            Permission::Accessibility | Permission::InputMonitoring
+                        )
                     {
-                        state.read(cx).request_accessibility_prompt();
+                        crate::windows::permission_helper::guide(permission, cx);
+                        return;
                     }
                     // The Camera pane only lists an app after its first
                     // AVFoundation request, so a deep link can't grant it.

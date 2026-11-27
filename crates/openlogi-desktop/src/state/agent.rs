@@ -147,6 +147,10 @@ impl AppState {
     /// CGEventTap, so the system dialog must name and authorize the *agent*
     /// binary; prompting in the GUI process (as the pre-split build did) would
     /// grant the wrong binary and the hook would never install.
+    #[cfg_attr(
+        target_os = "macos",
+        expect(dead_code, reason = "macOS shows the drag-and-drop helper instead")
+    )]
     pub fn request_accessibility_prompt(&self) {
         self.send_ipc(crate::services::ipc::RequestAccessibilityPrompt);
     }

@@ -8,6 +8,7 @@ pub mod api;
 pub mod assets;
 pub mod backlight;
 pub mod camera;
+pub mod clipboard;
 pub mod config;
 pub mod diag;
 pub mod fixture;
@@ -45,6 +46,9 @@ pub enum Command {
     /// Inspect and control standalone Logitech lights.
     #[command(subcommand)]
     Light(light::LightCmd),
+    /// Clipboard history through the running agent: list, search, pin, clear.
+    #[command(subcommand)]
+    Clipboard(clipboard::ClipboardCmd),
 }
 
 impl Command {
@@ -68,6 +72,7 @@ impl Command {
             Self::Diag(cmd) => cmd.run().await?,
             Self::Fixture(cmd) => cmd.run().await?,
             Self::Light(cmd) => cmd.run().await?,
+            Self::Clipboard(cmd) => cmd.run().await?,
         }
         Ok(ExitCode::SUCCESS)
     }

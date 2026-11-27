@@ -80,6 +80,7 @@ mod bindings;
 pub(crate) use bindings::AppOverrides;
 pub use bindings::BindingLayer;
 mod camera;
+mod clipboard;
 mod config;
 mod device_key;
 mod device_session;

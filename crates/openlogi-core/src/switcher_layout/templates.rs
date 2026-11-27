@@ -14,11 +14,21 @@ pub enum Template {
     Launcher,
     /// Windows plus two lists, "Tools" and "Status".
     Dashboard,
+    /// Bento Command Center: Windows, live telemetry & media widgets, and a quick-launch dock.
+    CommandCenter,
+    /// Ultra-clean minimal dock: Windows and Pinned apps without section titles.
+    MinimalDock,
 }
 
 impl Template {
     /// Every template, in menu order.
-    pub const ALL: [Self; 3] = [Self::Strip, Self::Launcher, Self::Dashboard];
+    pub const ALL: [Self; 5] = [
+        Self::Strip,
+        Self::Launcher,
+        Self::Dashboard,
+        Self::CommandCenter,
+        Self::MinimalDock,
+    ];
 
     /// The template's layout. Always valid.
     #[must_use]
@@ -56,8 +66,110 @@ impl Template {
                     status_row(),
                 ],
             ),
+            Self::CommandCenter => layout(
+                CellSize::L,
+                10,
+                Visibility::Shown,
+                Visibility::Shown,
+                vec![
+                    command_bento_row(),
+                    Row::automatic(2, RowKind::Windows),
+                    Row::list(3, "Quick Launch".to_owned()),
+                ],
+            ),
+            Self::MinimalDock => layout(
+                CellSize::L,
+                8,
+                Visibility::Shown,
+                Visibility::Hidden,
+                vec![
+                    Row::automatic(1, RowKind::Windows),
+                    Row::list(2, "Pinned".to_owned()),
+                ],
+            ),
         }
     }
+}
+
+/// The Command Center's 2-line Bento dashboard: Clock (2×1), Network (2×1),
+/// CPU/Memory/Storage/Battery (1×1 each), and Now Playing (2×2) + Keyboard (2×1).
+fn command_bento_row() -> Row {
+    let mut row = tall(Row::list(1, "Command Center".to_owned()), 2);
+    row.tiles = vec![
+        Tile {
+            col: 0,
+            line: 0,
+            w: 2,
+            h: 1,
+            content: TileContent::Widget(Widget::Clock(ClockStyle::H24)),
+            locked: false,
+            tint: None,
+        },
+        Tile {
+            col: 0,
+            line: 1,
+            w: 2,
+            h: 1,
+            content: TileContent::Widget(Widget::Network),
+            locked: false,
+            tint: None,
+        },
+        Tile {
+            col: 2,
+            line: 0,
+            w: 2,
+            h: 2,
+            content: TileContent::Widget(Widget::NowPlaying),
+            locked: false,
+            tint: None,
+        },
+        Tile {
+            col: 4,
+            line: 0,
+            w: 2,
+            h: 1,
+            content: TileContent::Widget(Widget::Cpu),
+            locked: false,
+            tint: None,
+        },
+        Tile {
+            col: 4,
+            line: 1,
+            w: 2,
+            h: 1,
+            content: TileContent::Widget(Widget::Memory),
+            locked: false,
+            tint: None,
+        },
+        Tile {
+            col: 6,
+            line: 0,
+            w: 2,
+            h: 1,
+            content: TileContent::Widget(Widget::Storage),
+            locked: false,
+            tint: None,
+        },
+        Tile {
+            col: 6,
+            line: 1,
+            w: 2,
+            h: 1,
+            content: TileContent::Widget(Widget::DeviceBattery),
+            locked: false,
+            tint: None,
+        },
+        Tile {
+            col: 8,
+            line: 0,
+            w: 2,
+            h: 2,
+            content: TileContent::Widget(Widget::KeyboardLayout),
+            locked: false,
+            tint: None,
+        },
+    ];
+    row
 }
 
 /// The Dashboard's "Status" list: a clock and the machine's load, each 2×2.
@@ -78,6 +190,7 @@ fn status_row() -> Row {
         h: 2,
         content: TileContent::Widget(widget),
         locked: false,
+        tint: None,
     })
     .collect();
     row
@@ -108,6 +221,9 @@ fn layout(
         never_show: Vec::new(),
         rows,
         presentation: Presentation::Card,
+        custom_width: None,
+        custom_height: None,
+        window_scale: super::DEFAULT_WINDOW_SCALE,
     }
 }
 

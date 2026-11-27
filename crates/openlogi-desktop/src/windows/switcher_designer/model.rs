@@ -3,7 +3,9 @@
 
 use std::mem;
 
-use openlogi_core::switcher_layout::{LayoutError, SwitcherLayout, SwitcherPage, validate_pages};
+use openlogi_core::switcher_layout::{
+    Appearance, LayoutError, MAX_NAME_CHARS, SwitcherLayout, SwitcherPage, validate_pages,
+};
 
 /// Most undo steps kept.
 pub const HISTORY_CAP: usize = 200;
@@ -31,13 +33,30 @@ struct PageSet {
     current: usize,
 }
 
-/// The pages the designer edits, with one undo and redo history for the whole
-/// list, so undo also brings back a removed page.
+impl PageSet {
+    /// Give every page the switcher-wide settings of the page at `index`.
+    fn share_from(&mut self, index: usize) {
+        let from = self.layouts[index].clone();
+        for layout in &mut self.layouts {
+            layout.adopt_shared(&from);
+        }
+    }
+}
+
+/// One undoable state of the designer: every page plus the shared appearance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Snapshot {
+    pages: PageSet,
+    appearance: Appearance,
+}
+
+/// The pages and appearance the designer edits, with one unified undo and redo
+/// history so ⌘Z steps back through layout, page, and Look changes in order.
 #[derive(Clone, Debug)]
 pub struct DesignerModel {
-    pages: PageSet,
-    history: Vec<PageSet>,
-    future: Vec<PageSet>,
+    state: Snapshot,
+    history: Vec<Snapshot>,
+    future: Vec<Snapshot>,
     selection: Selection,
 }
 
@@ -49,9 +68,20 @@ impl DesignerModel {
         Self::with_pages(draft, Vec::new())
     }
 
-    /// A model editing `first` and the pages after it.
+    /// A model editing `first` and the pages after it, with default appearance.
+    #[cfg(test)]
     #[must_use]
     pub fn with_pages(first: SwitcherLayout, extra: Vec<SwitcherPage>) -> Self {
+        Self::with_pages_and_appearance(first, extra, Appearance::default())
+    }
+
+    /// A model editing `first`, `extra`, and `appearance`.
+    #[must_use]
+    pub fn with_pages_and_appearance(
+        first: SwitcherLayout,
+        extra: Vec<SwitcherPage>,
+        appearance: Appearance,
+    ) -> Self {
         let mut layouts = vec![first];
         let mut names = vec![String::new()];
         for (index, page) in extra.into_iter().enumerate() {
@@ -63,11 +93,16 @@ impl DesignerModel {
             names.push(name);
             layouts.push(page.layout);
         }
+        let mut set = PageSet {
+            layouts,
+            names,
+            current: 0,
+        };
+        set.share_from(0);
         Self {
-            pages: PageSet {
-                layouts,
-                names,
-                current: 0,
+            state: Snapshot {
+                pages: set,
+                appearance,
             },
             history: Vec::new(),
             future: Vec::new(),
@@ -78,36 +113,71 @@ impl DesignerModel {
     /// The layout of the page being edited.
     #[must_use]
     pub fn draft(&self) -> &SwitcherLayout {
-        &self.pages.layouts[self.pages.current]
+        &self.state.pages.layouts[self.state.pages.current]
+    }
+
+    /// The switcher's shared appearance.
+    #[must_use]
+    pub const fn appearance(&self) -> &Appearance {
+        &self.state.appearance
+    }
+
+    /// Update the switcher's appearance as one step of the shared undo history.
+    /// Returns whether the appearance changed.
+    pub fn set_appearance(&mut self, next: Appearance) -> bool {
+        if next == self.state.appearance {
+            return false;
+        }
+        let before = self.state.clone();
+        self.state.appearance = next;
+        self.record(before);
+        true
     }
 
     /// The first page and the pages after it, as they are stored.
     #[must_use]
     pub fn stored(&self) -> (SwitcherLayout, Vec<SwitcherPage>) {
         let extra = self
+            .state
             .pages
             .layouts
             .iter()
-            .zip(&self.pages.names)
+            .zip(&self.state.pages.names)
             .skip(1)
             .map(|(layout, name)| SwitcherPage {
                 name: name.clone(),
                 layout: layout.clone(),
             })
             .collect();
-        (self.pages.layouts[0].clone(), extra)
+        (self.state.pages.layouts[0].clone(), extra)
     }
 
     /// The page names, the first being empty.
     #[must_use]
     pub fn page_names(&self) -> &[String] {
-        &self.pages.names
+        &self.state.pages.names
+    }
+
+    /// `wanted` as a page name no page has yet: cut to the longest name allowed,
+    /// with a number after it when it is taken.
+    #[must_use]
+    pub fn unique_name(&self, wanted: &str) -> String {
+        let cut = |suffix: &str| -> String {
+            let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
+            wanted.chars().take(room).chain(suffix.chars()).collect()
+        };
+        let max_suffix = self.state.pages.names.len() + 2;
+        std::iter::once(String::new())
+            .chain((2..=max_suffix).map(|number: usize| format!(" {number}")))
+            .map(|suffix| cut(&suffix))
+            .find(|name| !self.state.pages.names.contains(name))
+            .unwrap_or_default()
     }
 
     /// How many tiles page `index` holds, 0 for an unknown page.
     #[must_use]
     pub fn tile_count(&self, index: usize) -> usize {
-        self.pages.layouts.get(index).map_or(0, |layout| {
+        self.state.pages.layouts.get(index).map_or(0, |layout| {
             layout.rows.iter().map(|row| row.tiles.len()).sum()
         })
     }
@@ -115,13 +185,14 @@ impl DesignerModel {
     /// The index of the page being edited.
     #[must_use]
     pub const fn current_page(&self) -> usize {
-        self.pages.current
+        self.state.pages.current
     }
 
     /// The layouts of every page but the one being edited, in page order.
     pub fn other_layouts(&self) -> impl Iterator<Item = &SwitcherLayout> {
-        let current = self.pages.current;
-        self.pages
+        let current = self.state.pages.current;
+        self.state
+            .pages
             .layouts
             .iter()
             .enumerate()
@@ -142,8 +213,8 @@ impl DesignerModel {
 
     /// Edit page `index` instead. Not an edit: it adds no undo step.
     pub fn show_page(&mut self, index: usize) {
-        if index < self.pages.layouts.len() && index != self.pages.current {
-            self.pages.current = index;
+        if index < self.state.pages.layouts.len() && index != self.state.pages.current {
+            self.state.pages.current = index;
             self.selection = Selection::None;
         }
     }
@@ -162,9 +233,7 @@ impl DesignerModel {
                 next.columns = first.columns;
                 next.labels = first.labels;
                 next.titles = first.titles;
-                next.presentation = first.presentation;
-                next.full_scale = first.full_scale;
-                next.start = first.start;
+                next.adopt_shared(first);
                 next.never_show.clone_from(&first.never_show);
             }
             pages.layouts.push(next);
@@ -179,7 +248,7 @@ impl DesignerModel {
     ///
     /// Returns the rule the new name breaks; nothing changes then.
     pub fn rename_page(&mut self, index: usize, name: String) -> Result<(), LayoutError> {
-        if index == 0 || index >= self.pages.names.len() {
+        if index == 0 || index >= self.state.pages.names.len() {
             return Err(LayoutError::UnknownPage);
         }
         self.change_pages(|pages| pages.names[index] = name)
@@ -191,7 +260,7 @@ impl DesignerModel {
     ///
     /// Returns an error when there is no such page.
     pub fn remove_page(&mut self, index: usize) -> Result<(), LayoutError> {
-        if index == 0 || index >= self.pages.names.len() {
+        if index == 0 || index >= self.state.pages.names.len() {
             return Err(LayoutError::UnknownPage);
         }
         self.change_pages(|pages| {
@@ -211,7 +280,7 @@ impl DesignerModel {
     /// Returns an error when there is no such page, or the rule the new page
     /// list breaks (too many pages, a bad name); nothing changes then.
     pub fn duplicate_page(&mut self, index: usize, name: String) -> Result<(), LayoutError> {
-        if index >= self.pages.layouts.len() {
+        if index >= self.state.pages.layouts.len() {
             return Err(LayoutError::UnknownPage);
         }
         self.change_pages(|pages| {
@@ -229,7 +298,7 @@ impl DesignerModel {
     ///
     /// Returns an error when either index is not a page after the first.
     pub fn move_page(&mut self, from: usize, to: usize) -> Result<(), LayoutError> {
-        let count = self.pages.layouts.len();
+        let count = self.state.pages.layouts.len();
         if from == 0 || to == 0 || from >= count || to >= count {
             return Err(LayoutError::UnknownPage);
         }
@@ -270,21 +339,22 @@ impl DesignerModel {
                 pages.layouts.push(page.layout);
             }
             pages.current = 0;
+            pages.share_from(0);
         })
     }
 
     /// Run a change of the page list as one undo step, keeping it only when
     /// the result is valid.
     fn change_pages(&mut self, change: impl FnOnce(&mut PageSet)) -> Result<(), LayoutError> {
-        let before = self.pages.clone();
-        change(&mut self.pages);
+        let before = self.state.clone();
+        change(&mut self.state.pages);
         let (_, extra) = self.stored();
         if let Err(error) = validate_pages(&extra) {
-            self.pages = before;
+            self.state = before;
             return Err(error);
         }
-        if self.pages != before {
-            if self.pages.current != before.current {
+        if self.state != before {
+            if self.state.pages.current != before.pages.current {
                 self.selection = Selection::None;
             }
             self.record(before);
@@ -293,7 +363,7 @@ impl DesignerModel {
     }
 
     /// Keep `before` as an undo step and drop the redo steps.
-    fn record(&mut self, before: PageSet) {
+    fn record(&mut self, before: Snapshot) {
         self.history.push(before);
         if self.history.len() > HISTORY_CAP {
             self.history.remove(0);
@@ -305,7 +375,7 @@ impl DesignerModel {
     /// Run `edit` on the current page's layout. The core's edit operations are
     /// transactional, so a rejected edit leaves the draft as it was and adds no
     /// undo step. A successful edit that changed the draft adds one undo step
-    /// and clears redo.
+    /// and clears redo. A changed switcher-wide setting applies to every page.
     ///
     /// # Errors
     ///
@@ -314,13 +384,31 @@ impl DesignerModel {
         &mut self,
         edit: impl FnOnce(&mut SwitcherLayout) -> Result<T, LayoutError>,
     ) -> Result<T, LayoutError> {
-        let before = self.pages.clone();
-        let current = self.pages.current;
-        let out = edit(&mut self.pages.layouts[current])?;
-        if self.pages != before {
+        let before = self.state.clone();
+        let current = self.state.pages.current;
+        let out = edit(&mut self.state.pages.layouts[current])?;
+        self.state.pages.share_from(current);
+        if self.state != before {
             self.record(before);
         }
         Ok(out)
+    }
+
+    /// Replace the rows and grid of the page being edited with `next`'s. On a
+    /// switcher of several pages the switcher-wide settings stay as they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns the rule `next` breaks; nothing changes then.
+    pub fn replace_layout(&mut self, mut next: SwitcherLayout) -> Result<(), LayoutError> {
+        next.validate()?;
+        if self.state.pages.layouts.len() > 1 {
+            next.adopt_shared(self.draft());
+        }
+        self.apply(|layout| {
+            *layout = next;
+            Ok(())
+        })
     }
 
     /// Whether an edit can be undone.
@@ -340,8 +428,8 @@ impl DesignerModel {
         let Some(previous) = self.history.pop() else {
             return false;
         };
-        let shown = self.pages.current;
-        self.future.push(mem::replace(&mut self.pages, previous));
+        let shown = self.state.pages.current;
+        self.future.push(mem::replace(&mut self.state, previous));
         self.reselect_after_step(shown);
         true
     }
@@ -351,8 +439,8 @@ impl DesignerModel {
         let Some(next) = self.future.pop() else {
             return false;
         };
-        let shown = self.pages.current;
-        self.history.push(mem::replace(&mut self.pages, next));
+        let shown = self.state.pages.current;
+        self.history.push(mem::replace(&mut self.state, next));
         self.reselect_after_step(shown);
         true
     }
@@ -360,7 +448,7 @@ impl DesignerModel {
     /// After undo or redo: forget the selection when another page is now shown,
     /// else drop it only when its row or tile is gone.
     fn reselect_after_step(&mut self, shown_before: usize) {
-        if self.pages.current != shown_before {
+        if self.state.pages.current != shown_before {
             self.selection = Selection::None;
         }
         self.clamp_selection();
@@ -421,6 +509,47 @@ mod tests {
         assert_eq!(added.start, first.start);
         assert_eq!(added.never_show, first.never_show);
         assert_eq!(added.rows, SwitcherLayout::default_layout().rows);
+    }
+
+    #[test]
+    fn a_switcher_wide_setting_changes_on_every_page_at_once() {
+        let mut model = DesignerModel::with_pages(
+            SwitcherLayout::default_layout(),
+            vec![SwitcherPage {
+                name: "Work".to_owned(),
+                layout: SwitcherLayout {
+                    presentation: Presentation::FullScreen,
+                    ..SwitcherLayout::default_layout()
+                },
+            }],
+        );
+        let (_, extra) = model.stored();
+        assert_eq!(extra[0].layout.presentation, Presentation::Card);
+
+        model.show_page(1);
+        model
+            .apply(|layout| layout.set_presentation(Presentation::FullScreen))
+            .expect("always fits");
+        assert_eq!(model.stored().0.presentation, Presentation::FullScreen);
+
+        model
+            .replace_layout(SwitcherLayout::default_layout())
+            .expect("valid");
+        assert_eq!(model.draft().presentation, Presentation::FullScreen);
+    }
+
+    #[test]
+    fn a_new_page_name_is_unique_and_short_enough() {
+        let mut model = DesignerModel::new(SwitcherLayout::default_layout());
+        assert_eq!(model.unique_name("Work copy"), "Work copy");
+        model.add_page("Work copy".to_owned()).expect("adds page");
+        assert_eq!(model.unique_name("Work copy"), "Work copy 2");
+        let long = "x".repeat(40);
+        model
+            .add_page(model.unique_name(&long))
+            .expect("the cut name is valid");
+        let next = model.unique_name(&long);
+        assert_eq!(next, format!("{} 2", "x".repeat(30)));
     }
 
     #[test]

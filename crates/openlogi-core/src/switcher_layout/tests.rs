@@ -98,10 +98,15 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
                 h: 1,
                 content: TileContent::Slot,
                 locked: false,
+                tint: None,
             }],
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
+            clipboard_rows: DEFAULT_CLIPBOARD_ROWS,
+            clipboard_mode: ClipboardSectionMode::List,
+            clipboard_pinned_only: false,
+            clipboard_show_contents: false,
         }],
         ..SwitcherLayout::default_layout()
     };
@@ -127,6 +132,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             h: 1,
             content: TileContent::Slot,
             locked: false,
+            tint: None,
         },
         Tile {
             col: 0,
@@ -135,6 +141,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             h: 1,
             content: TileContent::Slot,
             locked: false,
+            tint: None,
         },
     ];
     let view = layout.view(&sources_with_windows(&["com.a", "com.b", "com.c"]));
@@ -476,7 +483,7 @@ fn moving_a_tile_onto_another_pushes_it_aside() {
         (1, 0),
         "the displaced tile slides right"
     );
-    assert!(layout.validate().is_ok());
+    layout.validate().unwrap();
 }
 
 #[test]
@@ -600,8 +607,12 @@ fn set_row_when_rejects_a_non_list_row() {
 #[test]
 fn the_overlay_view_hides_context_rows_but_the_designer_shows_them() {
     let mut layout = context_layout();
-    layout.place(2, (0, 0), (1, 1), app("com.pinned")).expect("fits");
-    layout.place(5, (0, 0), (1, 1), app("com.arc.tool")).expect("fits");
+    layout
+        .place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
+    layout
+        .place(5, (0, 0), (1, 1), app("com.arc.tool"))
+        .expect("fits");
     let mut sources = SwitcherSources::sample();
     assert_eq!(layout.view(&sources).rows.len(), 4);
     assert_eq!(layout.view_for_designer(&sources).rows.len(), 5);
@@ -649,14 +660,22 @@ fn a_widget_tile_shows_its_reading_or_waits() {
     let layout = clock_layout();
     let mut sources = SwitcherSources::default();
     let view = layout.view(&sources);
-    let row = view.rows.iter().find(|row| row.id == 2).expect("pinned row");
+    let row = view
+        .rows
+        .iter()
+        .find(|row| row.id == 2)
+        .expect("pinned row");
     let ViewEntry::Widget(waiting) = &row.tiles[1].entry else {
         panic!("a widget tile");
     };
     assert_eq!(waiting.reading.freshness, Freshness::Waiting);
     sources.readings.insert(Widget::Cpu, fresh("37%"));
     let view = layout.view(&sources);
-    let row = view.rows.iter().find(|row| row.id == 2).expect("pinned row");
+    let row = view
+        .rows
+        .iter()
+        .find(|row| row.id == 2)
+        .expect("pinned row");
     let ViewEntry::Widget(shown) = &row.tiles[1].entry else {
         panic!("a widget tile");
     };
@@ -704,6 +723,7 @@ fn widgets_belong_in_list_rows_only() {
         h: 1,
         content: TileContent::Widget(Widget::Cpu),
         locked: false,
+        tint: None,
     });
     assert_eq!(layout.validate(), Err(LayoutError::ItemInAutomaticRow));
 }
@@ -724,6 +744,7 @@ fn a_script_widget_needs_a_command_and_a_sane_interval() {
                 on_choose: String::new(),
             })),
             locked: false,
+            tint: None,
         });
         layout.validate()
     };
@@ -1043,7 +1064,48 @@ fn no_fill_row(tiles: Vec<Tile>, align: RowAlign) -> Row {
         locked: false,
         windows: WindowsMode::PerApp,
         align,
+        clipboard_rows: DEFAULT_CLIPBOARD_ROWS,
+        clipboard_mode: ClipboardSectionMode::List,
+        clipboard_pinned_only: false,
+        clipboard_show_contents: false,
     }
+}
+
+#[test]
+fn clipboard_section_supports_list_and_grid_with_ten_rows() {
+    let mut layout = SwitcherLayout::default_layout();
+    let row_id = layout
+        .add_row(RowKind::Clipboard)
+        .expect("add clipboard row");
+    layout.set_clipboard_rows(row_id, 10).expect("set 10 rows");
+    layout
+        .set_clipboard_mode(row_id, ClipboardSectionMode::List)
+        .expect("set list");
+    let list_geom = layout.geometry(RowFilter::Enabled);
+    let list_body = list_geom
+        .rows
+        .iter()
+        .find(|r| r.id == row_id)
+        .expect("row")
+        .body;
+    // Ten rows, then the footer with the item range and Show more.
+    assert_eq!(
+        list_body.h,
+        10 * CLIPBOARD_LIST_ROW_H + 10 * CLIPBOARD_LIST_GAP + CLIPBOARD_FOOTER_H
+    );
+
+    layout
+        .set_clipboard_mode(row_id, ClipboardSectionMode::Grid)
+        .expect("set grid");
+    let grid_geom = layout.geometry(RowFilter::Enabled);
+    let grid_body = grid_geom
+        .rows
+        .iter()
+        .find(|r| r.id == row_id)
+        .expect("row")
+        .body;
+    assert!(grid_body.h < list_body.h);
+    layout.validate().unwrap();
 }
 
 fn wide_tile(col: u8, w: u8) -> Tile {
@@ -1054,6 +1116,7 @@ fn wide_tile(col: u8, w: u8) -> Tile {
         h: 1,
         content: TileContent::App("a".to_owned()),
         locked: false,
+        tint: None,
     }
 }
 
@@ -1141,7 +1204,7 @@ fn shared_size_is_the_per_axis_maximum() {
 }
 
 #[test]
-fn an_expanded_geometry_is_centred_across_and_keeps_its_rows_at_the_top() {
+fn an_expanded_geometry_is_centred_on_both_axes() {
     let layout = SwitcherLayout::default_layout();
     let before = layout.geometry_paged(RowFilter::All, 2);
     let size = CardSize {
@@ -1151,17 +1214,17 @@ fn an_expanded_geometry_is_centred_across_and_keeps_its_rows_at_the_top() {
     let mut after = before.clone();
     after.expand_to(size);
     assert_eq!((after.w, after.h), (size.w, size.h));
-    let dx = 20;
+    let (dx, dy) = (20, 15);
     for (new, old) in after.rows.iter().zip(&before.rows) {
         assert_eq!(new.body.x, old.body.x + dx);
-        assert_eq!(new.body.y, old.body.y);
+        assert_eq!(new.body.y, old.body.y + dy);
         assert_eq!(
             new.title.map(|r| (r.x, r.y)),
-            old.title.map(|r| (r.x + dx, r.y))
+            old.title.map(|r| (r.x + dx, r.y + dy))
         );
         for (new_tile, old_tile) in new.tiles.iter().zip(&old.tiles) {
             assert_eq!(new_tile.x, old_tile.x + dx);
-            assert_eq!(new_tile.y, old_tile.y);
+            assert_eq!(new_tile.y, old_tile.y + dy);
         }
     }
     let pad = Metrics::of(Density::Regular).pad;
@@ -1238,10 +1301,15 @@ fn overlay_view_drops_empty_rows_while_designer_keeps_them() {
     let mut layout = SwitcherLayout::default_layout();
     assert!(layout.view(&SwitcherSources::default()).rows.is_empty());
     assert_eq!(
-        layout.view_for_designer(&SwitcherSources::default()).rows.len(),
+        layout
+            .view_for_designer(&SwitcherSources::default())
+            .rows
+            .len(),
         4
     );
-    layout.place(2, (0, 0), (1, 1), app("com.pinned")).expect("fits");
+    layout
+        .place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
     let view = layout.view(&sources_with_windows(&["com.a"]));
     let ids: Vec<u16> = view.rows.iter().map(|row| row.id).collect();
     assert_eq!(ids, vec![1, 2]);
@@ -1357,7 +1425,10 @@ fn motion_with_step_scales_travel_by_step_px() {
         slow.motion_with_step(14, 0, doubled),
         "another 14 counts (28 total) crosses to tile two"
     );
-    assert_eq!(slow.selection(), Some(&ViewEntry::Window(window(2, "com.b"))));
+    assert_eq!(
+        slow.selection(),
+        Some(&ViewEntry::Window(window(2, "com.b")))
+    );
 
     let mut fast = CanvasSelection::open(view);
     let halved = StepPx::try_from(60).expect("in range");
@@ -1365,7 +1436,10 @@ fn motion_with_step_scales_travel_by_step_px() {
         fast.motion_with_step(7, 0, halved),
         "7 counts crosses to tile two at halved step"
     );
-    assert_eq!(fast.selection(), Some(&ViewEntry::Window(window(2, "com.b"))));
+    assert_eq!(
+        fast.selection(),
+        Some(&ViewEntry::Window(window(2, "com.b")))
+    );
 }
 
 #[test]
@@ -1399,12 +1473,191 @@ fn edit_methods_set_row_windows_align_full_scale_and_start_on() {
         Err(LayoutError::NotAutomatic)
     );
 
-    layout
-        .set_full_scale(FullScale::Fill)
-        .expect("always fits");
+    layout.set_full_scale(FullScale::Fill).expect("always fits");
     assert_eq!(layout.full_scale, FullScale::Fill);
-    layout
-        .set_start_on(StartOn::First)
-        .expect("always fits");
+    layout.set_start_on(StartOn::First).expect("always fits");
     assert_eq!(layout.start, StartOn::First);
+}
+
+#[test]
+fn moving_a_tile_along_a_line_closes_its_gap_and_across_lines_swaps() {
+    let mut layout = SwitcherLayout::default_layout();
+    let list = layout.add_row(RowKind::List).expect("room for a list");
+    let app = |id: &str| TileContent::App(id.to_owned());
+    for (cell, id) in [((0, 0), "a"), ((1, 0), "b"), ((2, 0), "c"), ((0, 1), "d")] {
+        layout.set_row_height(list, 2).expect("two lines");
+        layout.place(list, cell, (1, 1), app(id)).expect("fits");
+    }
+    let at = |layout: &SwitcherLayout, id: &str| {
+        layout
+            .rows
+            .iter()
+            .flat_map(|row| &row.tiles)
+            .find(|tile| tile.content == app(id))
+            .map(|tile| (tile.col, tile.line))
+    };
+    layout.move_tile(list, 0, list, (2, 0)).expect("a moves");
+    assert_eq!(at(&layout, "b"), Some((0, 0)));
+    assert_eq!(at(&layout, "c"), Some((1, 0)));
+    assert_eq!(at(&layout, "a"), Some((2, 0)));
+    // `a` is last now, `d` sits before it.
+    layout.move_tile(list, 3, list, (0, 1)).expect("a moves");
+    assert_eq!(at(&layout, "a"), Some((0, 1)));
+    assert_eq!(at(&layout, "d"), Some((2, 0)));
+}
+
+#[test]
+fn overlay_view_retains_clipboard_section_even_when_empty_or_disabled() {
+    let mut layout = SwitcherLayout::default_layout();
+    let clip_id = layout
+        .add_row(RowKind::Clipboard)
+        .expect("room for clipboard row");
+    let view = layout.view(&SwitcherSources::default());
+    let row = view
+        .rows
+        .iter()
+        .find(|row| row.id == clip_id)
+        .expect("overlay view must retain enabled Clipboard row");
+    assert_eq!(row.kind, RowKind::Clipboard);
+    assert!(row.clipboard.is_some());
+}
+
+fn clip(id: u64) -> crate::clipboard::ClipSummary {
+    crate::clipboard::ClipSummary {
+        id,
+        kind: crate::clipboard::ClipKind::Text,
+        preview: format!("item {id}"),
+        direction: crate::clipboard::TextDirection::default(),
+        source_app_id: None,
+        source_app_name: None,
+        first_copied_ms: 0,
+        last_copied_ms: 0,
+        copy_count: 1,
+        byte_size: 6,
+        pin_key: None,
+        custom_title: None,
+        image_size: None,
+        file_count: 0,
+        swatch: None,
+        thumbnail_path: None,
+        preview_matches: Vec::new(),
+        title_matches: Vec::new(),
+    }
+}
+
+#[test]
+fn a_clipboard_section_carries_the_whole_history_to_scroll_through() {
+    let mut layout = SwitcherLayout::default_layout();
+    let id = layout.add_row(RowKind::Clipboard).expect("room");
+    layout.set_clipboard_rows(id, 3).expect("rows");
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=40).map(clip).collect();
+    sources.clipboard.total_items = 40;
+    let view = layout.view(&sources);
+    let clip = view
+        .rows
+        .iter()
+        .find(|row| row.id == id)
+        .and_then(|row| row.clipboard.as_ref())
+        .expect("clipboard section");
+    // Three show at once, all forty are there for the scroll.
+    assert_eq!((clip.max_items, clip.items.len(), clip.offset), (3, 40, 0));
+}
+
+#[test]
+fn the_clipboard_page_puts_every_pin_above_the_rest_of_the_history() {
+    let mut first = SwitcherLayout::default_layout();
+    first.columns = 7;
+    let page = SwitcherLayout::clipboard_page(&first, 9);
+    assert_eq!(page.columns, 7);
+    let rows: Vec<_> = page
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.id,
+                row.kind,
+                row.clipboard_rows,
+                row.clipboard_pinned_only,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (CLIPBOARD_PAGE_PINNED_ROW, RowKind::Clipboard, 9, true),
+            (
+                CLIPBOARD_PAGE_HISTORY_ROW,
+                RowKind::Clipboard,
+                MAX_CLIPBOARD_ROWS,
+                false
+            ),
+        ]
+    );
+    // Never stored, so the one-section-per-kind rule of saved layouts does
+    // not apply: this page has two Clipboard sections on purpose.
+    // Nothing pinned: no empty Pinned section.
+    let bare = SwitcherLayout::clipboard_page(&first, 0);
+    assert_eq!(bare.rows.len(), 1);
+    assert_eq!(bare.rows[0].id, CLIPBOARD_PAGE_HISTORY_ROW);
+}
+
+#[test]
+fn the_clipboard_page_fills_a_taller_card_and_history_skips_the_pins() {
+    let first = SwitcherLayout::default_layout();
+    let page = SwitcherLayout::clipboard_page(&first, 2);
+    let names = vec![String::new(), String::new()];
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=30)
+        .map(|id| crate::clipboard::ClipSummary {
+            pin_key: (id <= 2).then_some(if id == 1 { 'a' } else { 'b' }),
+            ..clip(id)
+        })
+        .collect();
+    let mut view = page.view_page(&sources, &names, 1);
+    let before: Vec<_> = view.rows.iter().map(|row| (row.title, row.body)).collect();
+    let tall = CardSize {
+        w: view.w,
+        h: view.h + 400,
+    };
+    view.finish_clipboard_page(tall);
+    let pad = view.tabs[0].y;
+    let (pins, history) = (&view.rows[0], &view.rows[1]);
+    // Both keep their place at the top; History runs to the bottom edge.
+    assert_eq!((pins.title, pins.body), before[0]);
+    assert_eq!(history.body.y, before[1].1.y);
+    assert_eq!(history.body.y + history.body.h + pad, view.h);
+    let pinned: Vec<u64> = pins
+        .clipboard
+        .as_ref()
+        .expect("pins")
+        .items
+        .iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(pinned, vec![1, 2]);
+    let history_items = &history.clipboard.as_ref().expect("history").items;
+    assert_eq!(history_items.len(), 28);
+    assert!(history_items.iter().all(|item| item.pin_key.is_none()));
+}
+
+#[test]
+fn the_clipboard_page_takes_a_shorter_card_without_growing_it() {
+    let first = SwitcherLayout::default_layout();
+    let page = SwitcherLayout::clipboard_page(&first, 0);
+    let names = vec![String::new(), String::new()];
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=50).map(clip).collect();
+    let mut view = page.view_page(&sources, &names, 1);
+    let short = CardSize {
+        w: view.w,
+        h: view.h - 120,
+    };
+    view.finish_clipboard_page(short);
+    assert_eq!(view.h, short.h);
+    let history = &view.rows[0];
+    assert_eq!(history.body.y + history.body.h + view.tabs[0].y, short.h);
 }

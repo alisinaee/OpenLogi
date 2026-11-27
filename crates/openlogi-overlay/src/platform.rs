@@ -8,7 +8,7 @@ mod placement;
 mod windows;
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) use placement::{NoticePlacement, RingPlacement};
+pub(crate) use placement::{NoticePlacement, RingPlacement, panel_window};
 
 /// The display the cursor is on, where the platform can tell; `None` means
 /// the caller cannot tell displays apart and keeps its usual placement.
@@ -144,10 +144,19 @@ pub fn configure_application() {
 #[cfg(target_os = "macos")]
 pub fn configure_windows() {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSPanel, NSWindowCollectionBehavior, NSWindowStyleMask};
+    use objc2_app_kit::{
+        NSApplication, NSPanel, NSUserInterfaceItemIdentification as _, NSWindowCollectionBehavior,
+        NSWindowStyleMask,
+    };
 
     if let Some(marker) = MainThreadMarker::new() {
         for window in NSApplication::sharedApplication(marker).windows() {
+            if window
+                .identifier()
+                .is_some_and(|id| id.to_string() == KEYBOARD_PANEL_ID)
+            {
+                continue;
+            }
             window.setStyleMask(NSWindowStyleMask::NonactivatingPanel);
             window.setHasShadow(false);
             window.setCollectionBehavior(
@@ -164,6 +173,59 @@ pub fn configure_windows() {
 /// No native application policy is required away from macOS.
 #[cfg(not(target_os = "macos"))]
 pub fn configure_application() {}
+
+/// The identifier of a panel that may take the keyboard, so
+/// [`configure_windows`] leaves it alone.
+#[cfg(target_os = "macos")]
+const KEYBOARD_PANEL_ID: &str = "org.openlogi.overlay.keyboard-panel";
+
+/// What gives `window` the keyboard, to be called with no GPUI update running:
+/// AppKit calls back into GPUI as the window becomes key. It does not activate
+/// OpenLogi: the app in front
+/// stays in front, and gets the keyboard back when the window closes.
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "GPUI exposes its NSView only as a raw window handle"
+)]
+pub(crate) fn keyboard_taker(window: &gpui::Window) -> Option<impl FnOnce() + use<>> {
+    use objc2_app_kit::{
+        NSPanel, NSUserInterfaceItemIdentification as _, NSView, NSWindowCollectionBehavior,
+        NSWindowStyleMask,
+    };
+    use objc2_foundation::NSString;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return None;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: GPUI keeps this NSView alive for as long as the window exists, and
+    // the overlay only calls this from its main-thread App update.
+    let view: &NSView = unsafe { appkit.ns_view.cast().as_ref() };
+    let native = view.window()?;
+    Some(move || {
+        native.setIdentifier(Some(&NSString::from_str(KEYBOARD_PANEL_ID)));
+        native.setStyleMask(NSWindowStyleMask::NonactivatingPanel);
+        native.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        if let Some(panel) = native.downcast_ref::<NSPanel>() {
+            panel.setBecomesKeyOnlyIfNeeded(false);
+        }
+        native.makeKeyAndOrderFront(None);
+    })
+}
+
+/// Other platforms focus the window as they open it.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn keyboard_taker(window: &gpui::Window) -> Option<fn()> {
+    window.activate_window();
+    None
+}
 
 /// Linux needs no additional native window configuration here.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -483,4 +545,128 @@ pub(crate) use placement::cursor_usable;
 #[cfg(target_os = "windows")]
 pub(crate) fn cursor_usable(_cx: &gpui::App) -> Option<gpui::Size<gpui::Pixels>> {
     None
+}
+
+/// Where the system's glass sits in a window, in points from its top-left, and
+/// how it looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Glass {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
+    pub(crate) radius: f32,
+    /// Whether the glass takes its light appearance.
+    pub(crate) light: bool,
+}
+
+/// Put `glass` behind what GPUI draws in `window`, or take it away. macOS 26
+/// and later give Liquid Glass; earlier ones give the older blur. Other systems
+/// have neither, and the card's own translucent fill shows alone.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn set_glass(_window: &gpui::Window, _glass: Option<Glass>) {}
+
+/// The identifier of the view [`set_glass`] adds, to find it again.
+#[cfg(target_os = "macos")]
+const GLASS_ID: &str = "org.openlogi.overlay.glass";
+
+/// See the other platforms' `set_glass`.
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "GPUI exposes no glass material; the view is a sibling under GPUI's own NSView"
+)]
+pub(crate) fn set_glass(window: &gpui::Window, glass: Option<Glass>) {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{msg_send, sel};
+    use objc2_app_kit::{NSView, NSWindowOrderingMode};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: GPUI keeps this NSView alive for as long as the window exists, and
+    // the overlay only calls this from its main-thread App update.
+    let view: &NSView = unsafe { appkit.ns_view.cast().as_ref() };
+    // SAFETY: main thread, as above; the superview owns `view`.
+    let Some(parent) = (unsafe { view.superview() }) else {
+        return;
+    };
+    let id = NSString::from_str(GLASS_ID);
+    let existing = parent.subviews().into_iter().find(|sub| {
+        // SAFETY: `identifier` takes nothing and returns an NSString or nil.
+        let found: Option<Retained<NSString>> = unsafe { msg_send![&**sub, identifier] };
+        found.is_some_and(|found| found.to_string() == GLASS_ID)
+    });
+    let Some(glass) = glass else {
+        if let Some(existing) = existing {
+            existing.removeFromSuperview();
+        }
+        return;
+    };
+    let bounds = parent.bounds();
+    let height = f64::from(glass.h);
+    // AppKit counts from the bottom unless the view is flipped.
+    let y = if parent.isFlipped() {
+        f64::from(glass.y)
+    } else {
+        bounds.size.height - f64::from(glass.y) - height
+    };
+    let frame = NSRect::new(
+        NSPoint::new(f64::from(glass.x), y),
+        NSSize::new(f64::from(glass.w), height),
+    );
+    let view_for_glass = existing.or_else(|| {
+        let class =
+            AnyClass::get(c"NSGlassEffectView").or_else(|| AnyClass::get(c"NSVisualEffectView"))?;
+        // SAFETY: both classes are NSView subclasses whose designated
+        // initializer is `initWithFrame:`; the +1 result is adopted once.
+        let made: Retained<NSView> = unsafe {
+            let allocated: *mut AnyObject = msg_send![class, alloc];
+            let made: *mut AnyObject = msg_send![allocated, initWithFrame: frame];
+            Retained::from_raw(made.cast())?
+        };
+        // SAFETY: NSView adopts NSUserInterfaceItemIdentification.
+        let _: () = unsafe { msg_send![&*made, setIdentifier: &*id] };
+        parent.addSubview_positioned_relativeTo(&made, NSWindowOrderingMode::Below, Some(view));
+        Some(made)
+    });
+    let Some(made) = view_for_glass else {
+        return;
+    };
+    made.setFrame(frame);
+    let radius = f64::from(glass.radius);
+    let appearance_name = NSString::from_str(if glass.light {
+        "NSAppearanceNameAqua"
+    } else {
+        "NSAppearanceNameDarkAqua"
+    });
+    // SAFETY: every selector below is checked or belongs to NSView/NSAppearance,
+    // and its arguments have the documented types.
+    unsafe {
+        if let Some(class) = AnyClass::get(c"NSAppearance") {
+            let appearance: *mut AnyObject = msg_send![class, appearanceNamed: &*appearance_name];
+            let _: () = msg_send![&*made, setAppearance: appearance];
+        }
+        let has_radius: bool = msg_send![&*made, respondsToSelector: sel!(setCornerRadius:)];
+        if has_radius {
+            let _: () = msg_send![&*made, setCornerRadius: radius];
+        } else {
+            // NSVisualEffectView: blur what is behind the window, always active.
+            let _: () = msg_send![&*made, setMaterial: 13_isize];
+            let _: () = msg_send![&*made, setBlendingMode: 0_isize];
+            let _: () = msg_send![&*made, setState: 1_isize];
+            made.setWantsLayer(true);
+            let layer: *mut AnyObject = msg_send![&*made, layer];
+            if !layer.is_null() {
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMasksToBounds: true];
+            }
+        }
+    }
 }

@@ -136,6 +136,7 @@ pub(super) fn control_row(
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 // Dimmed while auto owns the value, but still draggable —
                 // grabbing the slider takes the control over to manual.
                 .when(dimmed, |s| s.opacity(0.55))

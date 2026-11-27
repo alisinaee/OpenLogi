@@ -246,6 +246,13 @@ pub enum Action {
     /// swipe), it is a balanced tap of the switcher chord. Appended — variant
     /// order is wire format.
     AppSwitcher,
+    /// Open or toggle the clipboard history panel at its configured position.
+    /// Handled by the background agent over IPC. Appended — variant order is
+    /// wire format.
+    ClipboardHistory,
+    /// Open the system search (macOS Spotlight) with the user's own shortcut.
+    /// Appended — variant order is wire format.
+    OpenSpotlight,
 }
 
 /// Which of a held chord's keys stay down for the lifetime of the press.
@@ -316,6 +323,7 @@ macro_rules! for_each_unit_action {
             // Editing
             Copy "Copy" "common.copy" Editing Copy,
             Paste "Paste" "common.paste" Editing Paste,
+            ClipboardHistory "Clipboard History" "actions.clipboard_history" Editing Paste,
             Cut "Cut" "common.cut" Editing Cut,
             Undo "Undo" "common.undo" Editing Undo,
             Redo "Redo" "common.redo" Editing Redo,
@@ -338,6 +346,7 @@ macro_rules! for_each_unit_action {
             NextDesktop "Next Desktop" "actions.next_desktop" Navigation NextDesktop,
             ShowDesktop "Show Desktop" "actions.show_desktop" Navigation Monitor,
             LaunchpadShow "Launchpad" "actions.launchpad" Navigation Applications,
+            OpenSpotlight "Spotlight Search" "actions.open_spotlight" Navigation Search,
             // System
             None "Do Nothing" "pointer.do_nothing" System Ban,
             LockScreen "Lock Screen" "actions.lock_screen" System Lock,

@@ -7,12 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
 
 use openlogi_core::binding::{Action, ActionRingEntry};
 use openlogi_core::brand::is_openlogi_foreground_id;
 use openlogi_core::switcher_layout::{
-    CanvasView, CellSize, RowFilter, StartOn, SwitcherLayout, SwitcherPage, SwitcherSources,
-    TileContent, ViewEntry, Visibility, Widget, shared_size,
+    AppStatus, CanvasView, CardSize, CellSize, ClipboardSectionMode, RowFilter, RowKind, StartOn,
+    SwitcherLayout, SwitcherPage, SwitcherSources, TileContent, ViewEntry, Visibility, Widget,
+    shared_size,
 };
 use openlogi_core::switcher_rows::{
     Activation, AppUsage, MAX_ROW_LEN, SwitcherRow, SwitcherRowRules, SwitcherWindow,
@@ -20,6 +22,9 @@ use openlogi_core::switcher_rows::{
 
 use crate::live::{Shown, start_sampler};
 use crate::observable::ObservableState;
+
+/// How long a page turn reuses the windows and icons read for the canvas on show.
+const SOURCES_REUSE: Duration = Duration::from_secs(3);
 
 /// The settings and history the canvas is built from, as the orchestrator last
 /// set them.
@@ -169,6 +174,9 @@ impl SwitcherPort for NoSwitcherOverlay {
             tab_cursor: None,
             full_scale: openlogi_core::switcher_layout::FullScale::Natural,
             appearance: openlogi_core::switcher_layout::Appearance::default(),
+            app_statuses: std::collections::BTreeMap::new(),
+            window_scale: openlogi_core::switcher_layout::DEFAULT_WINDOW_SCALE,
+            clipboard_page: None,
         }
     }
 
@@ -237,6 +245,30 @@ impl ObservableSwitcher {
         }
     }
 
+    /// The sources of the showing in progress. A page turned while the canvas is
+    /// `on_show` reuses what was read moments ago, so turning pages is quick and
+    /// every page shows the same windows; anything older is read again.
+    fn session_sources(&self, on_show: bool) -> SwitcherSources {
+        let mut last = self
+            .observable
+            .switcher_sources()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if on_show
+            && let Some((taken, sources)) = last.as_ref()
+            && taken.elapsed() < SOURCES_REUSE
+        {
+            // The history is in memory and changes under the open switcher
+            // (pin, delete), so it is never reused.
+            let mut sources = sources.clone();
+            sources.clipboard = self.observable.clipboard().switcher_row_data();
+            return sources;
+        }
+        let sources = self.sources(&[]);
+        *last = Some((Instant::now(), sources.clone()));
+        sources
+    }
+
     /// What the switcher's views are filled from, read now: the open windows,
     /// the app rows and the icon file of each app they name. Icons are drawn
     /// for the apps of the rows, the layout's list tiles and `extra_icon_ids`,
@@ -244,11 +276,23 @@ impl ObservableSwitcher {
     #[must_use]
     pub fn sources(&self, extra_icon_ids: &[String]) -> SwitcherSources {
         let (windows, mut icons) = openlogi_inject::open_windows();
-        // An app with a window is running; the rows only ever ask that.
-        let running: Vec<String> = windows.iter().map(|w| w.app.id.clone()).collect();
+        let mut app_statuses = openlogi_inject::app_statuses();
+        // An app with a window is running; so is one the system lists.
+        let running: Vec<String> = windows
+            .iter()
+            .map(|w| w.app.id.clone())
+            .chain(app_statuses.keys().cloned())
+            .collect();
         let (windows, rows, listed, frontmost) = self
             .observable
             .read_switcher(|inputs| resolve_sources_rows(inputs, windows, &running));
+        let names = openlogi_inject::app_names(&listed);
+        let clipboard = self.observable.clipboard().switcher_row_data();
+        let clip_apps: Vec<String> = clipboard
+            .items
+            .iter()
+            .filter_map(|item| item.source_app_id.clone())
+            .collect();
         let wanted = rows
             .pinned
             .iter()
@@ -256,9 +300,15 @@ impl ObservableSwitcher {
             .chain(&rows.most_used)
             .map(|app| app.app.id.clone())
             .chain(listed)
+            .chain(clip_apps)
             .chain(extra_icon_ids.iter().cloned());
         let missing = missing_icons(wanted, &icons);
         icons.extend(openlogi_inject::app_icons(&missing));
+        if let Some(id) = &frontmost
+            && let Some(status) = app_statuses.get_mut(id)
+        {
+            *status = AppStatus::Active;
+        }
         SwitcherSources {
             windows,
             rows,
@@ -266,6 +316,9 @@ impl ObservableSwitcher {
             frontmost,
             badges: openlogi_inject::dock_badges(),
             readings: self.observable.live().readings(),
+            app_statuses,
+            names,
+            clipboard,
         }
     }
 }
@@ -344,8 +397,12 @@ fn resolve_sources_rows(
     if !missing_listed.is_empty() {
         let unrestricted = SwitcherRowRules::default();
         for chunk in missing_listed.chunks(MAX_ROW_LEN) {
-            rows.pinned
-                .extend(inputs.usage.rows(&unrestricted, chunk, running, None).pinned);
+            rows.pinned.extend(
+                inputs
+                    .usage
+                    .rows(&unrestricted, chunk, running, None)
+                    .pinned,
+            );
         }
     }
     for app in &mut rows.pinned {
@@ -374,39 +431,202 @@ fn fallback_app_name(id: &str) -> String {
         .to_owned()
 }
 
+/// The view the user switched one overlay Clipboard section to, kept with the
+/// saved view it replaced. It applies only while the saved layout still holds
+/// that view, so changing the row in the designer takes over again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClipboardViewChoice {
+    saved: (ClipboardSectionMode, bool),
+    chosen: (ClipboardSectionMode, bool),
+}
+
+/// Show each Clipboard section of `layout`, page `page`, as `views` chose.
+fn apply_clipboard_views(
+    layout: &mut SwitcherLayout,
+    page: u8,
+    views: &BTreeMap<(u8, u16), ClipboardViewChoice>,
+) {
+    for row in &mut layout.rows {
+        let Some(choice) = views.get(&(page, row.id)) else {
+            continue;
+        };
+        if row.kind == RowKind::Clipboard
+            && (row.clipboard_mode, row.clipboard_pinned_only) == choice.saved
+        {
+            (row.clipboard_mode, row.clipboard_pinned_only) = choice.chosen;
+        }
+    }
+}
+
+impl ObservableSwitcher {
+    /// Show the Clipboard section `row` of page `page` as `mode`, only pinned
+    /// items when `pinned_only`, and redraw the open switcher.
+    pub fn set_clipboard_view(
+        &self,
+        page: u8,
+        row: u16,
+        mode: ClipboardSectionMode,
+        pinned_only: bool,
+    ) {
+        if Some(page) == self.clipboard_page_index() {
+            let first = self
+                .observable
+                .read_switcher(|inputs| inputs.layout.clone());
+            let pinned = self.observable.clipboard().pinned_count();
+            let saved = SwitcherLayout::clipboard_page(&first, pinned)
+                .rows
+                .into_iter()
+                .find(|r| r.id == row)
+                .map(|r| (r.clipboard_mode, r.clipboard_pinned_only));
+            if let Some(saved) = saved {
+                self.choose_clipboard_view(page, row, saved, (mode, pinned_only));
+            }
+            return;
+        }
+        let saved = self.observable.read_switcher(|inputs| {
+            let layout = match usize::from(page) {
+                0 => Some(&inputs.layout),
+                n => inputs.pages.get(n - 1).map(|page| &page.layout),
+            }?;
+            layout
+                .rows
+                .iter()
+                .find(|r| r.id == row && r.kind == RowKind::Clipboard)
+                .map(|r| (r.clipboard_mode, r.clipboard_pinned_only))
+        });
+        let Some(saved) = saved else {
+            return;
+        };
+        self.choose_clipboard_view(page, row, saved, (mode, pinned_only));
+    }
+
+    fn choose_clipboard_view(
+        &self,
+        page: u8,
+        row: u16,
+        saved: (ClipboardSectionMode, bool),
+        chosen: (ClipboardSectionMode, bool),
+    ) {
+        {
+            let mut views = self
+                .observable
+                .clipboard_views()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if chosen == saved {
+                views.remove(&(page, row));
+            } else {
+                views.insert((page, row), ClipboardViewChoice { saved, chosen });
+            }
+        }
+        self.refresh_pinned_if_open();
+    }
+
+    /// Whether the switcher ends with the page that shows only the clipboard.
+    fn has_clipboard_page(&self) -> bool {
+        let settings = self.observable.clipboard().settings();
+        settings.enabled && settings.switcher_page
+    }
+
+    /// The index of the clipboard-only page, when the switcher has one.
+    #[must_use]
+    pub fn clipboard_page_index(&self) -> Option<u8> {
+        self.has_clipboard_page()
+            .then(|| {
+                let pages = self.observable.read_switcher(|inputs| inputs.pages.len());
+                u8::try_from(pages + 1).ok()
+            })
+            .flatten()
+    }
+
+    /// Show more of the Clipboard section on page `from`: the clipboard page,
+    /// or the full panel when there is none or `from` is that page.
+    #[must_use]
+    pub fn show_more_clipboard(&self, from: u8) -> bool {
+        match self.clipboard_page_index() {
+            Some(page) if page != from => {
+                self.pin_page(page);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 impl SwitcherPort for ObservableSwitcher {
     fn snapshot(&self) -> CanvasView {
         self.snapshot_page(0)
     }
 
     fn snapshot_page(&self, page: u8) -> CanvasView {
+        // The clipboard page, sized by how many items are pinned.
+        let clipboard_page = self
+            .has_clipboard_page()
+            .then(|| self.observable.clipboard().pinned_count());
         let (layouts, names, page, appearance) = self.observable.read_switcher(|inputs| {
-            // A page that does not exist is the first.
-            let page = usize::from(page).min(inputs.pages.len());
             let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
-                .chain(inputs.pages.iter().map(|page| page.layout.clone()))
+                .chain(inputs.pages.iter().map(|page| {
+                    let mut layout = page.layout.clone();
+                    layout.adopt_shared(&inputs.layout);
+                    layout
+                }))
                 .collect();
-            let names: Vec<String> = std::iter::once(String::new())
+            let mut names: Vec<String> = std::iter::once(String::new())
                 .chain(inputs.pages.iter().map(|page| page.name.clone()))
                 .collect();
+            let mut layouts = layouts;
+            if let Some(pinned) = clipboard_page {
+                layouts.push(SwitcherLayout::clipboard_page(&inputs.layout, pinned));
+                names.push(String::new());
+            }
+            let page = usize::from(page).min(layouts.len() - 1);
             (layouts, names, page, inputs.appearance.clone())
         });
-        let sources = self.sources(&[]);
+        let on_show = self
+            .observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|shown| CardSize {
+                w: shown.view.w,
+                h: shown.view.h,
+            });
+        let sources = self.session_sources(on_show.is_some());
+        let views = self
+            .observable
+            .clipboard_views()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         // The geometry takes the density from the appearance, which the stored
         // layouts do not hold.
         let layouts: Vec<SwitcherLayout> = layouts
             .into_iter()
-            .map(|mut layout| {
+            .enumerate()
+            .map(|(index, mut layout)| {
                 layout.density = appearance.density;
+                let page = u8::try_from(index).unwrap_or(u8::MAX);
+                apply_clipboard_views(&mut layout, page, &views);
                 layout.for_overlay(&sources)
             })
             .collect();
         // Every page is drawn at one size, so the card does not change when the
-        // user moves between pages.
-        let size = shared_size(&layouts, RowFilter::Enabled, names.len());
+        // user moves between pages. A card already on show never shrinks either,
+        // even when a window closed or the app in front changed since it opened.
+        // The clipboard page has no size of its own: it fills the card the
+        // user's pages make, rather than growing it.
+        let own = layouts.len() - usize::from(clipboard_page.is_some());
+        let size = shared_size(&layouts[..own], RowFilter::Enabled, names.len())
+            .max(on_show.unwrap_or_default());
         let mut view =
             layouts[page].view_page(&sources, &names, u8::try_from(page).unwrap_or_default());
-        view.expand_to(size);
+        view.clipboard_page = clipboard_page.and_then(|_| u8::try_from(names.len() - 1).ok());
+        if view.clipboard_page == Some(view.page) {
+            view.finish_clipboard_page(size);
+        } else {
+            view.expand_to(size);
+        }
         view.appearance = appearance;
         view
     }
@@ -417,24 +637,23 @@ impl SwitcherPort for ObservableSwitcher {
             .read_switcher(|inputs| inputs.language.clone());
         let mut view = view.clone();
         view.set_readings(&self.observable.live().readings());
-        let has_widgets = !view.widgets().is_empty();
         let started = {
             let mut shown = self
                 .observable
                 .shown_canvas()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            // A canvas already on show keeps its showing; only a first canvas,
-            // or the first one with widgets, starts a sampler.
-            let (showing, sampled) = match shown.as_ref() {
-                Some(on_show) => (on_show.showing, !on_show.view.widgets().is_empty()),
-                None => (self.observable.next_showing(), false),
+            // A canvas already on show keeps its showing, and with it the one
+            // sampler that lives as long as the showing does.
+            let (showing, first) = match shown.as_ref() {
+                Some(on_show) => (on_show.showing, false),
+                None => (self.observable.next_showing(), true),
             };
             *shown = Some(Shown {
                 view: view.clone(),
                 showing,
             });
-            (has_widgets && !sampled).then_some(showing)
+            first.then_some(showing)
         };
         self.observable.notices().post_app_canvas(view, language);
         if let Some(showing) = started {
@@ -528,15 +747,13 @@ impl SwitcherPort for ObservableSwitcher {
             .tiles
             .get(usize::from(slot))?;
         let target = match &tile.entry {
-            ViewEntry::Widget(view) => match &view.widget {
-                Widget::NowPlaying | Widget::KeyboardLayout => {
-                    return Some(SwitcherTarget::Widget(view.widget.clone()));
-                }
-                Widget::Script(script) if !script.on_choose.is_empty() => {
-                    SwitcherTarget::Widget(view.widget.clone())
-                }
-                _ => return None,
-            },
+            ViewEntry::Widget(view) if view.widget.stays_open() => {
+                return Some(SwitcherTarget::Widget(view.widget.clone()));
+            }
+            ViewEntry::Widget(view) if view.widget.is_clickable() => {
+                SwitcherTarget::Widget(view.widget.clone())
+            }
+            ViewEntry::Widget(_) => return None,
             entry => SwitcherTarget::of(entry)?,
         };
         pinned.take();
@@ -560,6 +777,49 @@ impl SwitcherPort for ObservableSwitcher {
         if was_open {
             self.hide();
         }
+    }
+}
+
+impl ObservableSwitcher {
+    /// Re-render the open click-mode switcher canvas in place (e.g. after pinning
+    /// a clipboard item from the Clipboard section).
+    pub fn refresh_pinned_if_open(&self) {
+        let page = {
+            let pinned = self
+                .observable
+                .pinned_canvas()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(view) = pinned.as_ref() else {
+                return;
+            };
+            view.page
+        };
+        self.pin_page(page);
+    }
+
+    /// Close the click-mode switcher if open and return the non-OpenLogi
+    /// foreground app it was opened over (for safe paste verification).
+    #[must_use]
+    pub fn close_pinned_for_paste(&self) -> (bool, Option<openlogi_core::app::ForegroundApp>) {
+        let was_open = self
+            .observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_some();
+        if was_open {
+            self.hide();
+        }
+        let target = self.observable.read(|s| {
+            s.foreground
+                .current
+                .clone()
+                .filter(|app| !is_excluded_switcher_app(&app.id))
+                .or_else(|| s.foreground.recent.first().cloned())
+        });
+        (was_open, target)
     }
 }
 
@@ -592,8 +852,7 @@ fn missing_icons(
 fn activate_widget(observable: &Arc<ObservableState>, widget: &Widget) {
     match widget {
         Widget::NowPlaying => {
-            openlogi_inject::execute(&Action::PlayPause);
-            observable.live().forget(widget);
+            refresh_after(observable, widget, crate::live::media::toggle_play_pause);
         }
         Widget::Script(script) if !script.on_choose.is_empty() => {
             openlogi_inject::execute(&Action::RunShellCommand(script.on_choose.clone()));
@@ -603,13 +862,54 @@ fn activate_widget(observable: &Arc<ObservableState>, widget: &Widget) {
             crate::live::refresh_keyboard_layout(observable);
             ObservableSwitcher::new(Arc::clone(observable)).repost_if(None);
         }
-        Widget::Script(_)
+        Widget::NetworkSwitch(target) => {
+            let target = target.clone();
+            refresh_after(observable, widget, move || {
+                crate::live::network::toggle(&target);
+            });
+        }
+        Widget::KeepAwake => {
+            refresh_after(observable, widget, crate::live::control::toggle_keep_awake);
+        }
+        Widget::Volume => refresh_after(observable, widget, crate::live::control::toggle_mute),
+        Widget::Clipboard => {
+            if !observable.clipboard().panel_state().0 {
+                _ = observable
+                    .clipboard()
+                    .toggle_panel(openlogi_hook::frontmost_application());
+            }
+        }
+        Widget::PersianCalendar
+        | Widget::Connections
+        | Widget::DataUsage
+        | Widget::AiUsage(_)
+        | Widget::Script(_)
         | Widget::Clock(_)
         | Widget::Cpu
         | Widget::Memory
         | Widget::Storage
         | Widget::Network
         | Widget::DeviceBattery => {}
+    }
+}
+
+/// Run `change` off the input thread, then have `widget` measured again.
+fn refresh_after(
+    observable: &Arc<ObservableState>,
+    widget: &Widget,
+    change: impl FnOnce() + Send + 'static,
+) {
+    let observable = Arc::clone(observable);
+    let widget = widget.clone();
+    let spawned = std::thread::Builder::new()
+        .name("openlogi-switcher-toggle".into())
+        .spawn(move || {
+            change();
+            observable.live().forget(&widget);
+            observable.live().forget(&Widget::Connections);
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not run the switcher toggle");
     }
 }
 
@@ -621,7 +921,7 @@ mod tests {
     use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
     use openlogi_core::brand::{AGENT_ID, APP_ID};
     use openlogi_core::switcher_layout::{
-        CanvasView, SwitcherLayout, SwitcherSources, ViewEntry, Widget, WidgetView,
+        CanvasView, Presentation, SwitcherLayout, SwitcherSources, ViewEntry, Widget, WidgetView,
     };
     use openlogi_core::switcher_rows::{RowApp, SwitcherWindow};
 
@@ -725,6 +1025,36 @@ mod tests {
     }
 
     #[test]
+    fn a_page_takes_the_switcher_wide_settings_of_the_first() {
+        let observable = observable();
+        observable.set_switcher_inputs(SwitcherInputs {
+            pages: vec![SwitcherPage {
+                name: "Two".to_owned(),
+                layout: SwitcherLayout {
+                    presentation: Presentation::FullScreen,
+                    ..SwitcherLayout::default_layout()
+                },
+            }],
+            ..SwitcherInputs::default()
+        });
+        let port = ObservableSwitcher::new(observable);
+        assert_eq!(port.snapshot_page(1).presentation, Presentation::Card);
+    }
+
+    #[test]
+    fn a_page_turn_never_shrinks_the_card_on_show() {
+        let observable = observable();
+        let mut view = SwitcherLayout::default_layout().view(&SwitcherSources::default());
+        (view.w, view.h) = (9000, 8000);
+        *observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Shown { view, showing: 1 });
+        let turned = ObservableSwitcher::new(observable).snapshot_page(0);
+        assert_eq!((turned.w, turned.h), (9000, 8000));
+    }
+
+    #[test]
     fn every_page_is_snapshot_at_the_same_size() {
         let observable = observable();
         let wide = SwitcherLayout {
@@ -813,8 +1143,10 @@ mod tests {
                 title: String::new(),
             },
         ];
-        let mut rules = SwitcherRowRules::default();
-        rules.never_show = vec!["drop.b".to_owned()];
+        let rules = SwitcherRowRules {
+            never_show: vec!["drop.b".to_owned()],
+            ..Default::default()
+        };
         let kept: Vec<u32> = admitted_windows(windows, &rules)
             .iter()
             .map(|window| window.id)
@@ -947,6 +1279,7 @@ mod tests {
                     h: 1,
                     content: TileContent::App("com.apple.systempreferences".to_owned()),
                     locked: false,
+                    tint: None,
                 },
                 Tile {
                     col: 1,
@@ -955,12 +1288,17 @@ mod tests {
                     h: 1,
                     content: TileContent::App("com.apple.Calculator".to_owned()),
                     locked: false,
+                    tint: None,
                 },
             ],
             when: Vec::new(),
             locked: false,
             windows: openlogi_core::switcher_layout::WindowsMode::PerApp,
             align: openlogi_core::switcher_layout::RowAlign::Centre,
+            clipboard_rows: openlogi_core::switcher_layout::DEFAULT_CLIPBOARD_ROWS,
+            clipboard_mode: openlogi_core::switcher_layout::ClipboardSectionMode::List,
+            clipboard_pinned_only: false,
+            clipboard_show_contents: true,
         }];
         let inputs = SwitcherInputs {
             layout: layout.clone(),
@@ -1024,6 +1362,7 @@ mod tests {
                 widget,
                 reading: openlogi_core::switcher_layout::Reading::default(),
             }),
+            tint: None,
         };
         let mut view = SwitcherLayout::default_layout().view(&SwitcherSources::default());
         view.interactive = true;
@@ -1050,6 +1389,7 @@ mod tests {
                     on_choose: "open .".to_owned(),
                 })),
             ],
+            clipboard: None,
         }];
         *observable
             .pinned_canvas()
@@ -1091,7 +1431,10 @@ mod tests {
         let mut view = SwitcherLayout::default_layout().view(&SwitcherSources::default());
         view.interactive = true;
         observable.notices().post_app_canvas(view, None);
-        tokio::time::advance(openlogi_core::binding::APP_SWITCHER_HOLD_LIMIT + std::time::Duration::from_secs(5)).await;
+        tokio::time::advance(
+            openlogi_core::binding::APP_SWITCHER_HOLD_LIMIT + std::time::Duration::from_secs(5),
+        )
+        .await;
         let observed = observable.notices().observe(0).await;
         assert_eq!(observed.notices.len(), 1);
     }
