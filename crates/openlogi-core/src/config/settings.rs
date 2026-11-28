@@ -20,6 +20,7 @@ use crate::switcher_layout::{
 };
 use crate::switcher_rows::SwitcherRowRules;
 use crate::update_feed::UpdateChannel;
+use crate::workspaces::WorkspaceSettings;
 
 /// Light/dark appearance preference. `System` follows the OS appearance (the
 /// historical behaviour); `Light` / `Dark` force a mode regardless of the OS.
@@ -384,6 +385,9 @@ pub struct AppSettings {
     /// Clipboard history manager settings. **Off by default.**
     #[serde(default, skip_serializing_if = "ClipboardSettings::is_default")]
     pub clipboard: ClipboardSettings,
+    /// Native workspaces and window management settings.
+    #[serde(default, skip_serializing_if = "WorkspaceSettings::is_default")]
+    pub workspaces: WorkspaceSettings,
 }
 
 const fn default_smooth_wheel_duration_ms() -> u16 {
@@ -737,6 +741,7 @@ impl Default for AppSettings {
             app_switcher_profiles: Vec::new(),
             app_switcher_appearance: SwitcherAppearance::default(),
             clipboard: ClipboardSettings::default(),
+            workspaces: WorkspaceSettings::default(),
         }
     }
 }

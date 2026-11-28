@@ -16,6 +16,8 @@ members = [
     "crates/openlogi-cli",
     "crates/openlogi-ipc",
     "crates/openlogi-flow",
+    "crates/openlogi-workspaces-core",
+    "crates/openlogi-workspaces",
     "crates/openlogi-agent-core",
     "crates/openlogi-agent",
     "crates/openlogi-desktop",
@@ -48,6 +50,9 @@ description = "Lightweight, local-first alternative to Logitech Options+ for HID
 hidpp = { package = "openlogi-hidpp", path = "crates/openlogi-hidpp", version = "0.8.20" }
 openlogi-device-registry = { path = "crates/openlogi-device-registry", version = "0.8.20" }
 openlogi-fixture = { path = "crates/openlogi-fixture", version = "0.8.20" }
+openlogi-workspaces-core = { path = "crates/openlogi-workspaces-core", version = "0.8.20" }
+openlogi-workspaces = { path = "crates/openlogi-workspaces", version = "0.8.20" }
+uuid = { version = "1", default-features = false, features = ["serde"] }
 async-hid = { package = "openlogi-async-hid", version = "=0.5.3-openlogi.1" }
 interprocess = { version = "2", features = ["tokio"] }
 # The agent <-> GUI RPC layer itself, over the `interprocess` transport above.

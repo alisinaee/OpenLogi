@@ -6282,6 +6282,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "openlogi-workspaces"
+version = "0.8.20"
+dependencies = [
+ "atomic-write-file",
+ "openlogi-core",
+ "openlogi-inject",
+ "openlogi-workspaces-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "openlogi-workspaces-core"
+version = "0.8.20"
+dependencies = [
+ "bincode",
+ "openlogi-core",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "toml 0.8.23",
+ "uuid",
+]
+
+[[package]]
 name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

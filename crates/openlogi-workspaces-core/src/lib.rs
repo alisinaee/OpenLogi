@@ -1,0 +1,14 @@
+//! Pure, host-free, `wasm32-unknown-unknown`-portable data models and planning
+//! engines for OpenLogi's native Workspaces & Window Management feature.
+//!
+//! Every wire-eligible type in this crate avoids `skip_serializing_if`,
+//! `untagged`, `flatten`, and internal serde tags so positional bincode IPC
+//! frames remain deterministic.
+
+#![deny(missing_docs)]
+
+pub mod model;
+pub mod profile;
+
+#[cfg(test)]
+mod tests;
