@@ -2,6 +2,7 @@
 
 #![deny(missing_docs)]
 
+pub mod auto_profile;
 pub mod engine;
 #[cfg(target_os = "macos")]
 #[expect(
@@ -10,6 +11,7 @@ pub mod engine;
 )]
 pub mod macos;
 pub mod platform;
+pub mod snap;
 pub mod store;
 pub mod stub;
 

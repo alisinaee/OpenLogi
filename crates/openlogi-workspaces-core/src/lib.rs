@@ -8,10 +8,12 @@
 #![deny(missing_docs)]
 
 pub mod display_map;
+pub mod layout;
 pub mod legacy_import;
 pub mod model;
 pub mod profile;
 pub mod restore;
+pub mod rules;
 pub mod wire;
 
 #[cfg(test)]
