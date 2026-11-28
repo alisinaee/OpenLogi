@@ -253,6 +253,38 @@ pub enum Action {
     /// Open the system search (macOS Spotlight) with the user's own shortcut.
     /// Appended — variant order is wire format.
     OpenSpotlight,
+    /// Restore a saved native Workspace Profile by UUID. Handled by the agent.
+    /// Appended — variant order is wire format.
+    RunWorkspaceProfile(uuid::Uuid),
+    /// Capture the current open windows as a new Workspace Profile. Handled by
+    /// the agent. Appended — variant order is wire format.
+    CaptureWorkspace,
+    /// Snap the frontmost window into a zone of a saved layout. Handled by the
+    /// agent. Appended — variant order is wire format.
+    SnapWindowToZone {
+        /// Saved zone layout UUID.
+        layout_id: uuid::Uuid,
+        /// 0-based zone index within the layout.
+        zone_index: u16,
+    },
+    /// Cycle the frontmost window through configured size presets along an axis.
+    /// Appended — variant order is wire format.
+    CycleWindowSize(crate::workspaces::WindowSizeDirection),
+    /// Move the frontmost window to an adjacent display. Appended — variant
+    /// order is wire format.
+    MoveWindowToDisplay(crate::workspaces::DisplayDirection),
+    /// Switch directly to a 1-based virtual workspace index. Appended — variant
+    /// order is wire format.
+    SwitchVirtualWorkspace(u32),
+    /// Switch to the next virtual workspace. Appended — variant order is wire
+    /// format.
+    NextVirtualWorkspace,
+    /// Switch to the previous virtual workspace. Appended — variant order is
+    /// wire format.
+    PrevVirtualWorkspace,
+    /// Move the frontmost window into a 1-based virtual workspace index.
+    /// Appended — variant order is wire format.
+    MoveWindowToVirtualWorkspace(u32),
 }
 
 /// Which of a held chord's keys stay down for the lifetime of the press.
@@ -376,6 +408,10 @@ macro_rules! for_each_unit_action {
             ScrollDown "Scroll Down" "actions.scroll_down" Scroll ArrowDown,
             HorizontalScrollLeft "Scroll Left" "actions.scroll_left" Scroll ScrollLeft,
             HorizontalScrollRight "Scroll Right" "actions.scroll_right" Scroll ScrollRight,
+            // Workspaces
+            CaptureWorkspace "Capture Workspace" "nav.workspaces" Workspaces Layers,
+            NextVirtualWorkspace "Next Virtual Workspace" "actions.next_desktop" Workspaces NextDesktop,
+            PrevVirtualWorkspace "Previous Virtual Workspace" "actions.previous_desktop" Workspaces PreviousDesktop,
         }
     };
 }
@@ -411,6 +447,18 @@ macro_rules! derive_action_core {
                         }
                         None => format!("Tap {}", combo.rendered_key()),
                     },
+                    Action::RunWorkspaceProfile(id) => format!("Run Workspace ({id})"),
+                    Action::SnapWindowToZone { zone_index, .. } => {
+                        format!("Snap Window to Zone {}", zone_index + 1)
+                    }
+                    Action::CycleWindowSize(dir) => format!("Cycle Window Size ({dir:?})"),
+                    Action::MoveWindowToDisplay(dir) => format!("Move Window to {dir:?} Display"),
+                    Action::SwitchVirtualWorkspace(idx) => {
+                        format!("Switch to Virtual Workspace {idx}")
+                    }
+                    Action::MoveWindowToVirtualWorkspace(idx) => {
+                        format!("Move Window to Virtual Workspace {idx}")
+                    }
                 }
             }
 
@@ -431,7 +479,13 @@ macro_rules! derive_action_core {
                     | Action::Workflow(_)
                     | Action::OpenApplication(_)
                     | Action::HoldShortcut(_)
-                    | Action::TapKeyHoldingModifiers(_) => None,
+                    | Action::TapKeyHoldingModifiers(_)
+                    | Action::RunWorkspaceProfile(_)
+                    | Action::SnapWindowToZone { .. }
+                    | Action::CycleWindowSize(_)
+                    | Action::MoveWindowToDisplay(_)
+                    | Action::SwitchVirtualWorkspace(_)
+                    | Action::MoveWindowToVirtualWorkspace(_) => None,
                 }
             }
 
@@ -464,6 +518,12 @@ macro_rules! derive_action_core {
                     | Action::TapKeyHoldingModifiers(_) => Category::Editing,
                     Action::SetDpiPreset(_) => Category::Dpi,
                     Action::OpenApplication(_) => Category::System,
+                    Action::RunWorkspaceProfile(_)
+                    | Action::SnapWindowToZone { .. }
+                    | Action::CycleWindowSize(_)
+                    | Action::MoveWindowToDisplay(_)
+                    | Action::SwitchVirtualWorkspace(_)
+                    | Action::MoveWindowToVirtualWorkspace(_) => Category::Workspaces,
                 }
             }
 

@@ -40,6 +40,7 @@ use crate::live::{LiveBoard, Shown};
 use crate::lock_keys::LockKeyIndicator;
 use crate::notices::NoticeBoard;
 use crate::switcher::SwitcherInputs;
+use crate::workspaces::WorkspaceRuntime;
 
 /// The agent's observable state, and the notification that it changed.
 pub struct ObservableState {
@@ -47,6 +48,7 @@ pub struct ObservableState {
     notices: NoticeBoard,
     lock_keys: LockKeyIndicator,
     clipboard: ClipboardManager,
+    workspaces: std::sync::Arc<WorkspaceRuntime>,
     switcher: RwLock<SwitcherInputs>,
     /// The canvas a click-mode switcher left open, awaiting a tile click or
     /// Close. `None` while no such switcher is open.
@@ -117,6 +119,7 @@ impl ObservableState {
                 ClipboardSettings::default(),
                 ClipboardManagerOptions::default(),
             ),
+            workspaces: std::sync::Arc::new(WorkspaceRuntime::new()),
             switcher: RwLock::default(),
             pinned_canvas: Mutex::default(),
             live: LiveBoard::default(),
@@ -188,6 +191,12 @@ impl ObservableState {
     #[must_use]
     pub const fn clipboard(&self) -> &ClipboardManager {
         &self.clipboard
+    }
+
+    /// The native Workspaces runtime.
+    #[must_use]
+    pub const fn workspaces(&self) -> &std::sync::Arc<WorkspaceRuntime> {
+        &self.workspaces
     }
 
     /// Replace what the app switcher builds its rows from.

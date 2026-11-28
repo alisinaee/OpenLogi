@@ -42,6 +42,8 @@ pub enum Widget {
     Volume,
     /// The newest clipboard items. Choosing it opens the clipboard panel.
     Clipboard,
+    /// Native workspace status and quick-restore tile. Choosing it opens Workspaces.
+    Workspace,
 }
 
 /// What a [`Widget::NetworkSwitch`] turns on and off.
@@ -90,7 +92,8 @@ impl Widget {
             | Self::NetworkSwitch(_)
             | Self::KeepAwake
             | Self::Volume
-            | Self::Clipboard => true,
+            | Self::Clipboard
+            | Self::Workspace => true,
             Self::Script(script) => !script.on_choose.is_empty(),
             _ => false,
         }
@@ -148,7 +151,8 @@ impl Widget {
             | Self::Network
             | Self::NowPlaying
             | Self::KeyboardLayout
-            | Self::Clipboard => Duration::from_secs(2),
+            | Self::Clipboard
+            | Self::Workspace => Duration::from_secs(2),
             Self::KeepAwake | Self::Volume | Self::NetworkSwitch(_) => Duration::from_secs(3),
             Self::Connections | Self::DataUsage => Duration::from_secs(5),
             Self::Storage | Self::PersianCalendar => Duration::from_secs(60),

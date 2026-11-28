@@ -84,6 +84,10 @@ pub enum ActionRequest {
     },
     /// Open or close the clipboard panel ([`Action::ClipboardHistory`]).
     ToggleClipboardPanel,
+    /// Restore a saved Workspace profile ([`Action::RunWorkspaceProfile`]).
+    RunWorkspaceProfile(uuid::Uuid),
+    /// Capture live windows into a new Workspace profile ([`Action::CaptureWorkspace`]).
+    CaptureWorkspace,
 }
 
 /// Application identity captured with a physical press and retained through
@@ -195,6 +199,8 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
             turn: PageTurn::Next,
         }),
         Action::ClipboardHistory => Some(ActionRequest::ToggleClipboardPanel),
+        Action::RunWorkspaceProfile(id) => Some(ActionRequest::RunWorkspaceProfile(*id)),
+        Action::CaptureWorkspace => Some(ActionRequest::CaptureWorkspace),
         _ => None,
     }
 }

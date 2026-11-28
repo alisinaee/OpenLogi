@@ -35,6 +35,29 @@ pub struct ClipboardRowData {
     pub total_items: u32,
 }
 
+/// Compact summary of one saved workspace profile carried in [`WorkspaceRowData`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRowItem {
+    /// Stable profile UUID.
+    pub id: uuid::Uuid,
+    /// User-visible profile name.
+    pub name: String,
+    /// Number of windows saved in this profile.
+    pub window_count: u32,
+    /// Whether this profile is currently the last-restored active profile.
+    pub is_active: bool,
+}
+
+/// Live workspace profiles and status carried in [`SwitcherSources`] for
+/// [`RowKind::Workspaces`] sections.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRowData {
+    /// Saved workspace profiles available to restore.
+    pub profiles: Vec<WorkspaceRowItem>,
+    /// Active restore progress message when a profile restore is in flight.
+    pub active_run_label: Option<String>,
+}
+
 /// Resolved clipboard section payload inside [`ViewRow::clipboard`].
 #[expect(
     clippy::struct_excessive_bools,
@@ -95,6 +118,9 @@ pub struct SwitcherSources {
     /// Live clipboard items and status for [`RowKind::Clipboard`] sections.
     #[serde(default)]
     pub clipboard: ClipboardRowData,
+    /// Live workspace profiles and status for [`RowKind::Workspaces`] sections.
+    #[serde(default)]
+    pub workspaces: WorkspaceRowData,
 }
 
 impl SwitcherSources {
@@ -145,6 +171,7 @@ impl SwitcherSources {
                 ("com.apple.Notes".to_owned(), AppStatus::Minimized),
             ]),
             clipboard: ClipboardRowData::default(),
+            workspaces: WorkspaceRowData::default(),
         }
     }
 }
@@ -235,6 +262,9 @@ pub struct ViewRow {
     /// Clipboard section data when `kind == RowKind::Clipboard`.
     #[serde(default)]
     pub clipboard: Option<ClipboardViewData>,
+    /// Workspace profiles section data when `kind == RowKind::Workspaces`.
+    #[serde(default)]
+    pub workspaces: Option<WorkspaceRowData>,
 }
 
 /// Everything the overlay draws. Built from a layout by [`SwitcherLayout::view`],
@@ -547,7 +577,7 @@ impl SwitcherLayout {
         let mut layout = self.for_context(sources.frontmost.as_deref());
         layout.rows.retain(|row| {
             row.enabled
-                && (row.kind == RowKind::Clipboard
+                && (matches!(row.kind, RowKind::Clipboard | RowKind::Workspaces)
                     || self
                         .entries_for(row, sources, ViewScope::Overlay)
                         .iter()
@@ -603,7 +633,7 @@ impl SwitcherLayout {
             .zip(geometry.rows.iter());
         let rows = laid_out
             .map(|(row, rows)| {
-                let tiles = if row.kind == RowKind::Clipboard {
+                let tiles = if matches!(row.kind, RowKind::Clipboard | RowKind::Workspaces) {
                     Vec::new()
                 } else {
                     let effective = self.effective_tiles(row);
@@ -630,6 +660,8 @@ impl SwitcherLayout {
                 };
                 let clipboard = (row.kind == RowKind::Clipboard)
                     .then(|| build_clipboard_view_data(row, sources, scope));
+                let workspaces =
+                    (row.kind == RowKind::Workspaces).then(|| sources.workspaces.clone());
                 ViewRow {
                     id: row.id,
                     kind: row.kind,
@@ -638,6 +670,7 @@ impl SwitcherLayout {
                     body: rows.body,
                     tiles,
                     clipboard,
+                    workspaces,
                 }
             })
             .collect();
@@ -734,7 +767,7 @@ impl SwitcherLayout {
                 .cloned()
                 .map(ViewEntry::App)
                 .collect(),
-            RowKind::List | RowKind::Clipboard => Vec::new(),
+            RowKind::List | RowKind::Clipboard | RowKind::Workspaces => Vec::new(),
         };
         let mut slots: Vec<usize> = (0..effective.len())
             .filter(|&index| effective[index].content == TileContent::Slot)

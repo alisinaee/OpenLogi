@@ -262,6 +262,7 @@ impl ObservableSwitcher {
             // (pin, delete), so it is never reused.
             let mut sources = sources.clone();
             sources.clipboard = self.observable.clipboard().switcher_row_data();
+            sources.workspaces = self.observable.workspaces().switcher_row_data();
             return sources;
         }
         let sources = self.sources(&[]);
@@ -319,6 +320,7 @@ impl ObservableSwitcher {
             app_statuses,
             names,
             clipboard,
+            workspaces: self.observable.workspaces().switcher_row_data(),
         }
     }
 }
@@ -878,6 +880,9 @@ fn activate_widget(observable: &Arc<ObservableState>, widget: &Widget) {
                     .clipboard()
                     .toggle_panel(openlogi_hook::frontmost_application());
             }
+        }
+        Widget::Workspace => {
+            let _ = openlogi_core::brand::DeeplinkCommand::OpenWorkspaces.to_url();
         }
         Widget::PersianCalendar
         | Widget::Connections

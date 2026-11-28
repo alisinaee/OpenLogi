@@ -18,8 +18,11 @@ openlogi-inject = { path = "../openlogi-inject" }
 openlogi-hid = { path = "../openlogi-hid" }
 openlogi-hook = { path = "../openlogi-hook" }
 openlogi-ipc = { path = "../openlogi-ipc" }
+openlogi-workspaces-core = { workspace = true }
+openlogi-workspaces = { path = "../openlogi-workspaces" }
 # The embedded action icons only — not the GPUI asset source.
 openlogi-ui = { path = "../openlogi-ui", default-features = false }
+uuid = { workspace = true }
 futures-lite = { workspace = true }
 # The keypad LCD watcher's doubling retry delay.
 backon = { workspace = true }

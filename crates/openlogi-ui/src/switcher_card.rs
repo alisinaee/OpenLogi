@@ -363,6 +363,7 @@ pub const fn widget_icon(widget: &Widget) -> &'static str {
         Widget::KeepAwake => "action-icons/coffee.svg",
         Widget::Volume => "action-icons/volume-2.svg",
         Widget::Clipboard => "action-icons/clipboard-paste.svg",
+        Widget::Workspace => "action-icons/layers.svg",
     }
 }
 
@@ -1260,6 +1261,7 @@ pub const fn widget_title_key(widget: &Widget) -> Option<&'static str> {
         Widget::KeepAwake => Some("app_switcher.widget_keep_awake"),
         Widget::Volume => Some("app_switcher.widget_volume"),
         Widget::Clipboard => Some("clipboard.widget"),
+        Widget::Workspace => Some("nav.workspaces"),
         Widget::NetworkSwitch(_) | Widget::AiUsage(_) | Widget::Script(_) => None,
     }
 }
@@ -3531,6 +3533,58 @@ pub fn canvas_card_with_clipboard(
                 clipboard_labels,
                 &mut children,
             );
+            continue;
+        }
+        if row.kind == RowKind::Workspaces {
+            if let Some(title) = row.title {
+                children.push(row_header(&palette, title, row_title(row).as_ref(), scale));
+            }
+            if let Some(ws) = row.workspaces.as_ref() {
+                let mut pills = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(6.0 * scale))
+                    .items_center();
+                if ws.profiles.is_empty() {
+                    pills = pills.child(
+                        div()
+                            .text_size(px(11.0 * scale))
+                            .text_color(palette.text.opacity(0.6))
+                            .child("No workspace profiles yet"),
+                    );
+                } else {
+                    for prof in ws.profiles.iter().take(6) {
+                        let bg = if prof.is_active {
+                            palette.accent
+                        } else {
+                            palette.tile
+                        };
+                        pills = pills.child(
+                            div()
+                                .px(px(10.0 * scale))
+                                .py(px(5.0 * scale))
+                                .rounded(px(8.0 * scale))
+                                .bg(bg)
+                                .text_size(px(11.0 * scale))
+                                .text_color(palette.text)
+                                .child(format!("{} ({})", prof.name, prof.window_count)),
+                        );
+                    }
+                }
+                children.push(
+                    div()
+                        .absolute()
+                        .left(px(row.body.x as f32 * scale))
+                        .top(px(row.body.y as f32 * scale))
+                        .w(px(row.body.w as f32 * scale))
+                        .h(px(row.body.h as f32 * scale))
+                        .flex()
+                        .items_center()
+                        .child(pills)
+                        .into_any_element(),
+                );
+            }
             continue;
         }
         if let Some(title) = row.title {

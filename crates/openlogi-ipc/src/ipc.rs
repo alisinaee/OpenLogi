@@ -242,6 +242,13 @@ pub use succession::Identity;
 ///      `Delete`/`SetView`/`ShowMore` switcher clipboard actions,
 ///      `ClipboardViewData::offset` and `CanvasView::clipboard_page`
 ///      appended; `clipboard_import_maccy` takes the staged store directory.
+///      Native Workspaces: `Action::{RunWorkspaceProfile, CaptureWorkspace,
+///      SnapWindowToZone, CycleWindowSize, MoveWindowToDisplay,
+///      SwitchVirtualWorkspace, NextVirtualWorkspace, PrevVirtualWorkspace,
+///      MoveWindowToVirtualWorkspace}`, `Widget::Workspace`, `RowKind::Workspaces`,
+///      `WorkspaceRowData`, [`WorkspaceObservation`], [`SwitcherWorkspaceAction`],
+///      `Agent::observe_workspaces`, `switcher_workspace_action`, and
+///      `workspace_*` profile/capture/plan/run/verify/import RPCs appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1043,6 +1050,31 @@ pub enum SwitcherClipboardAction {
     ShowMore { page: u8 },
 }
 
+/// Long-poll snapshot of the native Workspaces subsystem.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceObservation {
+    /// See [`Generation`]. Pass it back to the next [`Agent::observe_workspaces`].
+    pub generation: Generation,
+    /// Current workspace profiles, displays, SkyLight health, and active run.
+    pub snapshot: openlogi_workspaces_core::wire::WorkspaceSnapshot,
+}
+
+/// An action triggered directly from the App Switcher's Workspaces section.
+///
+/// Append-only: crosses positional bincode IPC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SwitcherWorkspaceAction {
+    /// Restore profile `id` and close the click-mode switcher.
+    RunProfile {
+        /// Saved workspace profile UUID.
+        id: uuid::Uuid,
+    },
+    /// Capture the current desktop into a new profile and close the switcher.
+    CaptureCurrent,
+    /// Open the main app directly to the Workspaces tab.
+    OpenWorkspaces,
+}
+
 /// Why an Actions Ring interaction command was rejected.
 ///
 /// Variants are append-only because this enum crosses bincode IPC.
@@ -1439,4 +1471,100 @@ pub trait Agent {
     async fn switcher_clipboard_action(
         action: SwitcherClipboardAction,
     ) -> Result<(), ClipboardError>;
+
+    /// Long-poll the native Workspaces subsystem. Answers as soon as it differs
+    /// from `since`, or unchanged after [`OBSERVE_HOLD`]. Pass `0` to read at once.
+    async fn observe_workspaces(since: Generation) -> WorkspaceObservation;
+    /// Run a workspace action from the App Switcher's Workspaces section.
+    async fn switcher_workspace_action(
+        action: SwitcherWorkspaceAction,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Snapshot of current Workspace subsystem status (profiles, displays, SkyLight).
+    async fn workspace_status() -> openlogi_workspaces_core::wire::WorkspaceSnapshot;
+    /// Enumerate live Spaces per display in Mission Control order.
+    async fn workspace_spaces() -> Result<
+        Vec<openlogi_workspaces_core::model::DisplaySpaces>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Enumerate live open windows (AX titles + frames + Spaces).
+    async fn workspace_windows_list() -> Result<
+        Vec<openlogi_workspaces_core::restore::LiveWindow>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// List compact summaries of all saved Workspace profiles.
+    async fn workspace_profiles_list() -> Result<
+        Vec<openlogi_workspaces_core::profile::WorkspaceProfileSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Fetch one full saved Workspace profile by UUID.
+    async fn workspace_profile_get(
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Save or update a Workspace profile on disk.
+    async fn workspace_profile_save(
+        profile: openlogi_workspaces_core::profile::WorkspaceProfile,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Soft-delete a Workspace profile (moves it to trash for undo).
+    async fn workspace_profile_delete(
+        id: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Restore a previously soft-deleted Workspace profile from trash.
+    async fn workspace_profile_restore_deleted(
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Capture live windows (optionally filtered by `selectors`) as a new profile.
+    async fn workspace_profile_capture(
+        name: String,
+        selectors: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Build a dry-run restore plan for `id` with `scope`.
+    async fn workspace_profile_plan(
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestorePlan,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Execute (or dry-run) a Workspace profile restore.
+    async fn workspace_profile_run(
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+        dry_run: bool,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestoreReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Request cooperative cancellation of the currently running restore.
+    async fn workspace_profile_cancel_run() -> bool;
+    /// Compare a saved Workspace profile against live desktop state.
+    async fn workspace_profile_verify(
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Export a Workspace profile as pretty-printed JSON.
+    async fn workspace_profile_export(
+        id: uuid::Uuid,
+    ) -> Result<String, openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Import a Workspace profile from JSON (native or legacy Windows Manager schema).
+    async fn workspace_profile_import(
+        json: String,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Import profiles from a legacy Windows Manager Application Support directory.
+    async fn workspace_import_legacy(
+        dir: Option<std::path::PathBuf>,
+    ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError>;
 }

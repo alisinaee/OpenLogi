@@ -29,6 +29,7 @@ openlogi-fixture = { workspace = true }
 openlogi-hid = { path = "../openlogi-hid" }
 openlogi-hook = { path = "../openlogi-hook" }
 openlogi-ipc = { path = "../openlogi-ipc" }
+openlogi-workspaces-core = { workspace = true }
 serde_json.workspace = true
 tarpc = { workspace = true }
 interprocess = { workspace = true }

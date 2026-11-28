@@ -32,6 +32,7 @@ fn arb_kind() -> impl Strategy<Value = RowKind> {
         Just(RowKind::MostUsed),
         Just(RowKind::List),
         Just(RowKind::Clipboard),
+        Just(RowKind::Workspaces),
     ]
 }
 

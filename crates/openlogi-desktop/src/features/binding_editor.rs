@@ -118,6 +118,14 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::TapKeyHoldingModifiers(_)
         | Action::TypeText(_) => "action-icons/keyboard.svg",
         Action::RunAppleScript(_) | Action::RunShellCommand(_) => "action-icons/terminal.svg",
+        Action::RunWorkspaceProfile(_)
+        | Action::CaptureWorkspace
+        | Action::SwitchVirtualWorkspace(_)
+        | Action::MoveWindowToVirtualWorkspace(_) => "action-icons/layers.svg",
+        Action::NextVirtualWorkspace => "action-icons/next-desktop.svg",
+        Action::PrevVirtualWorkspace => "action-icons/previous-desktop.svg",
+        Action::SnapWindowToZone { .. } | Action::CycleWindowSize(_) => "action-icons/grid.svg",
+        Action::MoveWindowToDisplay(_) => "action-icons/monitor.svg",
     }
 }
 

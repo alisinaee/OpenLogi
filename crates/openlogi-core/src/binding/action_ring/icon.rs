@@ -321,6 +321,11 @@ macro_rules! derive_action_icon {
                     | Action::TapKeyHoldingModifiers(_) => Self::Keyboard,
                     Action::RunAppleScript(_) | Action::RunShellCommand(_) => Self::Terminal,
                     Action::OpenApplication(_) => Self::Applications,
+                    Action::RunWorkspaceProfile(_)
+                    | Action::SwitchVirtualWorkspace(_)
+                    | Action::MoveWindowToVirtualWorkspace(_) => Self::Layers,
+                    Action::SnapWindowToZone { .. } | Action::CycleWindowSize(_) => Self::Grid,
+                    Action::MoveWindowToDisplay(_) => Self::Monitor,
                 }
             }
         }

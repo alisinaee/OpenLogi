@@ -931,6 +931,249 @@ impl Agent for AgentServer {
             }
         }
     }
+
+    async fn observe_workspaces(
+        self,
+        _: Context,
+        since: Generation,
+    ) -> openlogi_ipc::WorkspaceObservation {
+        self.observable.workspaces().observe(since).await
+    }
+
+    async fn switcher_workspace_action(
+        self,
+        _: Context,
+        action: openlogi_ipc::SwitcherWorkspaceAction,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        let observable = self.observable.clone();
+        let obs_for_close = observable.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            ObservableSwitcher::new(obs_for_close).close_pinned();
+        })
+        .await;
+        match action {
+            openlogi_ipc::SwitcherWorkspaceAction::RunProfile { id } => {
+                let _ = observable
+                    .workspaces()
+                    .profile_run(
+                        id,
+                        openlogi_workspaces_core::restore::RestoreScope::whole(),
+                        false,
+                    )
+                    .await?;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::CaptureCurrent => {
+                let ws = observable.workspaces().clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    ws.profile_capture("Captured Workspace".to_owned(), &[])
+                })
+                .await
+                .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))??;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::OpenWorkspaces => {
+                let _ = opener::open(openlogi_core::brand::DeeplinkCommand::OpenWorkspaces.to_url());
+                Ok(())
+            }
+        }
+    }
+
+    async fn workspace_status(self, _: Context) -> openlogi_workspaces_core::wire::WorkspaceSnapshot {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.snapshot())
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn workspace_spaces(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::model::DisplaySpaces>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.spaces())
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_windows_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::restore::LiveWindow>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.windows_list())
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profiles_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::profile::WorkspaceProfileSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profiles_list())
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_get(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_get(id))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_save(
+        self,
+        _: Context,
+        profile: openlogi_workspaces_core::profile::WorkspaceProfile,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_save(&profile))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_delete(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_delete(id))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_restore_deleted(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_restore_deleted(id))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_capture(
+        self,
+        _: Context,
+        name: String,
+        selectors: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_capture(name, &selectors))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_plan(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestorePlan,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_plan(id, &scope))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_run(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+        dry_run: bool,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestoreReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.observable
+            .workspaces()
+            .profile_run(id, scope, dry_run)
+            .await
+    }
+
+    async fn workspace_profile_cancel_run(self, _: Context) -> bool {
+        self.observable.workspaces().cancel_run()
+    }
+
+    async fn workspace_profile_verify(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_verify(id))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_export(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<String, openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_export(id))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_profile_import(
+        self,
+        _: Context,
+        json: String,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.profile_import(&json))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_import_legacy(
+        self,
+        _: Context,
+        dir: Option<std::path::PathBuf>,
+    ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.import_legacy(dir))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
 }
 
 /// Close the click-mode switcher and open the clipboard panel over the app it

@@ -50,6 +50,7 @@ toml_edit = { version = "0.22", optional = true }
 nutype = { version = "0.7.0", features = ["serde"] }
 az = "1.3.0"
 bitflags = "2"
+uuid = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 plist = "1.10.0"

@@ -572,6 +572,158 @@ impl Agent for TestAgent {
     ) -> Result<(), ClipboardError> {
         unreachable!("profile capture must not use the clipboard")
     }
+    async fn observe_workspaces(
+        self,
+        _: TarpcContext,
+        _: openlogi_ipc::Generation,
+    ) -> openlogi_ipc::WorkspaceObservation {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn switcher_workspace_action(
+        self,
+        _: TarpcContext,
+        _: openlogi_ipc::SwitcherWorkspaceAction,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_status(
+        self,
+        _: TarpcContext,
+    ) -> openlogi_workspaces_core::wire::WorkspaceSnapshot {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_spaces(
+        self,
+        _: TarpcContext,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::model::DisplaySpaces>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_windows_list(
+        self,
+        _: TarpcContext,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::restore::LiveWindow>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profiles_list(
+        self,
+        _: TarpcContext,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::profile::WorkspaceProfileSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_get(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_save(
+        self,
+        _: TarpcContext,
+        _: openlogi_workspaces_core::profile::WorkspaceProfile,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_delete(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_restore_deleted(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_capture(
+        self,
+        _: TarpcContext,
+        _: String,
+        _: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_plan(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+        _: openlogi_workspaces_core::restore::RestoreScope,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestorePlan,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_run(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+        _: openlogi_workspaces_core::restore::RestoreScope,
+        _: bool,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestoreReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_cancel_run(self, _: TarpcContext) -> bool {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_verify(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_export(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<String, openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_profile_import(
+        self,
+        _: TarpcContext,
+        _: String,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not use workspaces")
+    }
+    async fn workspace_import_legacy(
+        self,
+        _: TarpcContext,
+        _: Option<std::path::PathBuf>,
+    ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not use workspaces")
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,

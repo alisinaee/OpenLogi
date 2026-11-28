@@ -1193,6 +1193,196 @@ impl Agent for MockAgent {
         Ok(())
     }
 
+    async fn observe_workspaces(
+        self,
+        _: Context,
+        since: Generation,
+    ) -> openlogi_ipc::WorkspaceObservation {
+        if since != 0 {
+            tokio::time::sleep(openlogi_ipc::OBSERVE_HOLD).await;
+        }
+        openlogi_ipc::WorkspaceObservation {
+            generation: 1,
+            snapshot: openlogi_workspaces_core::wire::WorkspaceSnapshot::default(),
+        }
+    }
+
+    async fn switcher_workspace_action(
+        self,
+        _: Context,
+        _: openlogi_ipc::SwitcherWorkspaceAction,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        Ok(())
+    }
+
+    async fn workspace_status(self, _: Context) -> openlogi_workspaces_core::wire::WorkspaceSnapshot {
+        openlogi_workspaces_core::wire::WorkspaceSnapshot::default()
+    }
+
+    async fn workspace_spaces(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::model::DisplaySpaces>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Ok(Vec::new())
+    }
+
+    async fn workspace_windows_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::restore::LiveWindow>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Ok(Vec::new())
+    }
+
+    async fn workspace_profiles_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::profile::WorkspaceProfileSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Ok(Vec::new())
+    }
+
+    async fn workspace_profile_get(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
+            id.to_string(),
+        ))
+    }
+
+    async fn workspace_profile_save(
+        self,
+        _: Context,
+        _: openlogi_workspaces_core::profile::WorkspaceProfile,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        Ok(())
+    }
+
+    async fn workspace_profile_delete(
+        self,
+        _: Context,
+        _: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        Ok(())
+    }
+
+    async fn workspace_profile_restore_deleted(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
+            id.to_string(),
+        ))
+    }
+
+    async fn workspace_profile_capture(
+        self,
+        _: Context,
+        name: String,
+        _: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Ok(openlogi_workspaces_core::profile::WorkspaceProfile::new(
+            uuid::Uuid::nil(),
+            name,
+            "",
+            0,
+        ))
+    }
+
+    async fn workspace_profile_plan(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+        _: openlogi_workspaces_core::restore::RestoreScope,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestorePlan,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
+            id.to_string(),
+        ))
+    }
+
+    async fn workspace_profile_run(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+        _: openlogi_workspaces_core::restore::RestoreScope,
+        _: bool,
+    ) -> Result<
+        openlogi_workspaces_core::restore::RestoreReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
+            id.to_string(),
+        ))
+    }
+
+    async fn workspace_profile_cancel_run(self, _: Context) -> bool {
+        false
+    }
+
+    async fn workspace_profile_verify(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
+            id.to_string(),
+        ))
+    }
+
+    async fn workspace_profile_export(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<String, openlogi_workspaces_core::wire::WorkspaceError> {
+        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
+            id.to_string(),
+        ))
+    }
+
+    async fn workspace_profile_import(
+        self,
+        _: Context,
+        _: String,
+    ) -> Result<
+        openlogi_workspaces_core::profile::WorkspaceProfile,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        Err(openlogi_workspaces_core::wire::WorkspaceError::UnsupportedPlatform)
+    }
+
+    async fn workspace_import_legacy(
+        self,
+        _: Context,
+        _: Option<std::path::PathBuf>,
+    ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError> {
+        Ok(0)
+    }
+
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {
         let mut state = self.state.lock().await;
         let settings = state.settings_for_mut(&route)?;

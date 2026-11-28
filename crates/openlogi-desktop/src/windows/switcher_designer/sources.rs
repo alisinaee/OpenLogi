@@ -139,6 +139,7 @@ fn fill_sample_widget_readings(sources: &mut SwitcherSources) {
         (Widget::KeepAwake, sample("Off", "", None)),
         (Widget::Volume, sample("42%", "", Some(42))),
         (Widget::Clipboard, sample("Meeting notes", "3 items", None)),
+        (Widget::Workspace, sample("Coding", "4 profiles", None)),
     ];
     for (widget, reading) in samples {
         sources.readings.entry(widget).or_insert(reading);

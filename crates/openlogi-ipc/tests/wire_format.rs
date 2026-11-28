@@ -574,7 +574,7 @@ fn switcher_canvas() {
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),
-        "0000000000000000000000000000",
+        "00000000000000000000000000000000",
     );
 }
 
@@ -1968,6 +1968,7 @@ fn clipboard_history_wire() {
             offset: 3,
             shift: 0,
         }),
+        workspaces: None,
     });
     for action in [
         SwitcherClipboardAction::Copy {
@@ -1988,4 +1989,34 @@ fn clipboard_history_wire() {
     ] {
         assert_round_trip(&action);
     }
+}
+
+#[test]
+fn workspaces_wire_round_trip() {
+    use openlogi_core::switcher_layout::{RowKind, Widget, WorkspaceRowData, WorkspaceRowItem};
+    use openlogi_ipc::{SwitcherWorkspaceAction, WorkspaceObservation};
+
+    assert_wire(&RowKind::Workspaces, "05");
+    assert_round_trip(&Widget::Workspace);
+    assert_round_trip(&Action::CaptureWorkspace);
+    assert_round_trip(&Action::RunWorkspaceProfile(uuid::Uuid::nil()));
+    assert_round_trip(&WorkspaceRowData {
+        profiles: vec![WorkspaceRowItem {
+            id: uuid::Uuid::nil(),
+            name: "Coding".to_owned(),
+            window_count: 4,
+            is_active: true,
+        }],
+        active_run_label: None,
+    });
+    assert_round_trip(&WorkspaceObservation {
+        generation: 1,
+        snapshot: openlogi_workspaces_core::wire::WorkspaceSnapshot::default(),
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::RunProfile {
+        id: uuid::Uuid::nil(),
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::CaptureCurrent);
+    assert_round_trip(&SwitcherWorkspaceAction::OpenWorkspaces);
+    assert!(!wire_bytes(&AgentRequest::ObserveWorkspaces { since: 1 }).is_empty());
 }

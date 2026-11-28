@@ -18,6 +18,9 @@ openlogi-hid = { path = "../openlogi-hid", version = "0.8.20" }
 openlogi-camera = { path = "../openlogi-camera", version = "0.8.20" }
 openlogi-assets = { path = "../openlogi-assets", version = "0.8.20" }
 openlogi-ipc = { path = "../openlogi-ipc", version = "0.8.20" }
+openlogi-workspaces-core = { workspace = true }
+openlogi-workspaces = { path = "../openlogi-workspaces" }
+uuid = { workspace = true }
 atomic-write-file = { workspace = true }
 tarpc = { workspace = true }
 png = "0.17"

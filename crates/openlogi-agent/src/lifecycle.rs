@@ -355,6 +355,29 @@ impl Armed {
                     ActionRequest::ToggleClipboardPanel => {
                         crate::clipboard::toggle_panel(&running.observable);
                     }
+                    ActionRequest::RunWorkspaceProfile(id) => {
+                        let ws = running.observable.workspaces().clone();
+                        tokio::spawn(async move {
+                            if let Err(err) = ws
+                                .profile_run(
+                                    id,
+                                    openlogi_workspaces_core::restore::RestoreScope::whole(),
+                                    false,
+                                )
+                                .await
+                            {
+                                tracing::warn!(%id, ?err, "workspace profile run from button failed");
+                            }
+                        });
+                    }
+                    ActionRequest::CaptureWorkspace => {
+                        let ws = running.observable.workspaces().clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Err(err) = ws.profile_capture("Captured Workspace".to_owned(), &[]) {
+                                tracing::warn!(?err, "workspace capture from button failed");
+                            }
+                        });
+                    }
                 },
                 Ok(()) = ring.changed() => {
                     running.apply_held_pointer().await;

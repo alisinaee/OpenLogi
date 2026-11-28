@@ -500,7 +500,7 @@ fn action_tile_button(
 }
 
 /// The widgets of this phase, in the order the Widgets tab lists them.
-const PLACEABLE_WIDGETS: [Widget; 17] = [
+const PLACEABLE_WIDGETS: [Widget; 18] = [
     Widget::Clock(ClockStyle::H24),
     Widget::Cpu,
     Widget::Memory,
@@ -518,6 +518,7 @@ const PLACEABLE_WIDGETS: [Widget; 17] = [
     Widget::KeepAwake,
     Widget::Volume,
     Widget::Clipboard,
+    Widget::Workspace,
 ];
 
 /// The widgets tab: icon + name + live/sample value preview per widget, plus
@@ -2239,6 +2240,7 @@ fn row_inspector(
         RowKind::Recent => tr!("app_switcher.recent").to_string(),
         RowKind::MostUsed => tr!("app_switcher.most_used").to_string(),
         RowKind::Clipboard => tr!("app_switcher.clipboard").to_string(),
+        RowKind::Workspaces => tr!("nav.workspaces").to_string(),
     };
     let weak_vis = cx.entity().downgrade();
     let weak_lock = cx.entity().downgrade();

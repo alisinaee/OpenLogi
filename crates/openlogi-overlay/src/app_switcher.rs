@@ -728,6 +728,7 @@ fn row_title(row: &ViewRow) -> SharedString {
             CLIPBOARD_PAGE_HISTORY_ROW => "app_switcher.clipboard_history",
             _ => "app_switcher.clipboard",
         },
+        RowKind::Workspaces => "nav.workspaces",
         RowKind::List => return SharedString::from(row.name.clone()),
     };
     tr(key)

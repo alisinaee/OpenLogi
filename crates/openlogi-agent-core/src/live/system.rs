@@ -79,6 +79,7 @@ pub(super) fn sample(widget: &Widget, state: &mut SamplerState) -> Reading {
         Widget::KeepAwake => super::control::keep_awake_reading(),
         Widget::Volume => super::control::volume(),
         Widget::Clipboard => clipboard_reading(state.observable.clipboard()),
+        Widget::Workspace => state.observable.workspaces().widget_reading(),
     }
 }
 

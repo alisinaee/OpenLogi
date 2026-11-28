@@ -127,6 +127,7 @@ pub(crate) fn row_title(row: &ViewRow) -> SharedString {
         RowKind::Recent => "app_switcher.recent",
         RowKind::MostUsed => "app_switcher.most_used",
         RowKind::Clipboard => "app_switcher.clipboard",
+        RowKind::Workspaces => "nav.workspaces",
         RowKind::List => return SharedString::from(row.name.clone()),
     };
     SharedString::from(tr!(key).to_string())
@@ -139,6 +140,7 @@ pub(super) fn row_kind_name(kind: RowKind) -> SharedString {
         RowKind::Recent => "app_switcher.recent",
         RowKind::MostUsed => "app_switcher.most_used",
         RowKind::Clipboard => "app_switcher.clipboard",
+        RowKind::Workspaces => "nav.workspaces",
         RowKind::List => "switcher_designer.row_kind_list",
     };
     SharedString::from(tr!(key).to_string())
@@ -588,6 +590,7 @@ impl SwitcherDesignerView {
             RowKind::Recent,
             RowKind::MostUsed,
             RowKind::Clipboard,
+            RowKind::Workspaces,
         ]
         .into_iter()
         .filter(|kind| self.draft().rows.iter().all(|row| row.kind != *kind))

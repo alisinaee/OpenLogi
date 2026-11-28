@@ -30,8 +30,8 @@ pub use appearance::{
 pub use templates::Template;
 pub use view::{
     COUNTS_PER_TILE, CanvasSelection, CanvasView, ClipboardRowData, ClipboardViewData, Fit, Pick,
-    SwitcherSources, ViewEntry, ViewRow, ViewScope, ViewTile, centre_shown, centres_shown, fit,
-    fit_fill,
+    SwitcherSources, ViewEntry, ViewRow, ViewScope, ViewTile, WorkspaceRowData, WorkspaceRowItem,
+    centre_shown, centres_shown, fit, fit_fill,
 };
 pub use widget::{
     AiTool, ClockStyle, Freshness, MonthGrid, NetworkTarget, Reading, ReadingRow, ScriptWidget,
@@ -252,6 +252,8 @@ pub enum RowKind {
     List,
     /// Full-width responsive clipboard history section (List or Grid).
     Clipboard,
+    /// Native workspace profiles section for one-click restore or capture.
+    Workspaces,
 }
 
 impl RowKind {
@@ -1320,7 +1322,7 @@ impl SwitcherLayout {
                 RowKind::Windows => SwitcherRow::Windows,
                 RowKind::Recent => SwitcherRow::Recent,
                 RowKind::MostUsed => SwitcherRow::MostUsed,
-                RowKind::List | RowKind::Clipboard => SwitcherRow::Pinned,
+                RowKind::List | RowKind::Clipboard | RowKind::Workspaces => SwitcherRow::Pinned,
             };
             let policy = rules.policy(switch);
             row.enabled = policy.enabled;
