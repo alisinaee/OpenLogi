@@ -57,6 +57,14 @@ actions!(
         OpenSettings,
         /// Quit the application.
         Quit,
+        /// Switch the main window to the Devices tab.
+        SelectDevices,
+        /// Switch the main window to the Workspaces tab.
+        SelectWorkspaces,
+        /// Switch the main window to the Switcher tab.
+        SelectSwitcher,
+        /// Switch the main window to the Clipboard tab.
+        SelectClipboard,
         /// Reveal every hidden application (macOS).
         ShowAll,
         /// Zoom (maximize) the active window.
@@ -110,6 +118,10 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("secondary-m", Minimize, None),
         KeyBinding::new("secondary-w", CloseWindow, None),
         KeyBinding::new("secondary-,", OpenSettings, None),
+        KeyBinding::new("secondary-1", SelectDevices, Some(APP_KEY_CONTEXT)),
+        KeyBinding::new("secondary-2", SelectWorkspaces, Some(APP_KEY_CONTEXT)),
+        KeyBinding::new("secondary-3", SelectSwitcher, Some(APP_KEY_CONTEXT)),
+        KeyBinding::new("secondary-4", SelectClipboard, Some(APP_KEY_CONTEXT)),
         KeyBinding::new("alt-left", NavigateBack, Some(APP_KEY_CONTEXT)),
         KeyBinding::new("escape", Dismiss, Some(DIALOG_KEY_CONTEXT)),
     ]);

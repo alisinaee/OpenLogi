@@ -66,6 +66,7 @@ pub fn open(cx: &mut App) {
         theme::apply_from_settings(Some(window), cx);
 
         let view = cx.new(|cx| AppView::new(window, cx));
+        cx.default_global::<WindowRegistry>().main_view = Some(view.clone());
 
         let appearance_obs = window.observe_window_appearance(|window, cx| {
             theme::apply_from_settings(Some(window), cx);
@@ -92,5 +93,19 @@ pub fn open(cx: &mut App) {
 pub fn ensure(cx: &mut App) {
     if cx.windows().is_empty() {
         open(cx);
+    }
+}
+
+/// Open or focus the main window and switch it to `section`.
+pub fn open_section(section: crate::app::MainSection, cx: &mut App) {
+    open(cx);
+    let handle = cx.default_global::<WindowRegistry>().main;
+    let view = cx.default_global::<WindowRegistry>().main_view.clone();
+    if let (Some(handle), Some(view)) = (handle, view) {
+        let _ = handle.update(cx, |_, window, cx| {
+            view.update(cx, |app_view, cx| {
+                app_view.select_section(section, window, cx);
+            });
+        });
     }
 }

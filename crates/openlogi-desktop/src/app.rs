@@ -6,20 +6,24 @@ use gpui::{
 };
 use gpui_base::Button as BaseButton;
 use gpui_component::{
-    Icon, IconName, Root, TitleBar,
+    Icon, IconName, Root, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
-    v_flex,
+    h_flex, v_flex,
 };
 use openlogi_core::binding::GamingButtons;
 use openlogi_core::device::DeviceKind;
 use openlogi_ipc::InventoryHealth;
 use tracing::info;
 
-use self::menu::{APP_KEY_CONTEXT, CloseWindow, Minimize, NavigateBack, Zoom};
+use self::menu::{
+    APP_KEY_CONTEXT, CloseWindow, Minimize, NavigateBack, SelectClipboard, SelectDevices,
+    SelectSwitcher, SelectWorkspaces, Zoom,
+};
 use crate::features::action_ring::ActionRingPanel;
 use crate::features::audio::AudioPanel;
 use crate::features::camera::controls::CameraControlsPanel;
 use crate::features::camera::preview::CameraPreview;
+use crate::features::clipboard_tab::ClipboardTabView;
 use crate::features::keyboard::disable_keys::DisableKeysPanel;
 use crate::features::keyboard::function_row::FunctionRowView;
 use crate::features::lighting::keyboard_rgb::LightingPanel;
@@ -29,6 +33,8 @@ use crate::features::pointer::dpi::DpiPanel;
 use crate::features::pointer::momentum::{MomentumPanel, MomentumScope};
 use crate::features::pointer::smartshift::SmartShiftPanel;
 use crate::features::profiles::{AppCatalogPicker, ProfileIconCache};
+use crate::features::workspaces::WorkspacesView;
+use crate::windows::switcher_designer::SwitcherDesignerView;
 use crate::services::assets::user_cache_root;
 use crate::state::{AgentLink, AppState, DeviceRecord, StateEvent, StateEvents};
 use crate::ui::theme::{self, ContentWidth, Typography as _};
@@ -56,6 +62,47 @@ pub(crate) use home::{glow_canvas, keyboard_glow};
 /// including a same-model camera that shares its settings key. Render validates
 /// the key against the live selection and pops back to [`Route::Home`] when it
 /// no longer matches.
+/// Top-level native workspace sections inside OpenLogi's unified Main Window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MainSection {
+    /// Connected Logitech devices gallery and per-device settings.
+    #[default]
+    Devices,
+    /// Native Workspaces & Window Management Studio.
+    Workspaces,
+    /// Inline App Switcher & Dashboard Designer.
+    Switcher,
+    /// Inline Clipboard History workspace.
+    Clipboard,
+}
+
+impl MainSection {
+    const ALL: [Self; 4] = [
+        Self::Devices,
+        Self::Workspaces,
+        Self::Switcher,
+        Self::Clipboard,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Devices => "main-section-devices",
+            Self::Workspaces => "main-section-workspaces",
+            Self::Switcher => "main-section-switcher",
+            Self::Clipboard => "main-section-clipboard",
+        }
+    }
+
+    fn label(self) -> gpui::SharedString {
+        match self {
+            Self::Devices => tr!("nav.devices"),
+            Self::Workspaces => tr!("nav.workspaces"),
+            Self::Switcher => tr!("nav.switcher"),
+            Self::Clipboard => tr!("nav.clipboard"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Route {
     /// The device gallery.
@@ -228,7 +275,11 @@ impl DetailTab {
 /// Root application view.
 pub struct AppView {
     focus_handle: FocusHandle,
+    active_section: MainSection,
     route: Route,
+    workspaces_view: Entity<WorkspacesView>,
+    switcher_view: Option<Entity<SwitcherDesignerView>>,
+    clipboard_tab: Entity<ClipboardTabView>,
     mouse_model: Entity<MouseModelView>,
     action_ring_panel: Entity<ActionRingPanel>,
     keyboard_model: Entity<FunctionRowView>,
@@ -314,6 +365,8 @@ impl AppView {
             }
         }
 
+        let workspaces_view = cx.new(|cx| WorkspacesView::new(window, cx));
+        let clipboard_tab = cx.new(|cx| ClipboardTabView::new(window, cx));
         let mouse_model = cx.new(|cx| MouseModelView::new(window, cx));
         let action_ring_panel = cx.new(ActionRingPanel::new);
         let keyboard_model = cx.new(FunctionRowView::new);
@@ -337,7 +390,11 @@ impl AppView {
         let removal_obs = explain_refused_removals(&state, window, cx);
         Self {
             focus_handle,
+            active_section: MainSection::Devices,
             route: Route::Home,
+            workspaces_view,
+            switcher_view: None,
+            clipboard_tab,
             mouse_model,
             action_ring_panel,
             keyboard_model,
@@ -360,6 +417,58 @@ impl AppView {
             accessibility_dismissed: false,
             active_tab: DetailTab::Buttons,
         }
+    }
+
+    /// Switch the unified Main Window to `section`, tearing down any live
+    /// camera preview when leaving `Devices` and lazily initializing `Switcher`.
+    pub(crate) fn select_section(
+        &mut self,
+        section: MainSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_section == section {
+            return;
+        }
+        if section != MainSection::Devices {
+            self.camera_preview
+                .update(cx, |preview, cx| preview.set_target(None, cx));
+        }
+        if section == MainSection::Switcher && self.switcher_view.is_none() {
+            self.switcher_view = Some(cx.new(|cx| SwitcherDesignerView::new(window, cx)));
+        }
+        self.active_section = section;
+        cx.notify();
+    }
+
+    fn main_section_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = theme::palette(cx);
+        let active = self.active_section;
+        let view = cx.entity();
+        h_flex()
+            .w_full()
+            .px_4()
+            .py_1p5()
+            .gap_1()
+            .items_center()
+            .border_b_1()
+            .border_color(pal.border)
+            .bg(pal.panel)
+            .children(MainSection::ALL.into_iter().map(|section| {
+                let view = view.clone();
+                let is_active = section == active;
+                let button = Button::new(section.id())
+                    .small()
+                    .label(section.label())
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.select_section(section, window, cx));
+                    });
+                if is_active {
+                    button.primary()
+                } else {
+                    button.ghost()
+                }
+            }))
     }
 
     /// Whether `event` changes what the root view draws for the page and tab
@@ -654,6 +763,18 @@ impl AppView {
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
+            .on_action(cx.listener(|this, _: &SelectDevices, window, cx| {
+                this.select_section(MainSection::Devices, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectWorkspaces, window, cx| {
+                this.select_section(MainSection::Workspaces, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectSwitcher, window, cx| {
+                this.select_section(MainSection::Switcher, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectClipboard, window, cx| {
+                this.select_section(MainSection::Clipboard, window, cx);
+            }))
             // Drawn only where the compositor left the chrome to us — as the
             // first row of every frame, including the pre-connection and error
             // frames, so it is present from the first frame on. A compositor
@@ -718,6 +839,39 @@ impl AppView {
             window.set_window_title("OpenLogi");
             return root
                 .child(Self::accessibility_gate(granted, cx))
+                .into_any_element();
+        }
+
+        if self.active_section != MainSection::Devices {
+            self.camera_preview
+                .update(cx, |preview, cx| preview.set_target(None, cx));
+            let section_content: gpui::AnyElement = match self.active_section {
+                MainSection::Workspaces => self.workspaces_view.clone().into_any_element(),
+                MainSection::Switcher => {
+                    let switcher = self
+                        .switcher_view
+                        .get_or_insert_with(|| cx.new(|cx| SwitcherDesignerView::new(window, cx)))
+                        .clone();
+                    switcher.into_any_element()
+                }
+                MainSection::Clipboard => self.clipboard_tab.clone().into_any_element(),
+                MainSection::Devices => unreachable!(),
+            };
+            let title = format!("OpenLogi - {}", self.active_section.label());
+            window.set_window_title(&title);
+            let has_key_bindings =
+                AppState::try_read(cx).is_some_and(|state| !state.keyboard_bindings().is_empty());
+            let attention = if reconnecting {
+                Some(status::Attention::Reconnecting)
+            } else {
+                status::Attention::for_status(&status, has_key_bindings)
+            };
+            return root
+                .child(self.main_section_bar(cx))
+                .child(section_content)
+                .when_some(attention, |this, attention| {
+                    this.child(status::attention_footer(attention, cx))
+                })
                 .into_any_element();
         }
 
@@ -823,7 +977,8 @@ impl AppView {
         } else {
             status::Attention::for_status(&status, has_key_bindings)
         };
-        root.child(header_el)
+        root.child(self.main_section_bar(cx))
+            .child(header_el)
             .child(content_el)
             .when_some(attention, |this, attention| {
                 this.child(status::attention_footer(attention, cx))

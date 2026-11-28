@@ -11,7 +11,7 @@ use crate::app;
 use crate::windows;
 
 /// Run one `openlogi://` command.
-pub fn dispatch(command: DeeplinkCommand, cx: &mut gpui::App) {
+pub fn dispatch(command: &DeeplinkCommand, cx: &mut gpui::App) {
     use DeeplinkCommand as Cmd;
     match command {
         // Flag the IPC client before quitting, or its unreachable→spawn
@@ -38,6 +38,18 @@ pub fn dispatch(command: DeeplinkCommand, cx: &mut gpui::App) {
         Cmd::CheckForUpdates => {
             windows::main_window::ensure(cx);
             app::menu::check_for_updates(cx);
+        }
+        Cmd::OpenWorkspaces
+        | Cmd::RunWorkspace { .. }
+        | Cmd::CaptureWorkspace { .. }
+        | Cmd::OpenWorkspaceProfile { .. } => {
+            windows::main_window::open_section(app::MainSection::Workspaces, cx);
+        }
+        Cmd::OpenSwitcher => {
+            windows::main_window::open_section(app::MainSection::Switcher, cx);
+        }
+        Cmd::OpenClipboard => {
+            windows::main_window::open_section(app::MainSection::Clipboard, cx);
         }
     }
 }

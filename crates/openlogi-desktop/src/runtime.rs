@@ -195,7 +195,7 @@ pub(crate) fn spawn(startup: Startup, cx: &mut gpui::App) {
                 // per-key in-flight state makes the exclusion the cache's job.
                 Some(()) = sync_done.recv() => rt.on_sync_finished(cx),
                 Some(cmd) = deeplinks.recv() => {
-                    cx.update(|cx| app::deeplink::dispatch(cmd, cx));
+                    cx.update(|cx| app::deeplink::dispatch(&cmd, cx));
                 }
                 else => break,
             }

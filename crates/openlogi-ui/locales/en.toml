@@ -1558,3 +1558,9 @@ backing_memory = "Memory only"
 backing_unsupported = "Not supported"
 hotkey_recording = "Press a shortcut…"
 cleared_count = "Cleared %{count} items"
+
+[nav]
+devices = "Devices"
+workspaces = "Workspaces"
+switcher = "Switcher"
+clipboard = "Clipboard"

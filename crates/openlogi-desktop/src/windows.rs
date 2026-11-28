@@ -114,6 +114,7 @@ pub struct WindowRegistry {
     /// it back after the user closes it while the app keeps running in the
     /// background (mouse hook + watchers).
     pub main: Option<WindowHandle<Root>>,
+    pub main_view: Option<gpui::Entity<crate::app::AppView>>,
     pub settings: Option<WindowHandle<Root>>,
     pub add_device: Option<WindowHandle<Root>>,
     pub flow: Option<WindowHandle<Root>>,
