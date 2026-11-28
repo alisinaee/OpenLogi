@@ -1,0 +1,894 @@
+//! Runtime orchestrator for OpenLogi native Workspaces: single-flight
+//! `RestoreEngine`, selective `capture_profile`, and read-only `verify_profile`.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use openlogi_workspaces_core::display_map::{match_displays, monitor_set_key, remap_frame};
+use openlogi_workspaces_core::model::{DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement};
+use openlogi_workspaces_core::profile::{
+    OtherAppsPolicy, SavedSpaceKind, SpaceSnapshot, TitleMatch, WindowOrigin, WindowSnapshot,
+    WorkspaceProfile,
+};
+use openlogi_workspaces_core::restore::{
+    LiveWindow, RestorePlan, RestoreReport, RestoreScope, RestoreStep, RunProgress,
+    StepOutcomeKind, StepResult, build_restore_plan, match_windows,
+};
+use openlogi_workspaces_core::wire::{
+    CaptureSelector, WindowCompareEntry, WindowCompareStatus, WorkspaceCompareReport,
+    WorkspaceError,
+};
+use uuid::Uuid;
+
+use crate::platform::{PlatformError, StepActionOutcome, WorkspacePlatform};
+use crate::store::{StoreError, WorkspaceStore};
+
+/// Default settle delay after placing windows to catch Electron/Chrome self-resizing.
+const DEFAULT_SETTLE_DELAY: Duration = Duration::from_secs(1);
+
+/// Frame drift tolerance (in points) for settle pass and live verification.
+const FRAME_TOLERANCE_PT: f64 = 2.0;
+
+/// Owns workspace storage, platform access, and single-flight restore execution.
+pub struct WorkspaceManager {
+    store: WorkspaceStore,
+    platform: Arc<dyn WorkspacePlatform>,
+    run_lock: Arc<tokio::sync::Mutex<()>>,
+    active_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    settle_delay: Duration,
+}
+
+impl WorkspaceManager {
+    /// Construct a manager with the given store and OS platform backend.
+    #[must_use]
+    pub fn new(store: WorkspaceStore, platform: Arc<dyn WorkspacePlatform>) -> Self {
+        Self {
+            store,
+            platform,
+            run_lock: Arc::new(tokio::sync::Mutex::new(())),
+            active_cancel: Arc::new(Mutex::new(None)),
+            settle_delay: DEFAULT_SETTLE_DELAY,
+        }
+    }
+
+    /// Override the post-move settle delay (tests use `Duration::ZERO`).
+    #[must_use]
+    pub const fn with_settle_delay(mut self, delay: Duration) -> Self {
+        self.settle_delay = delay;
+        self
+    }
+
+    /// Access the underlying atomic store.
+    #[must_use]
+    pub const fn store(&self) -> &WorkspaceStore {
+        &self.store
+    }
+
+    /// Access the underlying OS platform backend.
+    #[must_use]
+    pub fn platform(&self) -> &dyn WorkspacePlatform {
+        self.platform.as_ref()
+    }
+
+    /// Request cooperative cancellation of an in-flight restore run.
+    /// Returns `true` if a run was active.
+    #[must_use]
+    pub fn cancel_run(&self) -> bool {
+        let guard = self
+            .active_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(flag) = guard.as_ref() {
+            flag.store(true, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Capture live windows (optionally filtered by the union of `selectors`)
+    /// into a new saved [`WorkspaceProfile`].
+    pub fn capture_profile(
+        &self,
+        name: String,
+        selectors: &[CaptureSelector],
+        now_ms: i64,
+    ) -> Result<WorkspaceProfile, WorkspaceError> {
+        if !self.platform.accessibility_granted() {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        let displays = self.platform.live_displays().map_err(map_platform_err)?;
+        let spaces = self.platform.display_spaces().unwrap_or_default();
+        let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
+        let stage_manager = self.platform.live_stage_manager();
+
+        let key = monitor_set_key(&displays);
+        let mut profile = WorkspaceProfile::new(Uuid::new_v4(), name, key, now_ms);
+        profile.displays.clone_from(&displays);
+        profile.stage_manager_on = stage_manager;
+
+        for ds in &spaces {
+            let mut desktop_idx = 0_u32;
+            for sp in &ds.spaces {
+                let desktop_number = if sp.kind == SpaceKind::Desktop {
+                    desktop_idx += 1;
+                    Some(desktop_idx)
+                } else {
+                    None
+                };
+                profile.spaces.push(SpaceSnapshot {
+                    display_uuid: ds.display_identifier.clone(),
+                    position: sp.index,
+                    kind: SavedSpaceKind::from(sp.kind),
+                    desktop_number,
+                    full_screen_window_ids: Vec::new(),
+                });
+            }
+        }
+
+        let mut z_index = 0_u32;
+        for win in &live_windows {
+            let placement = resolve_window_placement(win, &spaces);
+            if !selectors.is_empty() && !matches_any_selector(win, placement, selectors, &displays) {
+                continue;
+            }
+            let disp_uuid = win
+                .display_uuid
+                .clone()
+                .or_else(|| displays.first().map(|d| d.uuid.clone()))
+                .unwrap_or_default();
+            let vis = displays
+                .iter()
+                .find(|d| d.uuid.eq_ignore_ascii_case(&disp_uuid))
+                .or_else(|| displays.first())
+                .map_or(win.frame, |d| d.visible_frame);
+            let relative_frame = Rect::new(
+                if vis.width > 0.0 {
+                    ((win.frame.x - vis.x) / vis.width).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                if vis.height > 0.0 {
+                    ((win.frame.y - vis.y) / vis.height).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                if vis.width > 0.0 {
+                    (win.frame.width / vis.width).clamp(0.05, 1.0)
+                } else {
+                    1.0
+                },
+                if vis.height > 0.0 {
+                    (win.frame.height / vis.height).clamp(0.05, 1.0)
+                } else {
+                    1.0
+                },
+            );
+            profile.windows.push(WindowSnapshot {
+                id: Uuid::new_v4(),
+                app: win.app.clone(),
+                title: win.title.clone(),
+                title_match: TitleMatch::Any,
+                document_path: win.document_path.clone(),
+                index_in_app: win.index_in_app,
+                display_uuid: disp_uuid,
+                frame: win.frame,
+                relative_frame,
+                placement,
+                is_full_screen: win.is_full_screen,
+                is_minimized: win.is_minimized,
+                z_index,
+                restore: true,
+                origin: WindowOrigin::Captured,
+                zone_name: None,
+                stage: None,
+                resize_limits: None,
+            });
+            z_index += 1;
+        }
+
+        self.store.save_profile(&profile).map_err(map_store_err)?;
+        Ok(profile)
+    }
+
+    /// Build a read-only dry-run [`RestorePlan`] for `id` under `scope`.
+    pub fn plan_restore(
+        &self,
+        id: Uuid,
+        scope: &RestoreScope,
+    ) -> Result<RestorePlan, WorkspaceError> {
+        let profile = self.store.load_profile(id).map_err(map_store_err)?;
+        let displays = self.platform.live_displays().map_err(map_platform_err)?;
+        let spaces = self.platform.display_spaces().unwrap_or_default();
+        let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
+        let stage_manager = self.platform.live_stage_manager();
+        Ok(build_restore_plan(
+            &profile,
+            &displays,
+            &spaces,
+            &live_windows,
+            scope,
+            stage_manager,
+        ))
+    }
+
+    /// Execute a saved profile restore under single-flight locking, with
+    /// cooperative cancellation, launch-and-rescan, and an Electron settle pass.
+    pub async fn run_profile(
+        &self,
+        id: Uuid,
+        scope: RestoreScope,
+        dry_run: bool,
+        on_progress: impl Fn(RunProgress) + Send + Sync,
+    ) -> Result<RestoreReport, WorkspaceError> {
+        let Ok(_run_guard) = self.run_lock.try_lock() else {
+            return Err(WorkspaceError::RunAlreadyInProgress);
+        };
+        if !dry_run && !self.platform.accessibility_granted() {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut slot = self
+                .active_cancel
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *slot = Some(Arc::clone(&cancel));
+        }
+
+        let result = self
+            .run_profile_locked(id, scope, dry_run, &cancel, &on_progress)
+            .await;
+
+        {
+            let mut slot = self
+                .active_cancel
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *slot = None;
+        }
+        result
+    }
+
+    async fn run_profile_locked(
+        &self,
+        id: Uuid,
+        scope: RestoreScope,
+        dry_run: bool,
+        cancel: &AtomicBool,
+        on_progress: &(impl Fn(RunProgress) + Send + Sync),
+    ) -> Result<RestoreReport, WorkspaceError> {
+        let profile = self.store.load_profile(id).map_err(map_store_err)?;
+        let displays = self.platform.live_displays().map_err(map_platform_err)?;
+        let spaces = self.platform.display_spaces().unwrap_or_default();
+        let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
+        let stage_manager = self.platform.live_stage_manager();
+
+        let mut plan = build_restore_plan(
+            &profile,
+            &displays,
+            &spaces,
+            &live_windows,
+            &scope,
+            stage_manager,
+        );
+
+        let mut report = RestoreReport {
+            profile_id: profile.id,
+            profile_name: profile.name.clone(),
+            scope: scope.clone(),
+            dry_run,
+            cancelled: false,
+            steps: Vec::new(),
+            warnings: plan.warnings.clone(),
+            unmatched_snapshots: plan.unmatched_snapshots.clone(),
+            settled_windows: 0,
+        };
+
+        if dry_run {
+            for step in &plan.steps {
+                report.steps.push(StepResult {
+                    label: describe_step(step),
+                    outcome: StepOutcomeKind::Skipped,
+                    detail: Some("dry run".into()),
+                });
+            }
+            return Ok(report);
+        }
+
+        // Phase 1: launch missing apps, then re-scan if anything launched.
+        let mut launched_any = false;
+        let launch_steps: Vec<RestoreStep> = plan
+            .steps
+            .iter()
+            .filter(|s| matches!(s, RestoreStep::LaunchApp { .. }))
+            .cloned()
+            .collect();
+        for step in &launch_steps {
+            if cancel.load(Ordering::Acquire) {
+                report.cancelled = true;
+                return Ok(report);
+            }
+            if let RestoreStep::LaunchApp { app, min_windows } = step {
+                let outcome = self.platform.launch_app(app, *min_windows);
+                if matches!(outcome, StepActionOutcome::Ok { .. }) {
+                    launched_any = true;
+                }
+                report.steps.push(to_step_result(describe_step(step), outcome));
+            }
+        }
+
+        if launched_any {
+            let refreshed_windows = self.platform.live_windows().map_err(map_platform_err)?;
+            let refreshed_spaces = self.platform.display_spaces().unwrap_or_default();
+            plan = build_restore_plan(
+                &profile,
+                &displays,
+                &refreshed_spaces,
+                &refreshed_windows,
+                &scope,
+                stage_manager,
+            );
+            report.unmatched_snapshots.clone_from(&plan.unmatched_snapshots);
+        }
+
+        let exec_steps: Vec<RestoreStep> = plan
+            .steps
+            .into_iter()
+            .filter(|s| !matches!(s, RestoreStep::LaunchApp { .. }))
+            .collect();
+        let total = u32::try_from(exec_steps.len()).unwrap_or(u32::MAX);
+        let mut moved_frames: Vec<(i32, u32, Rect)> = Vec::new();
+
+        for (idx, step) in exec_steps.iter().enumerate() {
+            if cancel.load(Ordering::Acquire) {
+                report.cancelled = true;
+                return Ok(report);
+            }
+            let label = describe_step(step);
+            on_progress(RunProgress {
+                profile_id: profile.id,
+                profile_name: profile.name.clone(),
+                current_step: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                total_steps: total,
+                label: label.clone(),
+            });
+
+            let outcome = self.execute_non_launch_step(step, &mut moved_frames);
+            report.steps.push(to_step_result(label, outcome));
+        }
+
+        self.run_settle_pass(moved_frames, cancel, &mut report)
+            .await;
+
+        Ok(report)
+    }
+
+    fn execute_non_launch_step(
+        &self,
+        step: &RestoreStep,
+        moved_frames: &mut Vec<(i32, u32, Rect)>,
+    ) -> StepActionOutcome {
+        match step {
+            RestoreStep::HandleOtherApp { app, policy } => match policy {
+                OtherAppsPolicy::Hide => self.platform.hide_app(app),
+                OtherAppsPolicy::Quit => self.platform.quit_app(app),
+                OtherAppsPolicy::Leave => StepActionOutcome::ok(),
+            },
+            RestoreStep::MoveWindowToSpace {
+                window_id,
+                target_space_id,
+                ..
+            } => self
+                .platform
+                .move_window_to_space(*window_id, *target_space_id),
+            RestoreStep::PlaceWindow {
+                pid,
+                window_id,
+                target_frame,
+                unminimize,
+                ..
+            } => {
+                let res = self
+                    .platform
+                    .place_window(*pid, *window_id, *target_frame, *unminimize);
+                if matches!(res, StepActionOutcome::Ok { .. }) {
+                    moved_frames.push((*pid, *window_id, *target_frame));
+                }
+                res
+            }
+            RestoreStep::SetFullScreen {
+                pid,
+                window_id,
+                full_screen,
+                ..
+            } => self.platform.set_full_screen(*pid, *window_id, *full_screen),
+            RestoreStep::RaiseWindow { pid, window_id } => {
+                self.platform.raise_window(*pid, *window_id)
+            }
+            RestoreStep::AddDesktops { .. } | RestoreStep::LaunchApp { .. } => {
+                StepActionOutcome::Skipped("handled in dedicated phase".into())
+            }
+        }
+    }
+
+    async fn run_settle_pass(
+        &self,
+        moved_frames: Vec<(i32, u32, Rect)>,
+        cancel: &AtomicBool,
+        report: &mut RestoreReport,
+    ) {
+        if moved_frames.is_empty() || cancel.load(Ordering::Acquire) {
+            return;
+        }
+        if !self.settle_delay.is_zero() {
+            tokio::time::sleep(self.settle_delay).await;
+        }
+        for (pid, window_id, target) in moved_frames {
+            if cancel.load(Ordering::Acquire) {
+                report.cancelled = true;
+                break;
+            }
+            if let Some(actual) = self.platform.read_window_frame(pid, window_id)
+                && frame_drifted(actual, target, FRAME_TOLERANCE_PT)
+            {
+                let _ = self.platform.place_window(pid, window_id, target, false);
+                report.settled_windows += 1;
+            }
+        }
+    }
+
+    /// Read-only live verification comparing a saved profile against current windows.
+    pub fn verify_profile(&self, id: Uuid) -> Result<WorkspaceCompareReport, WorkspaceError> {
+        let profile = self.store.load_profile(id).map_err(map_store_err)?;
+        let displays = self.platform.live_displays().map_err(map_platform_err)?;
+        let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
+        let display_map = match_displays(&profile.displays, &displays);
+        let active_snaps: Vec<WindowSnapshot> =
+            profile.windows.iter().filter(|w| w.restore).cloned().collect();
+        let matched = match_windows(&active_snaps, &live_windows);
+
+        let mut entries = Vec::with_capacity(active_snaps.len());
+        let mut all_matched = true;
+        for snap in &active_snaps {
+            if let Some(pair) = matched.matched.iter().find(|p| p.snapshot_id == snap.id)
+                && let Some(live_w) = live_windows.iter().find(|w| w.window_id == pair.live_window_id)
+            {
+                let target_disp = display_map
+                    .saved_to_live
+                    .get(&snap.display_uuid)
+                    .and_then(|u| displays.iter().find(|d| d.uuid == *u))
+                    .or_else(|| displays.first());
+                let saved_disp = profile.displays.iter().find(|d| d.uuid == snap.display_uuid);
+                let expected = target_disp.map_or(snap.frame, |td| remap_frame(snap, saved_disp, td));
+                let drifted = frame_drifted(live_w.frame, expected, FRAME_TOLERANCE_PT);
+                if drifted {
+                    all_matched = false;
+                }
+                entries.push(WindowCompareEntry {
+                    snapshot_id: snap.id,
+                    live_window_id: Some(live_w.window_id),
+                    status: if drifted {
+                        WindowCompareStatus::Moved
+                    } else {
+                        WindowCompareStatus::Matched
+                    },
+                    live_frame: Some(live_w.frame),
+                    detail: drifted.then(|| "Window frame differs from profile".into()),
+                });
+            } else {
+                all_matched = false;
+                entries.push(WindowCompareEntry {
+                    snapshot_id: snap.id,
+                    live_window_id: None,
+                    status: WindowCompareStatus::Missing,
+                    live_frame: None,
+                    detail: Some("No matching open window".into()),
+                });
+            }
+        }
+
+        Ok(WorkspaceCompareReport {
+            profile_id: id,
+            windows: entries,
+            all_matched,
+        })
+    }
+}
+
+fn frame_drifted(a: Rect, b: Rect, tol: f64) -> bool {
+    (a.x - b.x).abs() > tol
+        || (a.y - b.y).abs() > tol
+        || (a.width - b.width).abs() > tol
+        || (a.height - b.height).abs() > tol
+}
+
+fn resolve_window_placement(win: &LiveWindow, spaces: &[DisplaySpaces]) -> SpacePlacement {
+    if win.space_ids.len() > 1 {
+        return SpacePlacement::AllDesktops;
+    }
+    let Some(&space_id) = win.space_ids.first() else {
+        return SpacePlacement::Unknown;
+    };
+    for ds in spaces {
+        if let Some(num) = ds.desktop_number(space_id) {
+            return SpacePlacement::Desktop { number: num };
+        }
+        if let Some(sp) = ds.spaces.iter().find(|s| s.id == space_id)
+            && sp.kind == SpaceKind::Fullscreen
+        {
+            return SpacePlacement::FullScreen { position: sp.index };
+        }
+    }
+    SpacePlacement::Unknown
+}
+
+fn matches_any_selector(
+    win: &LiveWindow,
+    placement: SpacePlacement,
+    selectors: &[CaptureSelector],
+    displays: &[DisplayIdentity],
+) -> bool {
+    selectors.iter().any(|sel| match sel {
+        CaptureSelector::App(query) => {
+            win.app
+                .bundle_id
+                .as_deref()
+                .is_some_and(|b| b.eq_ignore_ascii_case(query))
+                || win.app.name.eq_ignore_ascii_case(query)
+        }
+        CaptureSelector::Desktop(n) => placement == SpacePlacement::Desktop { number: *n },
+        CaptureSelector::Monitor(query) => win.display_uuid.as_deref().is_some_and(|u| {
+            u.eq_ignore_ascii_case(query)
+                || displays
+                    .iter()
+                    .find(|d| d.uuid.eq_ignore_ascii_case(u))
+                    .is_some_and(|d| d.name.eq_ignore_ascii_case(query))
+        }),
+        CaptureSelector::FullScreen => win.is_full_screen,
+        CaptureSelector::Minimized => win.is_minimized,
+    })
+}
+
+fn describe_step(step: &RestoreStep) -> String {
+    match step {
+        RestoreStep::AddDesktops { count, .. } => format!("Add {count} Desktop(s)"),
+        RestoreStep::LaunchApp { app, .. } => format!("Launch {}", app.name),
+        RestoreStep::HandleOtherApp { app, policy } => format!("{policy:?} {}", app.name),
+        RestoreStep::MoveWindowToSpace { window_id, .. } => {
+            format!("Move window {window_id} to Desktop")
+        }
+        RestoreStep::PlaceWindow { window_id, .. } => format!("Place window {window_id}"),
+        RestoreStep::SetFullScreen { window_id, .. } => {
+            format!("Set full-screen on window {window_id}")
+        }
+        RestoreStep::RaiseWindow { window_id, .. } => format!("Raise window {window_id}"),
+    }
+}
+
+fn to_step_result(label: String, outcome: StepActionOutcome) -> StepResult {
+    match outcome {
+        StepActionOutcome::Ok { detail, .. } => StepResult {
+            label,
+            outcome: StepOutcomeKind::Succeeded,
+            detail,
+        },
+        StepActionOutcome::Skipped(reason) => StepResult {
+            label,
+            outcome: StepOutcomeKind::Skipped,
+            detail: Some(reason),
+        },
+        StepActionOutcome::Failed(err) => StepResult {
+            label,
+            outcome: StepOutcomeKind::Failed,
+            detail: Some(err),
+        },
+    }
+}
+
+fn map_platform_err(err: PlatformError) -> WorkspaceError {
+    match err {
+        PlatformError::UnsupportedPlatform => WorkspaceError::UnsupportedPlatform,
+        PlatformError::PermissionDenied => WorkspaceError::PermissionDenied,
+        PlatformError::Failed(msg) => WorkspaceError::Runtime(msg),
+    }
+}
+
+fn map_store_err(err: StoreError) -> WorkspaceError {
+    match err {
+        StoreError::NotFound(id) => WorkspaceError::NotFound(id.to_string()),
+        other => WorkspaceError::Runtime(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    use openlogi_workspaces_core::model::{
+        AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect, SpaceInfo, SpaceKind,
+        SpacePlacement,
+    };
+    use openlogi_workspaces_core::profile::{
+        TitleMatch, WindowOrigin, WindowSnapshot, WorkspaceProfile,
+    };
+    use openlogi_workspaces_core::restore::{LiveWindow, RestoreScope, StepOutcomeKind};
+    use openlogi_workspaces_core::wire::{CaptureSelector, SkyLightHealth, WorkspaceError};
+    use tempfile::TempDir;
+    use uuid::Uuid;
+
+    use super::WorkspaceManager;
+    use crate::platform::{PlatformError, StepActionOutcome, WorkspacePlatform};
+    use crate::store::WorkspaceStore;
+
+    struct FakePlatform {
+        windows: Mutex<Vec<LiveWindow>>,
+        drifted_frame: Option<Rect>,
+        skip_place: bool,
+        place_calls: Mutex<u32>,
+    }
+
+    impl FakePlatform {
+        fn new(windows: Vec<LiveWindow>) -> Self {
+            Self {
+                windows: Mutex::new(windows),
+                drifted_frame: None,
+                skip_place: false,
+                place_calls: Mutex::new(0),
+            }
+        }
+    }
+
+    impl WorkspacePlatform for FakePlatform {
+        fn accessibility_granted(&self) -> bool {
+            true
+        }
+
+        fn skylight_health(&self) -> SkyLightHealth {
+            SkyLightHealth::default()
+        }
+
+        fn live_stage_manager(&self) -> Option<bool> {
+            Some(false)
+        }
+
+        fn live_displays(&self) -> Result<Vec<DisplayIdentity>, PlatformError> {
+            Ok(vec![DisplayIdentity {
+                uuid: "D1".into(),
+                name: "Main".into(),
+                vendor_id: 1,
+                model_id: 1,
+                serial: 0,
+                frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
+                visible_frame: Rect::new(0.0, 25.0, 1440.0, 875.0),
+                is_main: true,
+                is_built_in: true,
+                scale: 2.0,
+            }])
+        }
+
+        fn display_spaces(&self) -> Result<Vec<DisplaySpaces>, PlatformError> {
+            Ok(vec![DisplaySpaces {
+                display_identifier: "D1".into(),
+                display_name: Some("Main".into()),
+                current_space_id: 100,
+                spaces: vec![
+                    SpaceInfo {
+                        id: 100,
+                        uuid: "S1".into(),
+                        kind: SpaceKind::Desktop,
+                        index: 0,
+                        is_current: true,
+                        full_screen_owner_pid: None,
+                        full_screen_window_ids: Vec::new(),
+                        owner_app_names: Vec::new(),
+                    },
+                    SpaceInfo {
+                        id: 200,
+                        uuid: "S2".into(),
+                        kind: SpaceKind::Desktop,
+                        index: 1,
+                        is_current: false,
+                        full_screen_owner_pid: None,
+                        full_screen_window_ids: Vec::new(),
+                        owner_app_names: Vec::new(),
+                    },
+                ],
+            }])
+        }
+
+        fn window_catalog(&self) -> Result<Vec<CatalogWindow>, PlatformError> {
+            Ok(Vec::new())
+        }
+
+        fn live_windows(&self) -> Result<Vec<LiveWindow>, PlatformError> {
+            Ok(self
+                .windows
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone())
+        }
+
+        fn launch_app(&self, app: &AppRef, _min_windows: u32) -> StepActionOutcome {
+            let mut guard = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.push(LiveWindow {
+                window_id: 777,
+                pid: 42,
+                app: app.clone(),
+                title: Some("Launched".into()),
+                document_path: None,
+                index_in_app: 0,
+                frame: Rect::new(10.0, 30.0, 500.0, 400.0),
+                space_ids: vec![100],
+                display_uuid: Some("D1".into()),
+                is_minimized: false,
+                is_full_screen: false,
+            });
+            StepActionOutcome::ok()
+        }
+
+        fn hide_app(&self, _app: &AppRef) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+
+        fn quit_app(&self, _app: &AppRef) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+
+        fn move_window_to_space(&self, _window_id: u32, _target_space_id: u64) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+
+        fn place_window(
+            &self,
+            _pid: i32,
+            _window_id: u32,
+            target_frame: Rect,
+            _unminimize: bool,
+        ) -> StepActionOutcome {
+            *self
+                .place_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) += 1;
+            if self.skip_place {
+                return StepActionOutcome::Skipped("in another Stage Manager stage".into());
+            }
+            StepActionOutcome::ok_frame(target_frame)
+        }
+
+        fn set_full_screen(&self, _pid: i32, _window_id: u32, _full_screen: bool) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+
+        fn raise_window(&self, _pid: i32, _window_id: u32) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+
+        fn read_window_frame(&self, _pid: i32, _window_id: u32) -> Option<Rect> {
+            self.drifted_frame
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_launches_missing_app_and_runs_electron_settle_pass() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let mut profile = WorkspaceProfile::new(Uuid::from_u128(1), "Dev", "D1", 0);
+        profile.windows.push(WindowSnapshot {
+            id: Uuid::from_u128(2),
+            app: AppRef::new(Some("com.microsoft.VSCode"), "Code"),
+            title: None,
+            title_match: TitleMatch::Any,
+            document_path: None,
+            index_in_app: 0,
+            display_uuid: "D1".into(),
+            frame: Rect::new(0.0, 25.0, 1000.0, 800.0),
+            relative_frame: Rect::new(0.0, 0.0, 0.7, 0.9),
+            placement: SpacePlacement::Desktop { number: 1 },
+            is_full_screen: false,
+            is_minimized: false,
+            z_index: 0,
+            restore: true,
+            origin: WindowOrigin::Captured,
+            zone_name: None,
+            stage: None,
+            resize_limits: None,
+        });
+        store.save_profile(&profile).expect("save");
+
+        let mut fake = FakePlatform::new(Vec::new());
+        fake.drifted_frame = Some(Rect::new(0.0, 25.0, 1040.0, 800.0));
+        let fake = Arc::new(fake);
+        let mgr = WorkspaceManager::new(store, fake.clone()).with_settle_delay(Duration::ZERO);
+
+        let report = mgr
+            .run_profile(profile.id, RestoreScope::whole(), false, |_| {})
+            .await
+            .expect("run");
+        assert!(!report.cancelled);
+        assert_eq!(report.settled_windows, 1);
+        assert_eq!(
+            *fake.place_calls.lock().unwrap_or_else(PoisonError::into_inner),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn stage_manager_strip_window_reports_skipped_and_selective_capture_unions() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let live = vec![
+            LiveWindow {
+                window_id: 1,
+                pid: 10,
+                app: AppRef::new(Some("com.apple.Safari"), "Safari"),
+                title: Some("A".into()),
+                document_path: None,
+                index_in_app: 0,
+                frame: Rect::new(0.0, 25.0, 700.0, 600.0),
+                space_ids: vec![100],
+                display_uuid: Some("D1".into()),
+                is_minimized: false,
+                is_full_screen: false,
+            },
+            LiveWindow {
+                window_id: 2,
+                pid: 20,
+                app: AppRef::new(Some("com.apple.Notes"), "Notes"),
+                title: Some("B".into()),
+                document_path: None,
+                index_in_app: 0,
+                frame: Rect::new(100.0, 25.0, 500.0, 400.0),
+                space_ids: vec![200],
+                display_uuid: Some("D1".into()),
+                is_minimized: false,
+                is_full_screen: false,
+            },
+        ];
+        let mut fake = FakePlatform::new(live);
+        fake.skip_place = true;
+        let mgr = WorkspaceManager::new(store, Arc::new(fake)).with_settle_delay(Duration::ZERO);
+
+        let captured = mgr
+            .capture_profile(
+                "Selective".into(),
+                &[CaptureSelector::App("com.apple.Safari".into())],
+                1000,
+            )
+            .expect("capture");
+        assert_eq!(captured.windows.len(), 1);
+        assert_eq!(captured.windows[0].app.name, "Safari");
+
+        let report = mgr
+            .run_profile(captured.id, RestoreScope::whole(), false, |_| {})
+            .await
+            .expect("run");
+        assert!(
+            report
+                .steps
+                .iter()
+                .any(|s| s.outcome == StepOutcomeKind::Skipped)
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_run_returns_run_already_in_progress() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let profile = WorkspaceProfile::new(Uuid::from_u128(5), "Busy", "D1", 0);
+        store.save_profile(&profile).expect("save");
+        let mgr = Arc::new(
+            WorkspaceManager::new(store, Arc::new(FakePlatform::new(Vec::new())))
+                .with_settle_delay(Duration::ZERO),
+        );
+        let _held = mgr.run_lock.lock().await;
+        let err = mgr
+            .run_profile(profile.id, RestoreScope::whole(), false, |_| {})
+            .await
+            .expect_err("must reject concurrent run");
+        assert_eq!(err, WorkspaceError::RunAlreadyInProgress);
+    }
+}

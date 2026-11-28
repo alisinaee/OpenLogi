@@ -7,9 +7,12 @@
 
 #![deny(missing_docs)]
 
+pub mod display_map;
 pub mod legacy_import;
 pub mod model;
 pub mod profile;
+pub mod restore;
+pub mod wire;
 
 #[cfg(test)]
 mod tests;
