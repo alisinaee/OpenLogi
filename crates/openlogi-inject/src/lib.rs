@@ -19,3 +19,28 @@ pub use inject::action_device_path;
 pub use inject::{
     VirtualKeyboard, is_virtual_keyboard_product, macos_virtual_keycode, prepare_menu_shortcuts,
 };
+
+/// Shared macOS private-SPI (`SkyLight`, `ApplicationServices`) and typed
+/// `AXUIElement` helpers exported so sibling host crates (such as
+/// `openlogi-workspaces`) share a single `dlopen` handle and `_AXUIElementGetWindow`
+/// resolver.
+#[cfg(target_os = "macos")]
+pub mod macos_platform {
+    pub use crate::inject::macos::app_services::{
+        sky_light_is_loaded, sky_light_load_error, sky_light_symbol, symbol as app_services_symbol,
+    };
+    pub use crate::inject::macos::ax::{
+        attr_bool, attr_i64, attr_string, children, copy_attr, elements, window_id as ax_window_id,
+    };
+
+    #[cfg(test)]
+    mod tests {
+        use super::{sky_light_is_loaded, sky_light_symbol};
+
+        #[test]
+        fn sky_light_loads_and_exports_main_connection() {
+            assert!(sky_light_is_loaded());
+            assert!(sky_light_symbol(c"SLSMainConnectionID").is_some());
+        }
+    }
+}

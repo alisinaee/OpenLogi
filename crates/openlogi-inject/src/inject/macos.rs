@@ -25,12 +25,12 @@ mod app_focus;
     unsafe_code,
     reason = "private ApplicationServices SPI symbols are resolved via dlopen/dlsym FFI"
 )]
-mod app_services;
+pub(crate) mod app_services;
 #[expect(
     unsafe_code,
     reason = "AX attribute copies use an out-pointer and AXChildren's element type is unchecked"
 )]
-mod ax;
+pub(crate) mod ax;
 mod browser;
 /// WindowServer window/space actions (Mission Control, App Exposé, Show
 /// Desktop, Launchpad).

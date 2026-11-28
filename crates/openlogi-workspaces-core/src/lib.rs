@@ -7,6 +7,7 @@
 
 #![deny(missing_docs)]
 
+pub mod legacy_import;
 pub mod model;
 pub mod profile;
 

@@ -11,24 +11,12 @@
 //! lists its invisible leftovers. Such an app is reopened, as a Dock click does,
 //! so it makes a window. Reopening leaves an app that has windows as it is.
 
-use std::sync::LazyLock;
-
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFBoolean, CFString};
 use objc2_foundation::NSString;
 
-use super::app_services;
-use super::ax::{attr_bool, elements};
-
-/// `_AXUIElementGetWindow`: the AX element's window server id, `0` on success.
-type WindowIdFn = unsafe extern "C" fn(*const AXUIElement, *mut u32) -> i32;
-
-static WINDOW_ID: LazyLock<Option<WindowIdFn>> = LazyLock::new(|| {
-    let symbol = app_services::symbol(c"_AXUIElementGetWindow")?;
-    // SAFETY: the SPI has the AXError(AXUIElementRef, CGWindowID*) C ABI.
-    Some(unsafe { std::mem::transmute::<*mut std::ffi::c_void, WindowIdFn>(symbol) })
-});
+use super::ax::{attr_bool, elements, window_id as ax_window_id};
 
 /// Ask the running `app` to reopen, as a Dock click does: an app with no open
 /// window makes one, or brings a minimised one back.
@@ -91,19 +79,11 @@ pub(crate) fn focus_window(pid: i32, window_id: u32) {
         return;
     };
     app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
-    let Some(window_number) = *WINDOW_ID else {
-        reopen(&app);
-        return;
-    };
     // SAFETY: `new_application` only creates an element for a process id; an
     // unknown pid yields an element whose attributes fail to read.
     let element = unsafe { AXUIElement::new_application(pid) };
     for window in elements(&element, "AXWindows") {
-        let mut number = 0_u32;
-        // SAFETY: `window` is a live element and `number` a writable out-pointer
-        // for the call; the SPI writes it only on success.
-        let error = unsafe { window_number(std::ptr::from_ref(&*window), &raw mut number) };
-        if error == 0 && number == window_id {
+        if ax_window_id(&window) == Some(window_id) {
             let minimised = CFString::from_static_str("AXMinimized");
             if attr_bool(&window, &minimised) == Some(true) {
                 // SAFETY: the element and both CF values are live for the call,
