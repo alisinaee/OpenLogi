@@ -3,6 +3,27 @@
 #![deny(missing_docs)]
 
 pub mod engine;
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "macOS workspace backend interfaces with CoreGraphics, SkyLight SPI, and AXUIElement C FFI"
+)]
+pub mod macos;
 pub mod platform;
 pub mod store;
 pub mod stub;
+
+use std::sync::Arc;
+
+/// Construct the default [`platform::WorkspacePlatform`] for the current host OS.
+#[must_use]
+pub fn host_platform() -> Arc<dyn platform::WorkspacePlatform> {
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(macos::MacOsWorkspacePlatform)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Arc::new(stub::StubWorkspacePlatform)
+    }
+}

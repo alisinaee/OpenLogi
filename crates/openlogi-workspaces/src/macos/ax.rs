@@ -1,0 +1,263 @@
+//! Accessibility (`AXUIElement`) window scanning, double-pass `WindowMover`,
+//! remote AX lookup (`_AXUIElementCreateWithRemoteToken`), and full-screen / raise helpers.
+
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::LazyLock;
+
+use objc2_application_services::{
+    AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType,
+};
+use objc2_core_foundation::{
+    CFBoolean, CFData, CFRetained, CFString, CFType, CGPoint, CGSize,
+};
+use openlogi_inject::macos_platform::{
+    app_services_symbol, attr_bool, attr_string, ax_window_id, copy_attr, elements,
+};
+use openlogi_workspaces_core::model::Rect;
+
+use crate::platform::StepActionOutcome;
+
+/// Metadata read for one live `AXUIElement` window.
+#[derive(Clone, Debug)]
+pub struct AxWindowInfo {
+    /// Backing `CGWindowID`, if resolved via `_AXUIElementGetWindow`.
+    pub window_id: Option<u32>,
+    /// Window title (`AXTitle`).
+    pub title: String,
+    /// `AXRole`.
+    pub role: Option<String>,
+    /// `AXSubrole`.
+    pub subrole: Option<String>,
+    /// `AXDocument` URL/path.
+    pub document_path: Option<String>,
+    /// Current `AXPosition` + `AXSize`.
+    pub frame: Option<Rect>,
+    /// `AXMinimized`.
+    pub is_minimized: bool,
+    /// `AXFullScreen`.
+    pub is_full_screen: bool,
+}
+
+type CreateWithRemoteTokenFn = unsafe extern "C" fn(*const CFData) -> *mut AXUIElement;
+
+static CREATE_WITH_REMOTE_TOKEN: LazyLock<Option<CreateWithRemoteTokenFn>> = LazyLock::new(|| {
+    let sym = app_services_symbol(c"_AXUIElementCreateWithRemoteToken")?;
+    // SAFETY: `_AXUIElementCreateWithRemoteToken` has the `AXUIElementRef(CFDataRef)` C ABI.
+    Some(unsafe { std::mem::transmute::<*mut c_void, CreateWithRemoteTokenFn>(sym) })
+});
+
+/// Whether Accessibility trust is currently granted to this process.
+#[must_use]
+pub fn accessibility_granted() -> bool {
+    // SAFETY: `AXIsProcessTrusted` is a pure read-only TCC status query.
+    unsafe { AXIsProcessTrusted() }
+}
+
+/// Scan all AX windows owned by `pid`.
+#[must_use]
+pub fn scan_app_windows(pid: i32) -> Vec<AxWindowInfo> {
+    // SAFETY: `new_application` creates a valid retained `AXUIElement` for `pid`.
+    let app_el = unsafe { AXUIElement::new_application(pid) };
+    elements(&app_el, "AXWindows")
+        .map(|win| read_ax_window_info(&win))
+        .collect()
+}
+
+fn read_ax_window_info(win: &AXUIElement) -> AxWindowInfo {
+    AxWindowInfo {
+        window_id: ax_window_id(win),
+        title: attr_string(win, &CFString::from_static_str("AXTitle")).unwrap_or_default(),
+        role: attr_string(win, &CFString::from_static_str("AXRole")),
+        subrole: attr_string(win, &CFString::from_static_str("AXSubrole")),
+        document_path: attr_string(win, &CFString::from_static_str("AXDocument")),
+        frame: read_element_frame(win),
+        is_minimized: attr_bool(win, &CFString::from_static_str("AXMinimized")).unwrap_or(false),
+        is_full_screen: attr_bool(win, &CFString::from_static_str("AXFullScreen")).unwrap_or(false),
+    }
+}
+
+/// Find the `AXUIElement` matching `(pid, window_id)`, falling back to a remote
+/// token probe for off-space windows when `AXWindows` doesn't list it.
+#[must_use]
+pub fn find_window_element(pid: i32, window_id: u32) -> Option<CFRetained<AXUIElement>> {
+    // SAFETY: `new_application` returns a retained `AXUIElement`.
+    let app_el = unsafe { AXUIElement::new_application(pid) };
+    for win in elements(&app_el, "AXWindows") {
+        if ax_window_id(&win) == Some(window_id) {
+            return Some(win);
+        }
+    }
+    remote_window_element(pid, window_id)
+}
+
+/// Probe an off-space window via `_AXUIElementCreateWithRemoteToken` (20-byte token:
+/// `pid: i32`, `0: i32`, `0x636f_636f: i32` ("coco"), `element_id: u64`).
+fn remote_window_element(pid: i32, window_id: u32) -> Option<CFRetained<AXUIElement>> {
+    let create_fn = (*CREATE_WITH_REMOTE_TOKEN)?;
+    let mut token = [0_u8; 20];
+    token[0..4].copy_from_slice(&pid.to_ne_bytes());
+    token[4..8].copy_from_slice(&0_i32.to_ne_bytes());
+    token[8..12].copy_from_slice(&0x636f_636f_i32.to_ne_bytes());
+
+    for element_id in 0_u64..128 {
+        token[12..20].copy_from_slice(&element_id.to_ne_bytes());
+        let data = CFData::from_bytes(&token);
+        // SAFETY: `data` is a live 20-byte CFData; `create_fn` returns a Create-rule AXUIElementRef or null.
+        let raw = unsafe { create_fn(std::ptr::from_ref(&*data)) };
+        let Some(ptr) = NonNull::new(raw) else {
+            continue;
+        };
+        // SAFETY: Create-rule ownership adopted into `CFRetained`.
+        let el = unsafe { CFRetained::from_raw(ptr) };
+        if ax_window_id(&el) == Some(window_id) {
+            return Some(el);
+        }
+    }
+    None
+}
+
+/// Read the current global top-left frame of `(pid, window_id)`.
+#[must_use]
+pub fn read_window_frame(pid: i32, window_id: u32) -> Option<Rect> {
+    let win = find_window_element(pid, window_id)?;
+    read_element_frame(&win)
+}
+
+fn read_element_frame(win: &AXUIElement) -> Option<Rect> {
+    let pos_val = copy_attr(win, &CFString::from_static_str("AXPosition"))?
+        .downcast::<AXValue>()
+        .ok()?;
+    let size_val = copy_attr(win, &CFString::from_static_str("AXSize"))?
+        .downcast::<AXValue>()
+        .ok()?;
+
+    let mut point = CGPoint::ZERO;
+    let mut size = CGSize::ZERO;
+    // SAFETY: `point` and `size` match `AXValueType::CGPoint` and `AXValueType::CGSize`.
+    let got_pos = unsafe {
+        pos_val.value(
+            AXValueType::CGPoint,
+            NonNull::from(&mut point).cast::<c_void>(),
+        )
+    };
+    // SAFETY: `size` is a live `CGSize` matching `AXValueType::CGSize`.
+    let got_size = unsafe {
+        size_val.value(
+            AXValueType::CGSize,
+            NonNull::from(&mut size).cast::<c_void>(),
+        )
+    };
+    (got_pos && got_size).then_some(Rect::new(point.x, point.y, size.width, size.height))
+}
+
+/// Move and resize a window using the double-pass strategy (size → position → size)
+/// with temporary `AXEnhancedUserInterface` suspension for Electron/browser apps.
+#[must_use]
+pub fn place_window(
+    pid: i32,
+    window_id: u32,
+    target_frame: Rect,
+    unminimize: bool,
+) -> StepActionOutcome {
+    let Some(win) = find_window_element(pid, window_id) else {
+        return StepActionOutcome::Skipped(format!(
+            "window {window_id} not accessible via AX (possibly in another Stage Manager stage)"
+        ));
+    };
+
+    // SAFETY: `new_application` returns a retained `AXUIElement`.
+    let app_el = unsafe { AXUIElement::new_application(pid) };
+    let eui_attr = CFString::from_static_str("AXEnhancedUserInterface");
+    let was_eui = attr_bool(&app_el, &eui_attr).unwrap_or(false);
+    if was_eui {
+        let _ = set_bool_attr(&app_el, &eui_attr, false);
+    }
+
+    if unminimize {
+        let _ = set_bool_attr(&win, &CFString::from_static_str("AXMinimized"), false);
+    }
+
+    // Pass 1: size, then position, then size again so cross-display bounds clamping
+    // does not leave the window stuck at the old display's dimensions.
+    let _ = set_size(&win, target_frame.width, target_frame.height);
+    let pos_err = set_position(&win, target_frame.x, target_frame.y);
+    let size_err = set_size(&win, target_frame.width, target_frame.height);
+
+    if was_eui {
+        let _ = set_bool_attr(&app_el, &eui_attr, true);
+    }
+
+    if pos_err != AXError::Success && size_err != AXError::Success {
+        return StepActionOutcome::Failed(format!(
+            "AX placement failed (pos={pos_err:?}, size={size_err:?})"
+        ));
+    }
+
+    let observed = read_element_frame(&win).unwrap_or(target_frame);
+    StepActionOutcome::ok_frame(observed)
+}
+
+/// Toggle native full-screen mode on `(pid, window_id)`.
+#[must_use]
+pub fn set_full_screen(pid: i32, window_id: u32, full_screen: bool) -> StepActionOutcome {
+    let Some(win) = find_window_element(pid, window_id) else {
+        return StepActionOutcome::Skipped(format!("window {window_id} not accessible via AX"));
+    };
+    let err = set_bool_attr(
+        &win,
+        &CFString::from_static_str("AXFullScreen"),
+        full_screen,
+    );
+    if err == AXError::Success {
+        StepActionOutcome::ok()
+    } else {
+        StepActionOutcome::Failed(format!("AXFullScreen set failed ({err:?})"))
+    }
+}
+
+/// Raise `(pid, window_id)` via `AXRaise`.
+#[must_use]
+pub fn raise_window(pid: i32, window_id: u32) -> StepActionOutcome {
+    let Some(win) = find_window_element(pid, window_id) else {
+        return StepActionOutcome::Skipped(format!("window {window_id} not accessible via AX"));
+    };
+    // SAFETY: `win` and the static `CFString` are live valid objects.
+    let err = unsafe { win.perform_action(&CFString::from_static_str("AXRaise")) };
+    if err == AXError::Success {
+        StepActionOutcome::ok()
+    } else {
+        StepActionOutcome::Failed(format!("AXRaise failed ({err:?})"))
+    }
+}
+
+fn set_position(win: &AXUIElement, x: f64, y: f64) -> AXError {
+    let pt = CGPoint::new(x, y);
+    // SAFETY: `pt` is a live `CGPoint` matching `AXValueType::CGPoint`.
+    let Some(val) = (unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&pt).cast()) })
+    else {
+        return AXError::Failure;
+    };
+    let cf: &CFType = &val;
+    // SAFETY: `win`, attribute name, and `cf` are valid live objects.
+    unsafe { win.set_attribute_value(&CFString::from_static_str("AXPosition"), cf) }
+}
+
+fn set_size(win: &AXUIElement, w: f64, h: f64) -> AXError {
+    let sz = CGSize::new(w, h);
+    // SAFETY: `sz` is a live `CGSize` matching `AXValueType::CGSize`.
+    let Some(val) = (unsafe { AXValue::new(AXValueType::CGSize, NonNull::from(&sz).cast()) })
+    else {
+        return AXError::Failure;
+    };
+    let cf: &CFType = &val;
+    // SAFETY: `win`, attribute name, and `cf` are valid live objects.
+    unsafe { win.set_attribute_value(&CFString::from_static_str("AXSize"), cf) }
+}
+
+fn set_bool_attr(el: &AXUIElement, attr: &CFString, value: bool) -> AXError {
+    let b = CFBoolean::new(value);
+    let cf: &CFType = b;
+    // SAFETY: `el`, `attr`, and `cf` are valid live objects.
+    unsafe { el.set_attribute_value(attr, cf) }
+}

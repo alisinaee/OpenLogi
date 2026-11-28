@@ -14,6 +14,7 @@ paths:
   - "crates/openlogi-inject/src/inject/macos.rs"
   - "crates/openlogi-inject/src/inject/macos/**"
   - "crates/openlogi-hid/src/permissions.rs"
+  - "crates/openlogi-workspaces/src/macos/**"
 ---
 
 # macOS native FFI
@@ -55,6 +56,7 @@ files; **keep this table in sync when you add or move one**:
 | `openlogi-inject/src/inject/macos/virtual_keyboard/device.rs` | the `IOHIDUserDevice` virtual keyboard that key synthesis types through: its creation (which needs the `com.apple.developer.hid.virtual.device` entitlement) and its timestamped input reports. The report state in `virtual_keyboard.rs` above it is safe code |
 | `openlogi-overlay/src/platform.rs` | the Actions Ring helper's window policy: accessory activation, a non-activating panel that a click does not make key, the `NSEvent` global click-away monitor (`block2`), and `CGGetActiveDisplayList` / `CGDisplayBounds` |
 | `openlogi-permissions/src/macos.rs` | non-prompting permission reads + System-Settings deep links; `+[CBManager authorization]` via an `AnyClass` lookup |
+| `openlogi-workspaces/src/macos/{mod,displays,skylight,ax,stage_manager,app_launcher}.rs` | native Workspaces macOS backend: `CGDisplay` enumeration/UUIDs, read-only SkyLight Spaces & `CGWindowListCopyWindowInfo` catalog (never reading `kCGWindowName`) via `openlogi_inject::macos_platform`, `AXUIElement` double-pass `WindowMover` & `_AXUIElementCreateWithRemoteToken` remote AX, Stage Manager `NSUserDefaults`, and `NSRunningApplication` launcher |
 
 Every rule below binds all of them, whichever crate they live in.
 

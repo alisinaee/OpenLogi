@@ -24,5 +24,48 @@ uuid = { workspace = true, features = ["v4"] }
 [dev-dependencies]
 tempfile = "3"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = { workspace = true, features = ["highsierra"] }
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = [
+    "NSApplication",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSWorkspace",
+    "objc2-core-graphics",
+] }
+objc2-application-services = { workspace = true, features = [
+    "std",
+    "HIServices",
+    "AXUIElement",
+    "AXValue",
+    "AXValueConstants",
+    "AXError",
+    "libc",
+] }
+objc2-core-foundation = { workspace = true, features = [
+    "std",
+    "CFArray",
+    "CFData",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "CFUUID",
+    "CFCGTypes",
+] }
+objc2-core-graphics = { workspace = true, features = [
+    "CGDirectDisplay",
+    "CGError",
+    "CGWindow",
+] }
+objc2-foundation = { workspace = true, features = [
+    "NSArray",
+    "NSDictionary",
+    "NSGeometry",
+    "NSString",
+    "NSURL",
+    "NSUserDefaults",
+] }
+
 [lints]
 workspace = true
