@@ -1056,7 +1056,7 @@ pub struct WorkspaceObservation {
     /// See [`Generation`]. Pass it back to the next [`Agent::observe_workspaces`].
     pub generation: Generation,
     /// Current workspace profiles, displays, SkyLight health, and active run.
-    pub snapshot: openlogi_workspaces_core::wire::WorkspaceSnapshot,
+    pub snapshot: Box<openlogi_workspaces_core::wire::WorkspaceSnapshot>,
 }
 
 /// An action triggered directly from the App Switcher's Workspaces section.
@@ -1480,7 +1480,7 @@ pub trait Agent {
         action: SwitcherWorkspaceAction,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
     /// Snapshot of current Workspace subsystem status (profiles, displays, SkyLight).
-    async fn workspace_status() -> openlogi_workspaces_core::wire::WorkspaceSnapshot;
+    async fn workspace_status() -> Box<openlogi_workspaces_core::wire::WorkspaceSnapshot>;
     /// Enumerate live Spaces per display in Mission Control order.
     async fn workspace_spaces() -> Result<
         Vec<openlogi_workspaces_core::model::DisplaySpaces>,
@@ -1500,12 +1500,12 @@ pub trait Agent {
     async fn workspace_profile_get(
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
     /// Save or update a Workspace profile on disk.
     async fn workspace_profile_save(
-        profile: openlogi_workspaces_core::profile::WorkspaceProfile,
+        profile: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
     /// Soft-delete a Workspace profile (moves it to trash for undo).
     async fn workspace_profile_delete(
@@ -1515,7 +1515,7 @@ pub trait Agent {
     async fn workspace_profile_restore_deleted(
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
     /// Capture live windows (optionally filtered by `selectors`) as a new profile.
@@ -1523,7 +1523,7 @@ pub trait Agent {
         name: String,
         selectors: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
     /// Build a dry-run restore plan for `id` with `scope`.
@@ -1531,7 +1531,7 @@ pub trait Agent {
         id: uuid::Uuid,
         scope: openlogi_workspaces_core::restore::RestoreScope,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestorePlan,
+        Box<openlogi_workspaces_core::restore::RestorePlan>,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
     /// Execute (or dry-run) a Workspace profile restore.
@@ -1540,7 +1540,7 @@ pub trait Agent {
         scope: openlogi_workspaces_core::restore::RestoreScope,
         dry_run: bool,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestoreReport,
+        Box<openlogi_workspaces_core::restore::RestoreReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
     /// Request cooperative cancellation of the currently running restore.
@@ -1549,7 +1549,7 @@ pub trait Agent {
     async fn workspace_profile_verify(
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        Box<openlogi_workspaces_core::wire::WorkspaceCompareReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
     /// Export a Workspace profile as pretty-printed JSON.
@@ -1560,7 +1560,7 @@ pub trait Agent {
     async fn workspace_profile_import(
         json: String,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
     /// Import profiles from a legacy Windows Manager Application Support directory.

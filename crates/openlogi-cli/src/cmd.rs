@@ -17,6 +17,7 @@ mod input_monitoring;
 pub mod light;
 pub mod list;
 pub mod snapshot;
+pub mod workspace;
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -49,6 +50,8 @@ pub enum Command {
     /// Clipboard history through the running agent: list, search, pin, clear.
     #[command(subcommand)]
     Clipboard(clipboard::ClipboardCmd),
+    /// Native Workspaces: profiles, capture, plan, restore, verify, spaces, windows.
+    Workspace(workspace::WorkspaceArgs),
 }
 
 impl Command {
@@ -73,6 +76,7 @@ impl Command {
             Self::Fixture(cmd) => cmd.run().await?,
             Self::Light(cmd) => cmd.run().await?,
             Self::Clipboard(cmd) => cmd.run().await?,
+            Self::Workspace(args) => return workspace::run(args).await,
         }
         Ok(ExitCode::SUCCESS)
     }

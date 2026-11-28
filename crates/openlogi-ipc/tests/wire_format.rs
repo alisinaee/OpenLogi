@@ -2011,7 +2011,7 @@ fn workspaces_wire_round_trip() {
     });
     assert_round_trip(&WorkspaceObservation {
         generation: 1,
-        snapshot: openlogi_workspaces_core::wire::WorkspaceSnapshot::default(),
+        snapshot: Box::new(openlogi_workspaces_core::wire::WorkspaceSnapshot::default()),
     });
     assert_round_trip(&SwitcherWorkspaceAction::RunProfile {
         id: uuid::Uuid::nil(),

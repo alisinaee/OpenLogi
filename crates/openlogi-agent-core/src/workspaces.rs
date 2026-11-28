@@ -45,7 +45,7 @@ impl WorkspaceRuntime {
         let initial_snapshot = compose_snapshot(&manager, 1, None, None);
         let (tx, _) = watch::channel(WorkspaceObservation {
             generation: 1,
-            snapshot: initial_snapshot,
+            snapshot: Box::new(initial_snapshot),
         });
         Self {
             manager,
@@ -92,7 +92,7 @@ impl WorkspaceRuntime {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.tx.send(WorkspaceObservation {
             generation,
-            snapshot: snap,
+            snapshot: Box::new(snap),
         });
     }
 

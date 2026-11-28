@@ -1203,7 +1203,7 @@ impl Agent for MockAgent {
         }
         openlogi_ipc::WorkspaceObservation {
             generation: 1,
-            snapshot: openlogi_workspaces_core::wire::WorkspaceSnapshot::default(),
+            snapshot: Box::new(openlogi_workspaces_core::wire::WorkspaceSnapshot::default()),
         }
     }
 
@@ -1215,8 +1215,11 @@ impl Agent for MockAgent {
         Ok(())
     }
 
-    async fn workspace_status(self, _: Context) -> openlogi_workspaces_core::wire::WorkspaceSnapshot {
-        openlogi_workspaces_core::wire::WorkspaceSnapshot::default()
+    async fn workspace_status(
+        self,
+        _: Context,
+    ) -> Box<openlogi_workspaces_core::wire::WorkspaceSnapshot> {
+        Box::new(openlogi_workspaces_core::wire::WorkspaceSnapshot::default())
     }
 
     async fn workspace_spaces(
@@ -1254,7 +1257,7 @@ impl Agent for MockAgent {
         _: Context,
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
@@ -1265,7 +1268,7 @@ impl Agent for MockAgent {
     async fn workspace_profile_save(
         self,
         _: Context,
-        _: openlogi_workspaces_core::profile::WorkspaceProfile,
+        _: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
         Ok(())
     }
@@ -1283,7 +1286,7 @@ impl Agent for MockAgent {
         _: Context,
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
@@ -1297,14 +1300,16 @@ impl Agent for MockAgent {
         name: String,
         _: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Ok(openlogi_workspaces_core::profile::WorkspaceProfile::new(
-            uuid::Uuid::nil(),
-            name,
-            "",
-            0,
+        Ok(Box::new(
+            openlogi_workspaces_core::profile::WorkspaceProfile::new(
+                uuid::Uuid::nil(),
+                name,
+                "",
+                0,
+            ),
         ))
     }
 
@@ -1314,7 +1319,7 @@ impl Agent for MockAgent {
         id: uuid::Uuid,
         _: openlogi_workspaces_core::restore::RestoreScope,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestorePlan,
+        Box<openlogi_workspaces_core::restore::RestorePlan>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
@@ -1329,7 +1334,7 @@ impl Agent for MockAgent {
         _: openlogi_workspaces_core::restore::RestoreScope,
         _: bool,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestoreReport,
+        Box<openlogi_workspaces_core::restore::RestoreReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
@@ -1346,7 +1351,7 @@ impl Agent for MockAgent {
         _: Context,
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        Box<openlogi_workspaces_core::wire::WorkspaceCompareReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
@@ -1369,7 +1374,7 @@ impl Agent for MockAgent {
         _: Context,
         _: String,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         Err(openlogi_workspaces_core::wire::WorkspaceError::UnsupportedPlatform)

@@ -979,11 +979,16 @@ impl Agent for AgentServer {
         }
     }
 
-    async fn workspace_status(self, _: Context) -> openlogi_workspaces_core::wire::WorkspaceSnapshot {
+    async fn workspace_status(
+        self,
+        _: Context,
+    ) -> Box<openlogi_workspaces_core::wire::WorkspaceSnapshot> {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.snapshot())
-            .await
-            .unwrap_or_default()
+        Box::new(
+            tokio::task::spawn_blocking(move || ws.snapshot())
+                .await
+                .unwrap_or_default(),
+        )
     }
 
     async fn workspace_spaces(
@@ -1030,11 +1035,11 @@ impl Agent for AgentServer {
         _: Context,
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_get(id))
+        tokio::task::spawn_blocking(move || ws.profile_get(id).map(Box::new))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
     }
@@ -1042,7 +1047,7 @@ impl Agent for AgentServer {
     async fn workspace_profile_save(
         self,
         _: Context,
-        profile: openlogi_workspaces_core::profile::WorkspaceProfile,
+        profile: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
         let ws = self.observable.workspaces().clone();
         tokio::task::spawn_blocking(move || ws.profile_save(&profile))
@@ -1066,11 +1071,11 @@ impl Agent for AgentServer {
         _: Context,
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_restore_deleted(id))
+        tokio::task::spawn_blocking(move || ws.profile_restore_deleted(id).map(Box::new))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
     }
@@ -1081,11 +1086,11 @@ impl Agent for AgentServer {
         name: String,
         selectors: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_capture(name, &selectors))
+        tokio::task::spawn_blocking(move || ws.profile_capture(name, &selectors).map(Box::new))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
     }
@@ -1096,11 +1101,11 @@ impl Agent for AgentServer {
         id: uuid::Uuid,
         scope: openlogi_workspaces_core::restore::RestoreScope,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestorePlan,
+        Box<openlogi_workspaces_core::restore::RestorePlan>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_plan(id, &scope))
+        tokio::task::spawn_blocking(move || ws.profile_plan(id, &scope).map(Box::new))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
     }
@@ -1112,13 +1117,14 @@ impl Agent for AgentServer {
         scope: openlogi_workspaces_core::restore::RestoreScope,
         dry_run: bool,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestoreReport,
+        Box<openlogi_workspaces_core::restore::RestoreReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         self.observable
             .workspaces()
             .profile_run(id, scope, dry_run)
             .await
+            .map(Box::new)
     }
 
     async fn workspace_profile_cancel_run(self, _: Context) -> bool {
@@ -1130,11 +1136,11 @@ impl Agent for AgentServer {
         _: Context,
         id: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        Box<openlogi_workspaces_core::wire::WorkspaceCompareReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_verify(id))
+        tokio::task::spawn_blocking(move || ws.profile_verify(id).map(Box::new))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
     }
@@ -1155,11 +1161,11 @@ impl Agent for AgentServer {
         _: Context,
         json: String,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_import(&json))
+        tokio::task::spawn_blocking(move || ws.profile_import(&json).map(Box::new))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
     }

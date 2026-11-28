@@ -589,7 +589,7 @@ impl Agent for TestAgent {
     async fn workspace_status(
         self,
         _: TarpcContext,
-    ) -> openlogi_workspaces_core::wire::WorkspaceSnapshot {
+    ) -> Box<openlogi_workspaces_core::wire::WorkspaceSnapshot> {
         unreachable!("profile capture must not use workspaces")
     }
     async fn workspace_spaces(
@@ -624,7 +624,7 @@ impl Agent for TestAgent {
         _: TarpcContext,
         _: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         unreachable!("profile capture must not use workspaces")
@@ -632,7 +632,7 @@ impl Agent for TestAgent {
     async fn workspace_profile_save(
         self,
         _: TarpcContext,
-        _: openlogi_workspaces_core::profile::WorkspaceProfile,
+        _: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
         unreachable!("profile capture must not use workspaces")
     }
@@ -648,7 +648,7 @@ impl Agent for TestAgent {
         _: TarpcContext,
         _: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         unreachable!("profile capture must not use workspaces")
@@ -659,7 +659,7 @@ impl Agent for TestAgent {
         _: String,
         _: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         unreachable!("profile capture must not use workspaces")
@@ -670,7 +670,7 @@ impl Agent for TestAgent {
         _: uuid::Uuid,
         _: openlogi_workspaces_core::restore::RestoreScope,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestorePlan,
+        Box<openlogi_workspaces_core::restore::RestorePlan>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         unreachable!("profile capture must not use workspaces")
@@ -682,7 +682,7 @@ impl Agent for TestAgent {
         _: openlogi_workspaces_core::restore::RestoreScope,
         _: bool,
     ) -> Result<
-        openlogi_workspaces_core::restore::RestoreReport,
+        Box<openlogi_workspaces_core::restore::RestoreReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         unreachable!("profile capture must not use workspaces")
@@ -695,7 +695,7 @@ impl Agent for TestAgent {
         _: TarpcContext,
         _: uuid::Uuid,
     ) -> Result<
-        openlogi_workspaces_core::wire::WorkspaceCompareReport,
+        Box<openlogi_workspaces_core::wire::WorkspaceCompareReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         unreachable!("profile capture must not use workspaces")
@@ -712,7 +712,7 @@ impl Agent for TestAgent {
         _: TarpcContext,
         _: String,
     ) -> Result<
-        openlogi_workspaces_core::profile::WorkspaceProfile,
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         unreachable!("profile capture must not use workspaces")
