@@ -36,7 +36,7 @@ pub(super) fn render_inspector(
     let body = match tab {
         InspectorTab::Selection => render_selection_tab(view, pal, cx).into_any_element(),
         InspectorTab::Options => render_options_tab(view, pal, cx).into_any_element(),
-        InspectorTab::Apps => render_apps_tab(view, pal).into_any_element(),
+        InspectorTab::Apps => render_apps_tab(view, pal, cx).into_any_element(),
         InspectorTab::Live => render_live_tab(view, pal, cx).into_any_element(),
     };
 
@@ -203,6 +203,108 @@ fn render_selection_tab(
                     .child(snap_btn("Bottom ½", (0.0, 0.5, 1.0, 0.5), cx))
                     .child(snap_btn("Center", (0.15, 0.1, 0.7, 0.8), cx)),
             )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        Button::new("win-nudge-l")
+                            .outline()
+                            .xsmall()
+                            .label("←")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((-0.05, 0.0, 0.0, 0.0), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("win-nudge-r")
+                            .outline()
+                            .xsmall()
+                            .label("→")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((0.05, 0.0, 0.0, 0.0), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("win-nudge-u")
+                            .outline()
+                            .xsmall()
+                            .label("↑")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((0.0, -0.05, 0.0, 0.0), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("win-nudge-d")
+                            .outline()
+                            .xsmall()
+                            .label("↓")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((0.0, 0.05, 0.0, 0.0), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("win-w-dec")
+                            .outline()
+                            .xsmall()
+                            .label("W-")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((0.0, 0.0, -0.05, 0.0), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("win-w-inc")
+                            .outline()
+                            .xsmall()
+                            .label("W+")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((0.0, 0.0, 0.05, 0.0), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("win-h-dec")
+                            .outline()
+                            .xsmall()
+                            .label("H-")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((0.0, 0.0, 0.0, -0.05), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("win-h-inc")
+                            .outline()
+                            .xsmall()
+                            .label("H+")
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.nudge_selected_window((0.0, 0.0, 0.0, 0.05), cx);
+                            })),
+                    ),
+            )
+            .when(profile.displays.len() > 1, |col| {
+                let mut row = h_flex().gap_1().flex_wrap();
+                for (di, d) in profile.displays.iter().enumerate() {
+                    let target_uuid = d.uuid.clone();
+                    let active = win.display_uuid.eq_ignore_ascii_case(&d.uuid);
+                    row = row.child(
+                        Button::new(("win-disp", di))
+                            .xsmall()
+                            .label(format!("D{}", di + 1))
+                            .when(active, Button::primary)
+                            .when(!active, Button::outline)
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.move_selected_to_display(target_uuid.clone(), cx);
+                            })),
+                    );
+                }
+                col.child(
+                    div()
+                        .pt_1()
+                        .text_caption()
+                        .text_color(pal.text_muted)
+                        .child("DISPLAY"),
+                )
+                .child(row)
+            })
             .child(
                 div()
                     .pt_1()
@@ -393,7 +495,11 @@ fn option_row(
         )
 }
 
-fn render_apps_tab(view: &WorkspacesView, pal: &Palette) -> impl IntoElement {
+fn render_apps_tab(
+    view: &WorkspacesView,
+    pal: &Palette,
+    cx: &mut Context<WorkspacesView>,
+) -> impl IntoElement {
     let Some(profile) = view.active_profile() else {
         return div()
             .text_caption()
@@ -401,13 +507,16 @@ fn render_apps_tab(view: &WorkspacesView, pal: &Palette) -> impl IntoElement {
             .child("Select a profile first.")
             .into_any_element();
     };
+    let is_edit = view.mode == StudioMode::Edit;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for w in &profile.windows {
         *counts.entry(w.app.name.clone()).or_insert(0) += 1;
     }
-    let mut col = v_flex()
-        .gap_1()
-        .child(div().text_body().child(format!("Apps ({})", counts.len())));
+    let mut col = v_flex().gap_1().child(
+        div()
+            .text_body()
+            .child(format!("Profile Apps ({})", counts.len())),
+    );
     for (name, count) in counts {
         col = col.child(
             h_flex()
@@ -427,6 +536,47 @@ fn render_apps_tab(view: &WorkspacesView, pal: &Palette) -> impl IntoElement {
                         .child(format!("{count} win")),
                 ),
         );
+    }
+
+    if is_edit {
+        let mut running: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for lw in &view.live_windows {
+            running
+                .entry(lw.app.name.clone())
+                .or_insert_with(|| lw.app.bundle_id.clone());
+        }
+        col = col.child(
+            div()
+                .pt_2()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(format!("ADD FROM RUNNING APPS ({})", running.len())),
+        );
+        for (idx, (app_name, bundle_id)) in running.into_iter().take(12).enumerate() {
+            let name_for_btn = app_name.clone();
+            col = col.child(
+                h_flex()
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.0))
+                    .bg(pal.page)
+                    .border_1()
+                    .border_color(pal.border)
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_caption().child(app_name))
+                    .child(
+                        Button::new(("add-app", idx))
+                            .outline()
+                            .xsmall()
+                            .label("+ Add")
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.add_planned_window(name_for_btn.clone(), bundle_id.clone(), cx);
+                            })),
+                    ),
+            );
+        }
     }
     col.into_any_element()
 }
@@ -523,6 +673,34 @@ fn render_live_tab(
                         ds.spaces.len(),
                         ds.current_space_id
                     )),
+            );
+        }
+    }
+
+    if !view.live_windows.is_empty() {
+        col = col.child(
+            div()
+                .pt_1()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(format!("LIVE WINDOWS ({})", view.live_windows.len())),
+        );
+        for lw in view.live_windows.iter().take(12) {
+            let label = match &lw.title {
+                Some(t) if !t.is_empty() => format!("{} — {}", lw.app.name, t),
+                _ => lw.app.name.clone(),
+            };
+            col = col.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.0))
+                    .bg(pal.page)
+                    .border_1()
+                    .border_color(pal.border)
+                    .text_caption()
+                    .truncate()
+                    .child(label),
             );
         }
     }

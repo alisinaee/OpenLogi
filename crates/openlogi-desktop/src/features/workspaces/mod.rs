@@ -17,10 +17,15 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
+use openlogi_workspaces_core::display_map::monitor_set_key;
 use openlogi_workspaces_core::layout::{LayoutPreset, ZoneLayout};
-use openlogi_workspaces_core::model::{DisplayIdentity, DisplaySpaces, Rect, SpacePlacement};
-use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
-use openlogi_workspaces_core::restore::{RestorePlan, RestoreScope};
+use openlogi_workspaces_core::model::{
+    AppRef, DisplayIdentity, DisplaySpaces, Rect, SpacePlacement,
+};
+use openlogi_workspaces_core::profile::{
+    TitleMatch, WindowOrigin, WindowSnapshot, WorkspaceProfile, WorkspaceProfileSummary,
+};
+use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
 use openlogi_workspaces_core::studio_map::{DraftSession, auto_layout_grid, compute_column_widths};
 use openlogi_workspaces_core::wire::{SkyLightHealth, WorkspaceCompareReport};
 use uuid::Uuid;
@@ -59,6 +64,7 @@ pub struct WorkspacesView {
     pub(super) active_space_by_display: BTreeMap<String, u32>,
     pub(super) live_displays: Vec<DisplayIdentity>,
     pub(super) live_spaces: Vec<DisplaySpaces>,
+    pub(super) live_windows: Vec<LiveWindow>,
     pub(super) accessibility_granted: bool,
     pub(super) skylight: SkyLightHealth,
     pub(super) compare: Option<WorkspaceCompareReport>,
@@ -90,6 +96,7 @@ impl WorkspacesView {
             active_space_by_display: BTreeMap::new(),
             live_displays: Vec::new(),
             live_spaces: Vec::new(),
+            live_windows: Vec::new(),
             accessibility_granted: false,
             skylight: SkyLightHealth::default(),
             compare: None,
@@ -256,6 +263,153 @@ impl WorkspacesView {
         );
     }
 
+    pub(super) fn move_selected_to_display(&mut self, target_uuid: String, cx: &mut Context<Self>) {
+        let Some(win_id) = self.selected_window_id else {
+            return;
+        };
+        self.mutate_draft(
+            move |p| {
+                let Some(disp) = p
+                    .displays
+                    .iter()
+                    .find(|d| d.uuid.eq_ignore_ascii_case(&target_uuid))
+                    .cloned()
+                else {
+                    return;
+                };
+                if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
+                    win.display_uuid = disp.uuid.clone();
+                    let rel = win.relative_frame;
+                    let rw = if rel.width > 0.05 { rel.width } else { 0.5 };
+                    let rh = if rel.height > 0.05 { rel.height } else { 0.8 };
+                    let rx = rel.x.clamp(0.0, (1.0 - rw).max(0.0));
+                    let ry = rel.y.clamp(0.0, (1.0 - rh).max(0.0));
+                    win.frame = Rect::new(
+                        disp.visible_frame.x + rx * disp.visible_frame.width,
+                        disp.visible_frame.y + ry * disp.visible_frame.height,
+                        rw * disp.visible_frame.width,
+                        rh * disp.visible_frame.height,
+                    );
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn nudge_selected_window(
+        &mut self,
+        (dx, dy, dw, dh): (f64, f64, f64, f64),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(win_id) = self.selected_window_id else {
+            return;
+        };
+        let fallback_displays = self.live_displays.clone();
+        self.mutate_draft(
+            move |p| {
+                let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) else {
+                    return;
+                };
+                let vis = p
+                    .displays
+                    .iter()
+                    .find(|d| d.uuid.eq_ignore_ascii_case(&win.display_uuid))
+                    .or_else(|| fallback_displays.first())
+                    .map_or_else(|| Rect::new(0.0, 25.0, 1440.0, 875.0), |d| d.visible_frame);
+                let rw = ((win.frame.width / vis.width.max(1.0)) + dw).clamp(0.15, 1.0);
+                let rh = ((win.frame.height / vis.height.max(1.0)) + dh).clamp(0.15, 1.0);
+                let rx = ((win.frame.x - vis.x) / vis.width.max(1.0) + dx)
+                    .clamp(0.0, (1.0 - rw).max(0.0));
+                let ry = ((win.frame.y - vis.y) / vis.height.max(1.0) + dy)
+                    .clamp(0.0, (1.0 - rh).max(0.0));
+                win.relative_frame = Rect::new(rx, ry, rw, rh);
+                win.frame = Rect::new(
+                    vis.x + rx * vis.width,
+                    vis.y + ry * vis.height,
+                    rw * vis.width,
+                    rh * vis.height,
+                );
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn add_planned_window(
+        &mut self,
+        app_name: String,
+        bundle_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let new_id = Uuid::new_v4();
+        let fallback_displays = self.live_displays.clone();
+        self.mutate_draft(
+            move |p| {
+                let disp = p.displays.first().or_else(|| fallback_displays.first());
+                let (disp_uuid, vis) = disp.map_or_else(
+                    || ("primary".to_owned(), Rect::new(0.0, 25.0, 1440.0, 875.0)),
+                    |d| (d.uuid.clone(), d.visible_frame),
+                );
+                let frame = Rect::new(
+                    vis.x + 0.1 * vis.width,
+                    vis.y + 0.1 * vis.height,
+                    0.5 * vis.width,
+                    0.75 * vis.height,
+                );
+                let index_in_app =
+                    p.windows.iter().filter(|w| w.app.name == app_name).count() as u32;
+                let z_index = p.windows.len() as u32;
+                p.windows.push(WindowSnapshot {
+                    id: new_id,
+                    app: AppRef {
+                        bundle_id,
+                        name: app_name,
+                        path: None,
+                    },
+                    title: None,
+                    title_match: TitleMatch::Any,
+                    document_path: None,
+                    index_in_app,
+                    display_uuid: disp_uuid,
+                    frame,
+                    relative_frame: Rect::new(0.1, 0.1, 0.5, 0.75),
+                    placement: SpacePlacement::Desktop { number: 1 },
+                    is_full_screen: false,
+                    is_minimized: false,
+                    z_index,
+                    restore: true,
+                    origin: WindowOrigin::Planned,
+                    zone_name: None,
+                    stage: None,
+                    resize_limits: None,
+                });
+            },
+            cx,
+        );
+        self.selected_window_id = Some(new_id);
+        self.inspector_tab = InspectorTab::Selection;
+        cx.notify();
+    }
+
+    pub(super) fn create_blank_profile(&mut self, cx: &mut Context<Self>) {
+        let name = format!("Workspace {}", self.profiles.len() + 1);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        let msk = monitor_set_key(&self.live_displays);
+        let mut profile = WorkspaceProfile::new(Uuid::new_v4(), name, msk, now_ms);
+        profile.displays = self.live_displays.clone();
+        self.selected_profile_id = Some(profile.id);
+        self.loaded_profile = Some(profile.clone());
+        self.draft = Some(DraftSession::new(profile));
+        self.selected_window_id = None;
+        self.mode = StudioMode::Edit;
+        self.inspector_tab = InspectorTab::Apps;
+        self.inspector_shown = true;
+        self.status_banner =
+            Some("Created new draft profile. Add apps from the Apps tab, then Save.".to_owned());
+        cx.notify();
+    }
+
     pub(super) fn auto_layout_active_display(&mut self, cx: &mut Context<Self>) {
         let filters = self.active_space_by_display.clone();
         self.mutate_draft(
@@ -316,6 +470,12 @@ impl WorkspacesView {
                             .ok()
                             .and_then(Result::ok)
                             .unwrap_or_default();
+                        let live_windows = client
+                            .workspace_windows_list(tarpc::context::current())
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default();
                         let first_id = snap.profiles.first().map(|p| p.id);
                         let loaded = if let Some(id) = first_id {
                             client
@@ -327,17 +487,18 @@ impl WorkspacesView {
                         } else {
                             None
                         };
-                        Some((*snap, spaces, first_id, loaded))
+                        Some((*snap, spaces, live_windows, first_id, loaded))
                     })
                 })
                 .await;
-            let Some((snap, spaces, first_id, loaded)) = fetched else {
+            let Some((snap, spaces, live_windows, first_id, loaded)) = fetched else {
                 return;
             };
             let _ = this.update(cx, |view, cx| {
                 view.profiles = snap.profiles;
                 view.live_displays = snap.live_displays;
                 view.live_spaces = spaces;
+                view.live_windows = live_windows;
                 view.accessibility_granted = snap.accessibility_granted;
                 view.skylight = snap.skylight;
                 if view.selected_profile_id.is_none() {

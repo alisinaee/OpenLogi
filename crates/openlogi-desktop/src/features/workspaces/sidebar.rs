@@ -128,11 +128,22 @@ pub(super) fn render_sidebar(
                         .child(format!("PROFILES ({})", view.profiles.len())),
                 )
                 .child(
-                    Button::new("ws-refresh")
-                        .ghost()
-                        .xsmall()
-                        .label("Refresh")
-                        .on_click(cx.listener(|v, _, _, cx| v.refresh_from_agent(cx))),
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            Button::new("ws-new-blank")
+                                .outline()
+                                .xsmall()
+                                .label("+ New")
+                                .on_click(cx.listener(|v, _, _, cx| v.create_blank_profile(cx))),
+                        )
+                        .child(
+                            Button::new("ws-refresh")
+                                .ghost()
+                                .xsmall()
+                                .label("Refresh")
+                                .on_click(cx.listener(|v, _, _, cx| v.refresh_from_agent(cx))),
+                        ),
                 ),
         )
         .when_some(view.last_deleted_id, |col, deleted_id| {
