@@ -19,6 +19,7 @@ openlogi-core = { path = "../openlogi-core", features = ["logging", "worker"] }
 openlogi-hook = { path = "../openlogi-hook" }
 openlogi-ipc = { path = "../openlogi-ipc" }
 openlogi-ui = { path = "../openlogi-ui" }
+openlogi-workspaces-core = { workspace = true }
 anyhow = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }

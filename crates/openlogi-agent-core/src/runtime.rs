@@ -88,6 +88,12 @@ pub enum ActionRequest {
     RunWorkspaceProfile(uuid::Uuid),
     /// Capture live windows into a new Workspace profile ([`Action::CaptureWorkspace`]).
     CaptureWorkspace,
+    /// Snap the frontmost window into a zone ([`Action::SnapWindowToZone`]).
+    SnapWindowToZone(u16),
+    /// Cycle the frontmost window's size ([`Action::CycleWindowSize`]).
+    CycleWindowSize(openlogi_core::workspaces::WindowSizeDirection),
+    /// Move the frontmost window to an adjacent display ([`Action::MoveWindowToDisplay`]).
+    MoveWindowToDisplay(openlogi_core::workspaces::DisplayDirection),
 }
 
 /// Application identity captured with a physical press and retained through
@@ -201,6 +207,11 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
         Action::ClipboardHistory => Some(ActionRequest::ToggleClipboardPanel),
         Action::RunWorkspaceProfile(id) => Some(ActionRequest::RunWorkspaceProfile(*id)),
         Action::CaptureWorkspace => Some(ActionRequest::CaptureWorkspace),
+        Action::SnapWindowToZone { zone_index, .. } => {
+            Some(ActionRequest::SnapWindowToZone(*zone_index))
+        }
+        Action::CycleWindowSize(dir) => Some(ActionRequest::CycleWindowSize(*dir)),
+        Action::MoveWindowToDisplay(dir) => Some(ActionRequest::MoveWindowToDisplay(*dir)),
         _ => None,
     }
 }

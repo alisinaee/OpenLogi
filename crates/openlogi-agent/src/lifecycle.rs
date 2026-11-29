@@ -378,6 +378,30 @@ impl Armed {
                             }
                         });
                     }
+                    ActionRequest::SnapWindowToZone(zone_index) => {
+                        let snap = running.observable.workspaces().snap().clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Err(err) = snap.snap_frontmost_to_zone(zone_index) {
+                                tracing::warn!(zone_index, ?err, "snap frontmost to zone failed");
+                            }
+                        });
+                    }
+                    ActionRequest::CycleWindowSize(dir) => {
+                        let snap = running.observable.workspaces().snap().clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Err(err) = snap.cycle_frontmost_size(dir) {
+                                tracing::warn!(?dir, ?err, "cycle frontmost window size failed");
+                            }
+                        });
+                    }
+                    ActionRequest::MoveWindowToDisplay(dir) => {
+                        let snap = running.observable.workspaces().snap().clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Err(err) = snap.move_frontmost_to_display(dir) {
+                                tracing::warn!(?dir, ?err, "move frontmost window to display failed");
+                            }
+                        });
+                    }
                 },
                 Ok(()) = ring.changed() => {
                     running.apply_held_pointer().await;

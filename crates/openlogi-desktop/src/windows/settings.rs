@@ -71,6 +71,7 @@ pub(crate) mod pinned_apps;
 mod permissions;
 mod updates;
 mod wheel_playground;
+mod workspaces;
 
 /// Which sidebar page the window opens to. Maps to the page order in
 /// [`SettingsView::render`]; menu items deep-link here (About / Updates).
@@ -665,6 +666,7 @@ impl Render for SettingsView {
         // About so [`SettingsPage::index`] stays platform-independent.
         #[cfg(target_os = "macos")]
         let settings = settings.page(diagnostics::diagnostics_page());
+        let settings = settings.page(workspaces::workspaces_page());
 
         div()
             .size_full()

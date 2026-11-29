@@ -82,6 +82,7 @@ pub use bindings::BindingLayer;
 mod camera;
 mod clipboard;
 mod config;
+mod workspaces;
 mod device_key;
 mod device_session;
 mod device_store;

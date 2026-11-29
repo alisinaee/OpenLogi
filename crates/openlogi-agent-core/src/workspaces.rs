@@ -11,6 +11,7 @@ use openlogi_core::switcher_layout::{
 use openlogi_ipc::{Generation, OBSERVE_HOLD, WorkspaceObservation};
 use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::host_platform;
+use openlogi_workspaces::snap::SnapRuntime;
 use openlogi_workspaces::store::WorkspaceStore;
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
 use openlogi_workspaces_core::model::DisplaySpaces;
@@ -28,6 +29,7 @@ use uuid::Uuid;
 /// [`WorkspaceObservation`] broadcasting.
 pub struct WorkspaceRuntime {
     manager: Arc<WorkspaceManager>,
+    snap: Arc<SnapRuntime>,
     tx: watch::Sender<WorkspaceObservation>,
     generation: AtomicU64,
     data_revision: AtomicU64,
@@ -41,7 +43,9 @@ impl WorkspaceRuntime {
         let store = WorkspaceStore::default_for_openlogi().unwrap_or_else(|_| {
             WorkspaceStore::new(std::env::temp_dir().join("openlogi-workspaces"))
         });
-        let manager = Arc::new(WorkspaceManager::new(store, host_platform()));
+        let platform = host_platform();
+        let snap = Arc::new(SnapRuntime::new(platform.clone()));
+        let manager = Arc::new(WorkspaceManager::new(store, platform));
         let initial_snapshot = compose_snapshot(&manager, 1, None, None);
         let (tx, _) = watch::channel(WorkspaceObservation {
             generation: 1,
@@ -49,11 +53,18 @@ impl WorkspaceRuntime {
         });
         Self {
             manager,
+            snap,
             tx,
             generation: AtomicU64::new(1),
             data_revision: AtomicU64::new(1),
             last_restored: Mutex::new(None),
         }
+    }
+
+    /// Snap-on-drag and frontmost window geometry controller.
+    #[must_use]
+    pub fn snap(&self) -> &Arc<SnapRuntime> {
+        &self.snap
     }
 
     /// Underlying [`WorkspaceManager`].
