@@ -11,7 +11,10 @@ pub mod engine;
 )]
 pub mod macos;
 pub mod platform;
+pub mod pin_watcher;
 pub mod snap;
+pub mod space_backup;
+pub mod space_guard;
 pub mod store;
 pub mod stub;
 

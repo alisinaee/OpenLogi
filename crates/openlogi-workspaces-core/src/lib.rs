@@ -14,6 +14,7 @@ pub mod model;
 pub mod profile;
 pub mod restore;
 pub mod rules;
+pub mod spaces;
 pub mod studio_map;
 pub mod wire;
 
