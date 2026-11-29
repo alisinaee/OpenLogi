@@ -939,6 +939,8 @@ struct MockAgent {
     /// Where the console and the demo read the user's settings: the config
     /// file, as the agent reads it. Tests set their own.
     settings: fn() -> AppSettings,
+    /// Real native Workspaces runtime backed by the active XDG data directory.
+    workspaces: Arc<openlogi_agent_core::workspaces::WorkspaceRuntime>,
 }
 
 impl MockAgent {
@@ -956,6 +958,7 @@ impl MockAgent {
             backlight: BacklightOverlayManager::default(),
             disconnects: Arc::new(disconnects),
             settings: app_settings,
+            workspaces: Arc::new(openlogi_agent_core::workspaces::WorkspaceRuntime::new()),
         }
     }
 
@@ -1198,28 +1201,41 @@ impl Agent for MockAgent {
         _: Context,
         since: Generation,
     ) -> openlogi_ipc::WorkspaceObservation {
-        if since != 0 {
-            tokio::time::sleep(openlogi_ipc::OBSERVE_HOLD).await;
-        }
-        openlogi_ipc::WorkspaceObservation {
-            generation: 1,
-            snapshot: Box::new(openlogi_workspaces_core::wire::WorkspaceSnapshot::default()),
-        }
+        self.workspaces.observe(since).await
     }
 
     async fn switcher_workspace_action(
         self,
         _: Context,
-        _: openlogi_ipc::SwitcherWorkspaceAction,
+        action: openlogi_ipc::SwitcherWorkspaceAction,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
-        Ok(())
+        match action {
+            openlogi_ipc::SwitcherWorkspaceAction::RunProfile { id } => {
+                let _ = self
+                    .workspaces
+                    .profile_run(
+                        id,
+                        openlogi_workspaces_core::restore::RestoreScope::whole(),
+                        false,
+                    )
+                    .await?;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::CaptureCurrent => {
+                let _ = self
+                    .workspaces
+                    .profile_capture("Captured Workspace".to_owned(), &[])?;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::OpenWorkspaces => Ok(()),
+        }
     }
 
     async fn workspace_status(
         self,
         _: Context,
     ) -> Box<openlogi_workspaces_core::wire::WorkspaceSnapshot> {
-        Box::new(openlogi_workspaces_core::wire::WorkspaceSnapshot::default())
+        Box::new(self.workspaces.snapshot())
     }
 
     async fn workspace_spaces(
@@ -1229,7 +1245,7 @@ impl Agent for MockAgent {
         Vec<openlogi_workspaces_core::model::DisplaySpaces>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Ok(Vec::new())
+        self.workspaces.spaces()
     }
 
     async fn workspace_windows_list(
@@ -1239,7 +1255,7 @@ impl Agent for MockAgent {
         Vec<openlogi_workspaces_core::restore::LiveWindow>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Ok(Vec::new())
+        self.workspaces.windows_list()
     }
 
     async fn workspace_profiles_list(
@@ -1249,7 +1265,7 @@ impl Agent for MockAgent {
         Vec<openlogi_workspaces_core::profile::WorkspaceProfileSummary>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Ok(Vec::new())
+        self.workspaces.profiles_list()
     }
 
     async fn workspace_profile_get(
@@ -1260,25 +1276,23 @@ impl Agent for MockAgent {
         Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
-            id.to_string(),
-        ))
+        self.workspaces.profile_get(id).map(Box::new)
     }
 
     async fn workspace_profile_save(
         self,
         _: Context,
-        _: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        profile: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
-        Ok(())
+        self.workspaces.profile_save(&profile)
     }
 
     async fn workspace_profile_delete(
         self,
         _: Context,
-        _: uuid::Uuid,
+        id: uuid::Uuid,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
-        Ok(())
+        self.workspaces.profile_delete(id)
     }
 
     async fn workspace_profile_restore_deleted(
@@ -1289,61 +1303,53 @@ impl Agent for MockAgent {
         Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
-            id.to_string(),
-        ))
+        self.workspaces.profile_restore_deleted(id).map(Box::new)
     }
 
     async fn workspace_profile_capture(
         self,
         _: Context,
         name: String,
-        _: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
+        selectors: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
     ) -> Result<
         Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Ok(Box::new(
-            openlogi_workspaces_core::profile::WorkspaceProfile::new(
-                uuid::Uuid::nil(),
-                name,
-                "",
-                0,
-            ),
-        ))
+        self.workspaces
+            .profile_capture(name, &selectors)
+            .map(Box::new)
     }
 
     async fn workspace_profile_plan(
         self,
         _: Context,
         id: uuid::Uuid,
-        _: openlogi_workspaces_core::restore::RestoreScope,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
     ) -> Result<
         Box<openlogi_workspaces_core::restore::RestorePlan>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
-            id.to_string(),
-        ))
+        self.workspaces.profile_plan(id, &scope).map(Box::new)
     }
 
     async fn workspace_profile_run(
         self,
         _: Context,
         id: uuid::Uuid,
-        _: openlogi_workspaces_core::restore::RestoreScope,
-        _: bool,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+        dry_run: bool,
     ) -> Result<
         Box<openlogi_workspaces_core::restore::RestoreReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
-            id.to_string(),
-        ))
+        self.workspaces
+            .profile_run(id, scope, dry_run)
+            .await
+            .map(Box::new)
     }
 
     async fn workspace_profile_cancel_run(self, _: Context) -> bool {
-        false
+        self.workspaces.cancel_run()
     }
 
     async fn workspace_profile_verify(
@@ -1354,9 +1360,7 @@ impl Agent for MockAgent {
         Box<openlogi_workspaces_core::wire::WorkspaceCompareReport>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
-            id.to_string(),
-        ))
+        self.workspaces.profile_verify(id).map(Box::new)
     }
 
     async fn workspace_profile_export(
@@ -1364,28 +1368,26 @@ impl Agent for MockAgent {
         _: Context,
         id: uuid::Uuid,
     ) -> Result<String, openlogi_workspaces_core::wire::WorkspaceError> {
-        Err(openlogi_workspaces_core::wire::WorkspaceError::NotFound(
-            id.to_string(),
-        ))
+        self.workspaces.profile_export(id)
     }
 
     async fn workspace_profile_import(
         self,
         _: Context,
-        _: String,
+        json: String,
     ) -> Result<
         Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        Err(openlogi_workspaces_core::wire::WorkspaceError::UnsupportedPlatform)
+        self.workspaces.profile_import(&json).map(Box::new)
     }
 
     async fn workspace_import_legacy(
         self,
         _: Context,
-        _: Option<std::path::PathBuf>,
+        dir: Option<std::path::PathBuf>,
     ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError> {
-        Ok(0)
+        self.workspaces.import_legacy(dir)
     }
 
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {
