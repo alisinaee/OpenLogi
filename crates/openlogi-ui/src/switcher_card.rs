@@ -348,7 +348,7 @@ pub const fn widget_icon(widget: &Widget) -> &'static str {
     match widget {
         Widget::Clock(_) => "action-icons/clock.svg",
         Widget::Cpu => "action-icons/cpu.svg",
-        Widget::Memory => "action-icons/layers.svg",
+        Widget::Memory | Widget::Workspace => "action-icons/layers.svg",
         Widget::Storage => "action-icons/hard-drive.svg",
         Widget::Network => "action-icons/wifi.svg",
         Widget::DeviceBattery => "action-icons/battery.svg",
@@ -363,7 +363,6 @@ pub const fn widget_icon(widget: &Widget) -> &'static str {
         Widget::KeepAwake => "action-icons/coffee.svg",
         Widget::Volume => "action-icons/volume-2.svg",
         Widget::Clipboard => "action-icons/clipboard-paste.svg",
-        Widget::Workspace => "action-icons/layers.svg",
     }
 }
 
@@ -3572,13 +3571,23 @@ pub fn canvas_card_with_clipboard(
                         );
                     }
                 }
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "card layout coordinates are small pixel values"
+                )]
+                let (x, y, w, h) = (
+                    row.body.x as f32 * scale,
+                    row.body.y as f32 * scale,
+                    row.body.w as f32 * scale,
+                    row.body.h as f32 * scale,
+                );
                 children.push(
                     div()
                         .absolute()
-                        .left(px(row.body.x as f32 * scale))
-                        .top(px(row.body.y as f32 * scale))
-                        .w(px(row.body.w as f32 * scale))
-                        .h(px(row.body.h as f32 * scale))
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(w))
+                        .h(px(h))
                         .flex()
                         .items_center()
                         .child(pills)
