@@ -94,6 +94,10 @@ pub enum ActionRequest {
     CycleWindowSize(openlogi_core::workspaces::WindowSizeDirection),
     /// Move the frontmost window to an adjacent display ([`Action::MoveWindowToDisplay`]).
     MoveWindowToDisplay(openlogi_core::workspaces::DisplayDirection),
+    /// Switch directly to a 1-based virtual workspace ([`Action::SwitchVirtualWorkspace`]).
+    SwitchVirtualWorkspace(u32),
+    /// Step forward or backward through virtual workspaces (`+1` or `-1`).
+    StepVirtualWorkspace(i32),
 }
 
 /// Application identity captured with a physical press and retained through
@@ -212,6 +216,9 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
         }
         Action::CycleWindowSize(dir) => Some(ActionRequest::CycleWindowSize(*dir)),
         Action::MoveWindowToDisplay(dir) => Some(ActionRequest::MoveWindowToDisplay(*dir)),
+        Action::SwitchVirtualWorkspace(idx) => Some(ActionRequest::SwitchVirtualWorkspace(*idx)),
+        Action::NextVirtualWorkspace => Some(ActionRequest::StepVirtualWorkspace(1)),
+        Action::PrevVirtualWorkspace => Some(ActionRequest::StepVirtualWorkspace(-1)),
         _ => None,
     }
 }

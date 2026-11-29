@@ -13,6 +13,7 @@ use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::host_platform;
 use openlogi_workspaces::snap::SnapRuntime;
 use openlogi_workspaces::store::WorkspaceStore;
+use openlogi_workspaces::virtual_ws::VirtualWorkspaceController;
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
 use openlogi_workspaces_core::model::DisplaySpaces;
 use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
@@ -30,6 +31,7 @@ use uuid::Uuid;
 pub struct WorkspaceRuntime {
     manager: Arc<WorkspaceManager>,
     snap: Arc<SnapRuntime>,
+    virtual_ws: Arc<VirtualWorkspaceController>,
     tx: watch::Sender<WorkspaceObservation>,
     generation: AtomicU64,
     data_revision: AtomicU64,
@@ -43,8 +45,14 @@ impl WorkspaceRuntime {
         let store = WorkspaceStore::default_for_openlogi().unwrap_or_else(|_| {
             WorkspaceStore::new(std::env::temp_dir().join("openlogi-workspaces"))
         });
+        let root_dir = store.root().to_path_buf();
         let platform = host_platform();
         let snap = Arc::new(SnapRuntime::new(platform.clone()));
+        let virtual_ws = Arc::new(VirtualWorkspaceController::new(platform.clone(), &root_dir));
+        let recovered = virtual_ws.recover_stranded_on_startup();
+        if recovered > 0 {
+            tracing::warn!(recovered, "recovered stranded virtual-workspace windows on startup");
+        }
         let manager = Arc::new(WorkspaceManager::new(store, platform));
         let initial_snapshot = compose_snapshot(&manager, 1, None, None);
         let (tx, _) = watch::channel(WorkspaceObservation {
@@ -54,6 +62,7 @@ impl WorkspaceRuntime {
         Self {
             manager,
             snap,
+            virtual_ws,
             tx,
             generation: AtomicU64::new(1),
             data_revision: AtomicU64::new(1),
@@ -65,6 +74,12 @@ impl WorkspaceRuntime {
     #[must_use]
     pub fn snap(&self) -> &Arc<SnapRuntime> {
         &self.snap
+    }
+
+    /// Virtual Workspaces controller (with crash-recovery journaling).
+    #[must_use]
+    pub fn virtual_ws(&self) -> &Arc<VirtualWorkspaceController> {
+        &self.virtual_ws
     }
 
     /// Underlying [`WorkspaceManager`].

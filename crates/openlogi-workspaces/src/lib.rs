@@ -17,6 +17,7 @@ pub mod space_backup;
 pub mod space_guard;
 pub mod store;
 pub mod stub;
+pub mod virtual_ws;
 
 use std::sync::Arc;
 

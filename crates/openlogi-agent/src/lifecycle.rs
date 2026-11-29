@@ -402,6 +402,32 @@ impl Armed {
                             }
                         });
                     }
+                    ActionRequest::SwitchVirtualWorkspace(idx) => {
+                        let vws = running.observable.workspaces().virtual_ws().clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let now_ms = i64::try_from(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_millis(),
+                            )
+                            .unwrap_or(i64::MAX);
+                            let _ = vws.switch_to(idx, now_ms);
+                        });
+                    }
+                    ActionRequest::StepVirtualWorkspace(delta) => {
+                        let vws = running.observable.workspaces().virtual_ws().clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let now_ms = i64::try_from(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_millis(),
+                            )
+                            .unwrap_or(i64::MAX);
+                            let _ = vws.step(delta, now_ms);
+                        });
+                    }
                 },
                 Ok(()) = ring.changed() => {
                     running.apply_held_pointer().await;

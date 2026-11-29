@@ -16,6 +16,8 @@ pub mod restore;
 pub mod rules;
 pub mod spaces;
 pub mod studio_map;
+pub mod recording;
+pub mod virtual_ws;
 pub mod wire;
 
 #[cfg(test)]
