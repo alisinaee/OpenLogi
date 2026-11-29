@@ -5,7 +5,7 @@
 //! touches Accessibility/SkyLight directly.
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -74,23 +74,35 @@ impl WorkspacesView {
 
     fn refresh_from_agent(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
-            else {
+            let fetched = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        let snap = client
+                            .workspace_status(tarpc::context::current())
+                            .await
+                            .ok()?;
+                        let first_id = snap.profiles.first().map(|p| p.id);
+                        let loaded = if let Some(id) = first_id {
+                            client
+                                .workspace_profile_get(tarpc::context::current(), id)
+                                .await
+                                .ok()
+                                .and_then(Result::ok)
+                                .map(|b| *b)
+                        } else {
+                            None
+                        };
+                        Some((*snap, first_id, loaded))
+                    })
+                })
+                .await;
+            let Some((snap, first_id, loaded)) = fetched else {
                 return;
-            };
-            let Ok(snap) = client.workspace_status(tarpc::context::current()).await else {
-                return;
-            };
-            let first_id = snap.profiles.first().map(|p| p.id);
-            let loaded = if let Some(id) = first_id {
-                client
-                    .workspace_profile_get(tarpc::context::current(), id)
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .map(|b| *b)
-            } else {
-                None
             };
             let _ = this.update(cx, |view, cx| {
                 view.profiles = snap.profiles;
@@ -113,16 +125,26 @@ impl WorkspacesView {
         self.mode = StudioMode::View;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
-            else {
-                return;
-            };
-            if let Ok(Ok(prof)) = client
-                .workspace_profile_get(tarpc::context::current(), id)
-                .await
-            {
+            let loaded = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        client
+                            .workspace_profile_get(tarpc::context::current(), id)
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .map(|b| *b)
+                    })
+                })
+                .await;
+            if let Some(prof) = loaded {
                 let _ = this.update(cx, |view, cx| {
-                    view.loaded_profile = Some(*prof);
+                    view.loaded_profile = Some(prof);
                     cx.notify();
                 });
             }
@@ -136,38 +158,37 @@ impl WorkspacesView {
         self.status_banner = Some(format!("Capturing '{name}'…"));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
-            else {
-                return;
-            };
-            match client
-                .workspace_profile_capture(tarpc::context::current(), name, Vec::new())
-                .await
-            {
-                Ok(Ok(prof)) => {
-                    let prof = *prof;
-                    let id = prof.id;
-                    let _ = this.update(cx, |view, cx| {
-                        view.selected_profile_id = Some(id);
+            let result = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().map_err(|e| e.to_string())?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        client
+                            .workspace_profile_capture(tarpc::context::current(), name, Vec::new())
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map(|b| *b)
+                            .map_err(|e| format!("{e:?}"))
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(prof) => {
+                        view.selected_profile_id = Some(prof.id);
                         view.loaded_profile = Some(prof);
                         view.status_banner = Some("Captured current workspace.".to_owned());
                         view.refresh_from_agent(cx);
-                        cx.notify();
-                    });
+                    }
+                    Err(msg) => {
+                        view.status_banner = Some(format!("Capture failed: {msg}"));
+                    }
                 }
-                Ok(Err(e)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.status_banner = Some(format!("Capture failed: {e:?}"));
-                        cx.notify();
-                    });
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.status_banner = Some(format!("Agent IPC error: {e}"));
-                        cx.notify();
-                    });
-                }
-            }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -179,38 +200,40 @@ impl WorkspacesView {
         self.status_banner = Some("Restoring workspace…".to_owned());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
-            else {
-                return;
-            };
-            match client
-                .workspace_profile_run(tarpc::context::current(), id, RestoreScope::whole(), false)
-                .await
-            {
-                Ok(Ok(report)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.status_banner = Some(format!(
-                            "Restored '{}' ({} steps, {} settled).",
-                            report.profile_name,
-                            report.steps.len(),
-                            report.settled_windows
-                        ));
-                        cx.notify();
-                    });
-                }
-                Ok(Err(e)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.status_banner = Some(format!("Restore failed: {e:?}"));
-                        cx.notify();
-                    });
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.status_banner = Some(format!("Agent IPC error: {e}"));
-                        cx.notify();
-                    });
-                }
-            }
+            let result = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().map_err(|e| e.to_string())?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        client
+                            .workspace_profile_run(
+                                tarpc::context::current(),
+                                id,
+                                RestoreScope::whole(),
+                                false,
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map(|b| *b)
+                            .map_err(|e| format!("{e:?}"))
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.status_banner = Some(match result {
+                    Ok(report) => format!(
+                        "Restored '{}' ({} steps, {} settled).",
+                        report.profile_name,
+                        report.steps.len(),
+                        report.settled_windows
+                    ),
+                    Err(msg) => format!("Restore failed: {msg}"),
+                });
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -220,17 +243,27 @@ impl WorkspacesView {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
-            else {
-                return;
-            };
-            if let Ok(Ok(report)) = client
-                .workspace_profile_verify(tarpc::context::current(), id)
-                .await
-            {
+            let result = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        client
+                            .workspace_profile_verify(tarpc::context::current(), id)
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .map(|b| *b)
+                    })
+                })
+                .await;
+            if let Some(report) = result {
                 let _ = this.update(cx, |view, cx| {
                     let matched = report.all_matched;
-                    view.compare = Some(*report);
+                    view.compare = Some(report);
                     view.status_banner = Some(if matched {
                         "Live desktop matches saved profile.".to_owned()
                     } else {
@@ -252,14 +285,23 @@ impl WorkspacesView {
         self.mode = StudioMode::View;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
-            else {
-                return;
-            };
-            if let Ok(Ok(())) = client
-                .workspace_profile_save(tarpc::context::current(), Box::new(profile))
-                .await
-            {
+            let saved = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        client
+                            .workspace_profile_save(tarpc::context::current(), Box::new(profile))
+                            .await
+                            .ok()?
+                            .ok()
+                    })
+                })
+                .await;
+            if saved.is_some() {
                 let _ = this.update(cx, |view, cx| {
                     view.status_banner = Some("Saved profile changes.".to_owned());
                     view.refresh_from_agent(cx);
