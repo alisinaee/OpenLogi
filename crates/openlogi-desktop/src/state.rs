@@ -82,7 +82,6 @@ pub use bindings::BindingLayer;
 mod camera;
 mod clipboard;
 mod config;
-mod workspaces;
 mod device_key;
 mod device_session;
 mod device_store;
@@ -110,6 +109,7 @@ mod sidetone;
 mod smartshift;
 mod switcher_pages;
 mod switcher_profiles;
+mod workspaces;
 
 #[cfg(test)]
 pub(crate) mod tests;

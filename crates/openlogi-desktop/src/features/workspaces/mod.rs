@@ -52,13 +52,8 @@ impl WorkspacesView {
     /// Construct the inline Workspace Studio view and trigger an initial agent refresh.
     #[must_use]
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let active_layout = ZoneLayout::from_preset(
-            Uuid::nil(),
-            LayoutPreset::Halves,
-            "Halves",
-            None,
-            8.0,
-        );
+        let active_layout =
+            ZoneLayout::from_preset(Uuid::nil(), LayoutPreset::Halves, "Halves", None, 8.0);
         let selected_zone_id = active_layout.zones.first().map(|z| z.id);
         let view = Self {
             mode: StudioMode::View,
@@ -79,8 +74,7 @@ impl WorkspacesView {
 
     fn refresh_from_agent(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let Ok(client) =
-                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
+            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
             else {
                 return;
             };
@@ -119,8 +113,7 @@ impl WorkspacesView {
         self.mode = StudioMode::View;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) =
-                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
+            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
             else {
                 return;
             };
@@ -143,8 +136,7 @@ impl WorkspacesView {
         self.status_banner = Some(format!("Capturing '{name}'…"));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) =
-                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
+            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
             else {
                 return;
             };
@@ -187,18 +179,12 @@ impl WorkspacesView {
         self.status_banner = Some("Restoring workspace…".to_owned());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) =
-                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
+            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
             else {
                 return;
             };
             match client
-                .workspace_profile_run(
-                    tarpc::context::current(),
-                    id,
-                    RestoreScope::whole(),
-                    false,
-                )
+                .workspace_profile_run(tarpc::context::current(), id, RestoreScope::whole(), false)
                 .await
             {
                 Ok(Ok(report)) => {
@@ -234,8 +220,7 @@ impl WorkspacesView {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let Ok(client) =
-                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
+            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
             else {
                 return;
             };
@@ -267,8 +252,7 @@ impl WorkspacesView {
         self.mode = StudioMode::View;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(client) =
-                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
+            let Ok(client) = openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui).await
             else {
                 return;
             };
@@ -424,7 +408,11 @@ impl WorkspacesView {
                         .cursor_pointer()
                         .bg(if selected { pal.control } else { pal.panel })
                         .border_1()
-                        .border_color(if selected { pal.text_primary } else { pal.border })
+                        .border_color(if selected {
+                            pal.text_primary
+                        } else {
+                            pal.border
+                        })
                         .on_click(cx.listener(move |view, _, _, cx| view.select_profile(id, cx)))
                         .child(
                             v_flex()
@@ -453,7 +441,12 @@ impl WorkspacesView {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_caption().text_color(pal.text_muted).child("PROFILES"))
+                    .child(
+                        div()
+                            .text_caption()
+                            .text_color(pal.text_muted)
+                            .child("PROFILES"),
+                    )
                     .child(
                         Button::new("ws-refresh")
                             .ghost()
@@ -476,7 +469,11 @@ impl WorkspacesView {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(div().text_body().child("Select or capture a Workspace Profile"))
+                .child(
+                    div()
+                        .text_body()
+                        .child("Select or capture a Workspace Profile"),
+                )
                 .child(
                     div()
                         .text_caption()
@@ -548,7 +545,11 @@ impl WorkspacesView {
                     .h(px((r.height as f32).max(28.0)))
                     .rounded(px(6.0))
                     .border_1()
-                    .border_color(if selected { pal.text_primary } else { pal.border })
+                    .border_color(if selected {
+                        pal.text_primary
+                    } else {
+                        pal.border
+                    })
                     .bg(pal.page)
                     .p_1()
                     .cursor_pointer()
@@ -625,7 +626,11 @@ impl WorkspacesView {
                     .h(px(r.height as f32))
                     .rounded(px(8.0))
                     .border_2()
-                    .border_color(if selected { pal.text_primary } else { pal.border })
+                    .border_color(if selected {
+                        pal.text_primary
+                    } else {
+                        pal.border
+                    })
                     .bg(pal.panel)
                     .flex()
                     .items_center()
@@ -670,7 +675,8 @@ impl WorkspacesView {
                             .label("Split Horizontal")
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if let Some(zid) = view.selected_zone_id {
-                                    view.active_layout.split_zone(zid, SplitAxis::Horizontal, 0.5);
+                                    view.active_layout
+                                        .split_zone(zid, SplitAxis::Horizontal, 0.5);
                                     cx.notify();
                                 }
                             })),
@@ -734,7 +740,12 @@ impl WorkspacesView {
             .border_l_1()
             .border_color(pal.border)
             .bg(pal.panel)
-            .child(div().text_caption().text_color(pal.text_muted).child("INSPECTOR"))
+            .child(
+                div()
+                    .text_caption()
+                    .text_color(pal.text_muted)
+                    .child("INSPECTOR"),
+            )
             .child(body)
     }
 }

@@ -10,13 +10,14 @@
 pub mod display_map;
 pub mod layout;
 pub mod legacy_import;
+pub mod mcp;
 pub mod model;
 pub mod profile;
+pub mod recording;
 pub mod restore;
 pub mod rules;
 pub mod spaces;
 pub mod studio_map;
-pub mod recording;
 pub mod virtual_ws;
 pub mod wire;
 

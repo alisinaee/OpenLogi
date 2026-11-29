@@ -2,7 +2,9 @@
 
 #![deny(missing_docs)]
 
+pub mod agent_installer;
 pub mod auto_profile;
+pub mod bug_report;
 pub mod engine;
 #[cfg(target_os = "macos")]
 #[expect(
@@ -10,8 +12,8 @@ pub mod engine;
     reason = "macOS workspace backend interfaces with CoreGraphics, SkyLight SPI, and AXUIElement C FFI"
 )]
 pub mod macos;
-pub mod platform;
 pub mod pin_watcher;
+pub mod platform;
 pub mod snap;
 pub mod space_backup;
 pub mod space_guard;

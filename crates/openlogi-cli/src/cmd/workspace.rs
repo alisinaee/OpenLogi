@@ -450,7 +450,9 @@ async fn cmd_profile(backend: &Backend, sub: ProfileCmd, json: bool) -> u8 {
         ProfileCmd::Show { profile } | ProfileCmd::Export { profile } => {
             cmd_profile_show(backend, &profile, json).await
         }
-        ProfileCmd::Delete { profile, yes } => cmd_profile_delete(backend, &profile, yes, json).await,
+        ProfileCmd::Delete { profile, yes } => {
+            cmd_profile_delete(backend, &profile, yes, json).await
+        }
         ProfileCmd::Restore { id } => cmd_profile_restore(backend, id, json).await,
         ProfileCmd::Import { file } => cmd_profile_import(backend, &file, json).await,
     }
@@ -505,11 +507,7 @@ async fn cmd_profile_show(backend: &Backend, profile: &str, json: bool) -> u8 {
 
 async fn cmd_profile_delete(backend: &Backend, profile: &str, yes: bool, json: bool) -> u8 {
     if !yes {
-        emit_error(
-            json,
-            EXIT_USAGE,
-            "refusing to delete profile without --yes",
-        );
+        emit_error(json, EXIT_USAGE, "refusing to delete profile without --yes");
         return EXIT_USAGE;
     }
     let id = match resolve_profile_id(backend, profile).await {
@@ -584,14 +582,14 @@ async fn cmd_profile_import(backend: &Backend, file: &PathBuf, json: bool) -> u8
             .map_err(|e| WorkspaceError::Runtime(e.to_string()))
             .and_then(|r| r.map(|b| *b)),
         Backend::Direct(m) => {
-            let parsed: Result<WorkspaceProfile, WorkspaceError> =
-                serde_json::from_str::<WorkspaceProfile>(&raw)
-                    .or_else(|_| {
-                        parse_legacy_profile_json(raw.as_bytes()).map_err(|e| {
-                            serde_json::Error::io(std::io::Error::other(e.to_string()))
-                        })
-                    })
-                    .map_err(|e| WorkspaceError::InvalidInput(e.to_string()));
+            let parsed: Result<WorkspaceProfile, WorkspaceError> = serde_json::from_str::<
+                WorkspaceProfile,
+            >(&raw)
+            .or_else(|_| {
+                parse_legacy_profile_json(raw.as_bytes())
+                    .map_err(|e| serde_json::Error::io(std::io::Error::other(e.to_string())))
+            })
+            .map_err(|e| WorkspaceError::InvalidInput(e.to_string()));
             parsed.and_then(|p| {
                 m.store()
                     .save_profile(&p)

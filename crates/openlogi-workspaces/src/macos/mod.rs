@@ -84,9 +84,7 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                     .get(&cw.window_id)
                     .cloned()
                     .unwrap_or_default();
-                let title = ax_info
-                    .map(|i| i.title.clone())
-                    .filter(|t| !t.is_empty());
+                let title = ax_info.map(|i| i.title.clone()).filter(|t| !t.is_empty());
                 out.push(LiveWindow {
                     window_id: cw.window_id,
                     pid,

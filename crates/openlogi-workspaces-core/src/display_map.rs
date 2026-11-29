@@ -47,10 +47,7 @@ pub fn match_displays(saved: &[DisplayIdentity], live: &[DisplayIdentity]) -> Di
     if live.is_empty() {
         return mapping;
     }
-    let primary = live
-        .iter()
-        .find(|d| d.is_main)
-        .unwrap_or(&live[0]);
+    let primary = live.iter().find(|d| d.is_main).unwrap_or(&live[0]);
 
     for s in saved {
         let matched = live
@@ -101,8 +98,12 @@ pub fn remap_frame(
     }
 
     let rel = snapshot.relative_frame;
-    let width = (rel.width.clamp(0.05, 1.0) * vis.width).max(120.0).min(vis.width);
-    let height = (rel.height.clamp(0.05, 1.0) * vis.height).max(80.0).min(vis.height);
+    let width = (rel.width.clamp(0.05, 1.0) * vis.width)
+        .max(120.0)
+        .min(vis.width);
+    let height = (rel.height.clamp(0.05, 1.0) * vis.height)
+        .max(80.0)
+        .min(vis.height);
     let x = vis.x + rel.x.clamp(0.0, 1.0) * vis.width;
     let y = vis.y + rel.y.clamp(0.0, 1.0) * vis.height;
     clamp_to_visible(Rect::new(x, y, width, height), vis)
@@ -183,6 +184,11 @@ mod tests {
         let mapped = remap_frame(&win, Some(&saved_d), &live_d);
         assert!((mapped.width - 1280.0).abs() < 1.0);
         assert!((mapped.height - 1415.0).abs() < 1.0);
-        assert_eq!(match_displays(&[saved_d], &[live_d]).fallback_displays.len(), 0);
+        assert_eq!(
+            match_displays(&[saved_d], &[live_d])
+                .fallback_displays
+                .len(),
+            0
+        );
     }
 }

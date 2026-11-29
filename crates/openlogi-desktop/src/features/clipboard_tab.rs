@@ -64,11 +64,9 @@ impl Render for ClipboardTabView {
                     .border_color(pal.border)
                     .bg(pal.panel)
                     .gap_2()
-                    .child(
-                        div()
-                            .text_body()
-                            .child("Open the floating Clipboard panel or configure history rules in Settings."),
-                    ),
+                    .child(div().text_body().child(
+                        "Open the floating Clipboard panel or configure history rules in Settings.",
+                    )),
             )
     }
 }

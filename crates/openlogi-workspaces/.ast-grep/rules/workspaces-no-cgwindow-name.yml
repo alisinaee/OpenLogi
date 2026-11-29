@@ -1,0 +1,9 @@
+id: workspaces-no-cgwindow-name
+language: Rust
+severity: error
+message: "Never read kCGWindowName (triggers macOS Screen Recording TCC prompt); read window titles exclusively via AXUIElement."
+files:
+  - "crates/openlogi-workspaces/**/*.rs"
+rule:
+  kind: string_literal
+  regex: "kCGWindowName"

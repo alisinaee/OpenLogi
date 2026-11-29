@@ -51,7 +51,10 @@ impl WorkspaceRuntime {
         let virtual_ws = Arc::new(VirtualWorkspaceController::new(platform.clone(), &root_dir));
         let recovered = virtual_ws.recover_stranded_on_startup();
         if recovered > 0 {
-            tracing::warn!(recovered, "recovered stranded virtual-workspace windows on startup");
+            tracing::warn!(
+                recovered,
+                "recovered stranded virtual-workspace windows on startup"
+            );
         }
         let manager = Arc::new(WorkspaceManager::new(store, platform));
         let initial_snapshot = compose_snapshot(&manager, 1, None, None);
@@ -149,12 +152,10 @@ impl WorkspaceRuntime {
                 is_active: last == Some(p.id),
             })
             .collect();
-        let active_run_label = obs.snapshot.active_run.map(|r| {
-            format!(
-                "{} ({}/{})",
-                r.profile_name, r.current_step, r.total_steps
-            )
-        });
+        let active_run_label = obs
+            .snapshot
+            .active_run
+            .map(|r| format!("{} ({}/{})", r.profile_name, r.current_step, r.total_steps));
         WorkspaceRowData {
             profiles,
             active_run_label,
@@ -355,8 +356,7 @@ impl WorkspaceRuntime {
     /// Returns [`WorkspaceError`] if missing or serialization fails.
     pub fn profile_export(&self, id: Uuid) -> Result<String, WorkspaceError> {
         let profile = self.profile_get(id)?;
-        serde_json::to_string_pretty(&profile)
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+        serde_json::to_string_pretty(&profile).map_err(|e| WorkspaceError::Runtime(e.to_string()))
     }
 
     /// Import a profile from native or legacy Windows Manager JSON.
@@ -405,10 +405,7 @@ fn compose_snapshot(
     last_restored_profile: Option<Uuid>,
 ) -> WorkspaceSnapshot {
     let platform = manager.platform();
-    let profiles = manager
-        .store()
-        .list_profile_summaries()
-        .unwrap_or_default();
+    let profiles = manager.store().list_profile_summaries().unwrap_or_default();
     let live_displays = platform.live_displays().unwrap_or_default();
     WorkspaceSnapshot {
         accessibility_granted: platform.accessibility_granted(),

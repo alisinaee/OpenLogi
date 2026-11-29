@@ -566,14 +566,20 @@ mod render {
                 .find(|row| row.kind == RowKind::Recent)
                 .map(|row| row.id)
                 .expect("a Recent row");
-            assert_eq!(designer.missing_rows(), [RowKind::Clipboard, RowKind::Workspaces]);
+            assert_eq!(
+                designer.missing_rows(),
+                [RowKind::Clipboard, RowKind::Workspaces]
+            );
             designer.delete_row(recent, cx);
             assert_eq!(
                 designer.missing_rows(),
                 [RowKind::Recent, RowKind::Clipboard, RowKind::Workspaces]
             );
             designer.add_row_of(RowKind::Recent, cx);
-            assert_eq!(designer.missing_rows(), [RowKind::Clipboard, RowKind::Workspaces]);
+            assert_eq!(
+                designer.missing_rows(),
+                [RowKind::Clipboard, RowKind::Workspaces]
+            );
             designer.add_row_of(RowKind::Clipboard, cx);
             assert_eq!(designer.missing_rows(), [RowKind::Workspaces]);
             designer.add_row_of(RowKind::Workspaces, cx);

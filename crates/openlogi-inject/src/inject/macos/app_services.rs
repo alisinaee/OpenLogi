@@ -12,8 +12,7 @@ pub fn symbol(symbol: &CStr) -> Option<*mut c_void> {
     resolve(APP_SERVICES, &HANDLE, symbol)
 }
 
-const SKY_LIGHT_PATH: &CStr =
-    c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
+const SKY_LIGHT_PATH: &CStr = c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
 
 static SKY_LIGHT_HANDLE: OnceLock<Result<usize, String>> = OnceLock::new();
 
@@ -51,7 +50,9 @@ fn open_framework(framework: &CStr) -> Result<usize, String> {
             "dlopen returned null".to_owned()
         } else {
             // SAFETY: non-null dlerror result is a valid NUL-terminated string.
-            unsafe { CStr::from_ptr(err) }.to_string_lossy().into_owned()
+            unsafe { CStr::from_ptr(err) }
+                .to_string_lossy()
+                .into_owned()
         };
         tracing::warn!(?framework, error = %msg, "private macOS framework unavailable");
         Err(msg)

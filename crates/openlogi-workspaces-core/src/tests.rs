@@ -26,7 +26,10 @@ fn workspace_settings_defaults_and_toml_round_trip() {
     custom.app_settings.workspaces.virtual_workspaces.enabled = true;
     let toml_str = toml::to_string(&custom).expect("serialize config");
     let parsed: Config = toml::from_str(&toml_str).expect("deserialize config");
-    assert_eq!(parsed.app_settings.workspaces, custom.app_settings.workspaces);
+    assert_eq!(
+        parsed.app_settings.workspaces,
+        custom.app_settings.workspaces
+    );
     assert_ne!(parsed.app_settings.workspaces, WorkspaceSettings::default());
 }
 

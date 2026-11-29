@@ -256,7 +256,9 @@ mod tests {
         assert_eq!(store.list_profile_summaries().expect("list").len(), 1);
 
         store.delete_profile_to_trash(id).expect("trash");
-        let _ = store.load_profile(id).expect_err("trashed profile should not load");
+        let _ = store
+            .load_profile(id)
+            .expect_err("trashed profile should not load");
 
         let restored = store.restore_deleted_profile(id).expect("restore");
         assert_eq!(restored, profile);

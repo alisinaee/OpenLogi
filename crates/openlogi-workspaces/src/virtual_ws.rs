@@ -14,9 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use atomic_write_file::AtomicWriteFile;
 use openlogi_workspaces_core::model::{AppRef, Point};
-use openlogi_workspaces_core::virtual_ws::{
-    HideMethod, HiddenWindowRecord, plan_virtual_switch,
-};
+use openlogi_workspaces_core::virtual_ws::{HiddenWindowRecord, HideMethod, plan_virtual_switch};
 
 use crate::platform::WorkspacePlatform;
 

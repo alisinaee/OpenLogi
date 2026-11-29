@@ -649,7 +649,10 @@ mod tests {
         assert_eq!(profile.name, "Work Setup");
         assert_eq!(profile.icon, ActionRingIcon::Monitor);
         assert_eq!(profile.created_at_ms, 1_728_307_200_000);
-        assert_eq!(profile.displays[0].frame, Rect::new(0.0, 0.0, 2560.0, 1440.0));
+        assert_eq!(
+            profile.displays[0].frame,
+            Rect::new(0.0, 0.0, 2560.0, 1440.0)
+        );
         assert_eq!(
             profile.windows[0].title_match,
             TitleMatch::Contains("Docs".into())

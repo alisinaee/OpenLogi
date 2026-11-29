@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use openlogi_core::workspaces::{DisplayDirection, WindowSizeDirection};
 use openlogi_workspaces_core::layout::{
-    LayoutPreset, SnapCommand, SnapController, SnapOverlayState, ZoneLayout,
-    move_frame_to_display, next_size_cycle_frame,
+    LayoutPreset, SnapCommand, SnapController, SnapOverlayState, ZoneLayout, move_frame_to_display,
+    next_size_cycle_frame,
 };
 use openlogi_workspaces_core::model::{DisplayIdentity, Point, Rect};
 use openlogi_workspaces_core::wire::WorkspaceError;

@@ -19,7 +19,6 @@ mod dpi;
 pub mod event_monitor;
 pub mod flow;
 pub mod hardware;
-pub mod workspaces;
 pub mod live;
 pub mod lock_keys;
 pub mod notices;
@@ -30,6 +29,7 @@ pub mod receiver_access;
 pub mod runtime;
 pub mod switcher;
 pub mod watchers;
+pub mod workspaces;
 
 pub use dpi::{DpiCycleState, DpiCycles};
 pub use pointer_speed::PointerSpeeds;

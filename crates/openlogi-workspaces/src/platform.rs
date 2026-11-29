@@ -1,6 +1,8 @@
 //! Platform abstraction traits for deterministic testing and cross-OS compilation.
 
-use openlogi_workspaces_core::model::{AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect};
+use openlogi_workspaces_core::model::{
+    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect,
+};
 use openlogi_workspaces_core::restore::LiveWindow;
 use openlogi_workspaces_core::wire::SkyLightHealth;
 use thiserror::Error;

@@ -94,8 +94,8 @@ pub fn prepare_validated_restore(
     now_ms: i64,
 ) -> Result<(SpaceBackupMeta, Vec<u8>), String> {
     let target_path = backup_dir.join(format!("{backup_id}.plist"));
-    let target_bytes = fs::read(&target_path)
-        .map_err(|e| format!("failed to read backup '{backup_id}': {e}"))?;
+    let target_bytes =
+        fs::read(&target_path).map_err(|e| format!("failed to read backup '{backup_id}': {e}"))?;
     if !is_valid_plist_payload(&target_bytes) {
         return Err(format!("backup '{backup_id}' is corrupt (invalid plist)"));
     }

@@ -8,9 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::display_map::{DisplayMapping, match_displays, remap_frame};
-use crate::model::{
-    AppRef, DisplayIdentity, DisplaySpaces, Rect, Size, SpaceKind, SpacePlacement,
-};
+use crate::model::{AppRef, DisplayIdentity, DisplaySpaces, Rect, Size, SpaceKind, SpacePlacement};
 use crate::profile::{
     OtherAppsPolicy, TitleMatch, WindowResizeLimits, WindowSnapshot, WorkspaceProfile,
 };
@@ -139,7 +137,11 @@ pub fn match_windows(snapshots: &[WindowSnapshot], live: &[LiveWindow]) -> Windo
             }
         }
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    candidates.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
 
     let mut used_snaps = BTreeSet::new();
     let mut used_live = BTreeSet::new();
@@ -386,13 +388,7 @@ pub fn build_restore_plan(
     plan.unmatched_snapshots
         .clone_from(&match_result.unmatched_snapshots);
 
-    plan_app_lifecycle(
-        &mut plan,
-        profile,
-        &scoped_snapshots,
-        live_windows,
-        scope,
-    );
+    plan_app_lifecycle(&mut plan, profile, &scoped_snapshots, live_windows, scope);
     plan_window_placements(
         &mut plan,
         profile,
@@ -474,10 +470,8 @@ fn plan_window_placements(
         .iter()
         .map(|d| (d.uuid.as_str(), d))
         .collect();
-    let live_disp_by_id: BTreeMap<&str, &DisplayIdentity> = live_displays
-        .iter()
-        .map(|d| (d.uuid.as_str(), d))
-        .collect();
+    let live_disp_by_id: BTreeMap<&str, &DisplayIdentity> =
+        live_displays.iter().map(|d| (d.uuid.as_str(), d)).collect();
 
     if profile.options.restore_spaces {
         for pair in matched {
@@ -673,8 +667,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        LiveWindow, RestoreScope, RestoreStep, build_restore_plan, learn_size_limits,
-        match_windows,
+        LiveWindow, RestoreScope, RestoreStep, build_restore_plan, learn_size_limits, match_windows,
     };
     use crate::model::{AppRef, DisplayIdentity, Rect, Size, SpacePlacement};
     use crate::profile::{
@@ -739,8 +732,16 @@ mod tests {
         ];
         let res = match_windows(&[s1.clone(), s2.clone()], &live);
         assert_eq!(res.matched.len(), 2);
-        assert!(res.matched.iter().any(|m| m.snapshot_id == s1.id && m.live_window_id == 20));
-        assert!(res.matched.iter().any(|m| m.snapshot_id == s2.id && m.live_window_id == 10));
+        assert!(
+            res.matched
+                .iter()
+                .any(|m| m.snapshot_id == s1.id && m.live_window_id == 20)
+        );
+        assert!(
+            res.matched
+                .iter()
+                .any(|m| m.snapshot_id == s2.id && m.live_window_id == 10)
+        );
     }
 
     #[test]
@@ -770,7 +771,12 @@ mod tests {
         };
         let plan = build_restore_plan(&profile, &profile.displays, &[], &[], &scope, Some(false));
         assert!(plan.warnings.iter().any(|w| w.contains("Stage Manager")));
-        assert!(!plan.steps.iter().any(|s| matches!(s, RestoreStep::HandleOtherApp { .. })));
+        assert!(
+            !plan
+                .steps
+                .iter()
+                .any(|s| matches!(s, RestoreStep::HandleOtherApp { .. }))
+        );
         assert_eq!(plan.unmatched_snapshots, vec![Uuid::from_u128(2)]);
     }
 

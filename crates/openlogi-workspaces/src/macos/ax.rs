@@ -5,12 +5,8 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::LazyLock;
 
-use objc2_application_services::{
-    AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType,
-};
-use objc2_core_foundation::{
-    CFBoolean, CFData, CFRetained, CFString, CFType, CGPoint, CGSize,
-};
+use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
+use objc2_core_foundation::{CFBoolean, CFData, CFRetained, CFString, CFType, CGPoint, CGSize};
 use openlogi_inject::macos_platform::{
     app_services_symbol, attr_bool, attr_string, ax_window_id, copy_attr, elements,
 };

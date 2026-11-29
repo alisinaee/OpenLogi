@@ -410,7 +410,11 @@ impl DeeplinkCommand {
                 None => format!("{}://workspaces/capture", Self::SCHEME),
             },
             Self::OpenWorkspaceProfile { id } => {
-                format!("{}://workspaces/profile/{}", Self::SCHEME, percent_encode(id))
+                format!(
+                    "{}://workspaces/profile/{}",
+                    Self::SCHEME,
+                    percent_encode(id)
+                )
             }
         }
     }

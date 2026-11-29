@@ -154,10 +154,10 @@ pub fn detect_space_order_drift(
 ) -> Vec<SpaceDrift> {
     let mut drifts = Vec::new();
     for base in baselines {
-        let Some(live) = live_spaces
-            .iter()
-            .find(|d| d.display_identifier.eq_ignore_ascii_case(&base.display_identifier))
-        else {
+        let Some(live) = live_spaces.iter().find(|d| {
+            d.display_identifier
+                .eq_ignore_ascii_case(&base.display_identifier)
+        }) else {
             continue;
         };
         let observed: Vec<String> = live

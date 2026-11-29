@@ -291,7 +291,12 @@ pub fn linked_resize_horizontal(
     let clamped = delta_x.clamp(-max_shrink_left, max_grow_left);
 
     let new_left = Rect::new(left.x, left.y, left.width + clamped, left.height);
-    let new_right = Rect::new(right.x + clamped, right.y, right.width - clamped, right.height);
+    let new_right = Rect::new(
+        right.x + clamped,
+        right.y,
+        right.width - clamped,
+        right.height,
+    );
     (new_left, new_right)
 }
 

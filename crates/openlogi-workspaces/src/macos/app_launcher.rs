@@ -58,10 +58,9 @@ pub fn launch_app(app: &AppRef, _min_windows: u32) -> StepActionOutcome {
             }
             StepActionOutcome::ok()
         }
-        Ok(status) => StepActionOutcome::Failed(format!(
-            "open exited with status {status} for {}",
-            app.name
-        )),
+        Ok(status) => {
+            StepActionOutcome::Failed(format!("open exited with status {status} for {}", app.name))
+        }
         Err(e) => StepActionOutcome::Failed(format!("failed to launch {}: {e}", app.name)),
     }
 }

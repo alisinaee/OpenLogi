@@ -14,21 +14,17 @@ use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
 use openlogi_inject::macos_platform::{
     sky_light_is_loaded, sky_light_load_error, sky_light_symbol,
 };
-use openlogi_workspaces_core::model::{
-    CatalogWindow, DisplaySpaces, Rect, SpaceInfo, SpaceKind,
-};
+use openlogi_workspaces_core::model::{CatalogWindow, DisplaySpaces, Rect, SpaceInfo, SpaceKind};
 use openlogi_workspaces_core::wire::{SkyLightHealth, SkyLightHealthLevel};
 
 use crate::platform::{PlatformError, StepActionOutcome};
 
 type MainConnectionFn = unsafe extern "C" fn() -> c_int;
 type CopyManagedDisplaySpacesFn = unsafe extern "C" fn(c_int) -> *mut CFArray;
-type CopySpacesForWindowsFn =
-    unsafe extern "C" fn(c_int, c_int, *const CFArray) -> *mut CFArray;
+type CopySpacesForWindowsFn = unsafe extern "C" fn(c_int, c_int, *const CFArray) -> *mut CFArray;
 type MoveWindowsToManagedSpaceFn = unsafe extern "C" fn(c_int, *const CFArray, u64);
 type SpaceSetCompatIdFn = unsafe extern "C" fn(c_int, u64, c_int) -> c_int;
-type SetWindowListWorkspaceFn =
-    unsafe extern "C" fn(c_int, *const u32, c_int, c_int) -> c_int;
+type SetWindowListWorkspaceFn = unsafe extern "C" fn(c_int, *const u32, c_int, c_int) -> c_int;
 
 struct SkyLightApi {
     main_connection: Option<MainConnectionFn>,
@@ -103,7 +99,9 @@ pub fn probe_health() -> SkyLightHealth {
                 .to_owned(),
         );
     } else if !can_move_windows {
-        fallbacks.push("Window-to-Space movement unavailable; falling back to frame-only restore".to_owned());
+        fallbacks.push(
+            "Window-to-Space movement unavailable; falling back to frame-only restore".to_owned(),
+        );
     }
 
     SkyLightHealth {
@@ -159,8 +157,8 @@ pub fn read_display_spaces() -> Result<Vec<DisplaySpaces>, PlatformError> {
                 let Ok(sp_dict) = sp_item.downcast::<CFDictionary>() else {
                     continue;
                 };
-                let Some(id) = dict_u64(&sp_dict, "id64")
-                    .or_else(|| dict_u64(&sp_dict, "ManagedSpaceID"))
+                let Some(id) =
+                    dict_u64(&sp_dict, "id64").or_else(|| dict_u64(&sp_dict, "ManagedSpaceID"))
                 else {
                     continue;
                 };
@@ -346,7 +344,12 @@ fn dict_get(dict: &CFDictionary, key: &'static str) -> Option<CFRetained<CFType>
 }
 
 fn dict_string(dict: &CFDictionary, key: &'static str) -> Option<String> {
-    Some(dict_get(dict, key)?.downcast::<CFString>().ok()?.to_string())
+    Some(
+        dict_get(dict, key)?
+            .downcast::<CFString>()
+            .ok()?
+            .to_string(),
+    )
 }
 
 fn dict_i64(dict: &CFDictionary, key: &'static str) -> Option<i64> {

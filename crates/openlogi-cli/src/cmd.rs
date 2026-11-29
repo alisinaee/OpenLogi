@@ -16,6 +16,7 @@ pub mod fixture;
 mod input_monitoring;
 pub mod light;
 pub mod list;
+pub mod mcp;
 pub mod snapshot;
 pub mod workspace;
 
@@ -52,6 +53,8 @@ pub enum Command {
     Clipboard(clipboard::ClipboardCmd),
     /// Native Workspaces: profiles, capture, plan, restore, verify, spaces, windows.
     Workspace(workspace::WorkspaceArgs),
+    /// Unified JSON-RPC 2.0 MCP server over stdio (Devices, Workspaces, Clipboard, Config).
+    Mcp,
 }
 
 impl Command {
@@ -77,6 +80,7 @@ impl Command {
             Self::Light(cmd) => cmd.run().await?,
             Self::Clipboard(cmd) => cmd.run().await?,
             Self::Workspace(args) => return workspace::run(args).await,
+            Self::Mcp => return mcp::run(),
         }
         Ok(ExitCode::SUCCESS)
     }

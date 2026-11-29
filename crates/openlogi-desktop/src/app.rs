@@ -34,10 +34,10 @@ use crate::features::pointer::momentum::{MomentumPanel, MomentumScope};
 use crate::features::pointer::smartshift::SmartShiftPanel;
 use crate::features::profiles::{AppCatalogPicker, ProfileIconCache};
 use crate::features::workspaces::WorkspacesView;
-use crate::windows::switcher_designer::SwitcherDesignerView;
 use crate::services::assets::user_cache_root;
 use crate::state::{AgentLink, AppState, DeviceRecord, StateEvent, StateEvents};
 use crate::ui::theme::{self, ContentWidth, Typography as _};
+use crate::windows::switcher_designer::SwitcherDesignerView;
 
 pub(crate) mod deeplink;
 mod detail;

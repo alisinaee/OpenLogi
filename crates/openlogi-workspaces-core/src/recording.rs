@@ -119,6 +119,9 @@ mod tests {
             },
         ];
         let steps = analyze_recording(&events);
-        assert_eq!(steps, vec![WorkflowStep::RunShellCommand("cargo test".into())]);
+        assert_eq!(
+            steps,
+            vec![WorkflowStep::RunShellCommand("cargo test".into())]
+        );
     }
 }

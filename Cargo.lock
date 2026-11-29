@@ -5843,6 +5843,7 @@ dependencies = [
  "openlogi-hook",
  "openlogi-inject",
  "openlogi-ipc",
+ "openlogi-workspaces-core",
  "rust-i18n",
  "serde_json",
  "succession",
@@ -5853,6 +5854,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "uuid",
  "windows-sys 0.61.2",
  "winreg",
  "zbus",
@@ -5884,6 +5886,8 @@ dependencies = [
  "openlogi-inject",
  "openlogi-ipc",
  "openlogi-ui",
+ "openlogi-workspaces",
+ "openlogi-workspaces-core",
  "resvg 0.46.0",
  "ring",
  "rusqlite",
@@ -5895,6 +5899,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "uuid",
  "wait-timeout",
 ]
 
@@ -5966,6 +5971,8 @@ dependencies = [
  "openlogi-fixture",
  "openlogi-hid",
  "openlogi-ipc",
+ "openlogi-workspaces",
+ "openlogi-workspaces-core",
  "png 0.17.16",
  "serde",
  "serde_json",
@@ -5974,6 +5981,7 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -6005,6 +6013,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-bidi",
  "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]
@@ -6039,6 +6048,7 @@ dependencies = [
  "openlogi-ipc",
  "openlogi-permissions",
  "openlogi-ui",
+ "openlogi-workspaces-core",
  "rust-i18n",
  "serde",
  "serde_json",
@@ -6050,6 +6060,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
  "walkdir",
  "winreg",
 ]
@@ -6227,11 +6238,13 @@ dependencies = [
  "futures-lite",
  "interprocess",
  "openlogi-core",
+ "openlogi-workspaces-core",
  "serde",
  "succession",
  "tarpc",
  "thiserror 2.0.18",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -6251,6 +6264,7 @@ dependencies = [
  "openlogi-hook",
  "openlogi-ipc",
  "openlogi-ui",
+ "openlogi-workspaces-core",
  "raw-window-handle",
  "rust-i18n",
  "succession",
@@ -6286,6 +6300,13 @@ name = "openlogi-workspaces"
 version = "0.8.20"
 dependencies = [
  "atomic-write-file",
+ "core-graphics 0.25.0",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
  "openlogi-core",
  "openlogi-inject",
  "openlogi-workspaces-core",

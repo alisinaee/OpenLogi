@@ -969,11 +969,14 @@ impl Agent for AgentServer {
                     ws.profile_capture("Captured Workspace".to_owned(), &[])
                 })
                 .await
-                .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))??;
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })??;
                 Ok(())
             }
             openlogi_ipc::SwitcherWorkspaceAction::OpenWorkspaces => {
-                let _ = opener::open(openlogi_core::brand::DeeplinkCommand::OpenWorkspaces.to_url());
+                let _ =
+                    opener::open(openlogi_core::brand::DeeplinkCommand::OpenWorkspaces.to_url());
                 Ok(())
             }
         }

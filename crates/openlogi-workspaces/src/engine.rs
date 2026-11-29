@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use openlogi_workspaces_core::display_map::{match_displays, monitor_set_key, remap_frame};
-use openlogi_workspaces_core::model::{DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement};
+use openlogi_workspaces_core::model::{
+    DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement,
+};
 use openlogi_workspaces_core::profile::{
     OtherAppsPolicy, SavedSpaceKind, SpaceSnapshot, TitleMatch, WindowOrigin, WindowSnapshot,
     WorkspaceProfile,
@@ -130,7 +132,8 @@ impl WorkspaceManager {
         let mut z_index = 0_u32;
         for win in &live_windows {
             let placement = resolve_window_placement(win, &spaces);
-            if !selectors.is_empty() && !matches_any_selector(win, placement, selectors, &displays) {
+            if !selectors.is_empty() && !matches_any_selector(win, placement, selectors, &displays)
+            {
                 continue;
             }
             let disp_uuid = win
@@ -316,7 +319,9 @@ impl WorkspaceManager {
                 if matches!(outcome, StepActionOutcome::Ok { .. }) {
                     launched_any = true;
                 }
-                report.steps.push(to_step_result(describe_step(step), outcome));
+                report
+                    .steps
+                    .push(to_step_result(describe_step(step), outcome));
             }
         }
 
@@ -331,7 +336,9 @@ impl WorkspaceManager {
                 &scope,
                 stage_manager,
             );
-            report.unmatched_snapshots.clone_from(&plan.unmatched_snapshots);
+            report
+                .unmatched_snapshots
+                .clone_from(&plan.unmatched_snapshots);
         }
 
         let exec_steps: Vec<RestoreStep> = plan
@@ -404,7 +411,9 @@ impl WorkspaceManager {
                 window_id,
                 full_screen,
                 ..
-            } => self.platform.set_full_screen(*pid, *window_id, *full_screen),
+            } => self
+                .platform
+                .set_full_screen(*pid, *window_id, *full_screen),
             RestoreStep::RaiseWindow { pid, window_id } => {
                 self.platform.raise_window(*pid, *window_id)
             }
@@ -446,23 +455,33 @@ impl WorkspaceManager {
         let displays = self.platform.live_displays().map_err(map_platform_err)?;
         let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
         let display_map = match_displays(&profile.displays, &displays);
-        let active_snaps: Vec<WindowSnapshot> =
-            profile.windows.iter().filter(|w| w.restore).cloned().collect();
+        let active_snaps: Vec<WindowSnapshot> = profile
+            .windows
+            .iter()
+            .filter(|w| w.restore)
+            .cloned()
+            .collect();
         let matched = match_windows(&active_snaps, &live_windows);
 
         let mut entries = Vec::with_capacity(active_snaps.len());
         let mut all_matched = true;
         for snap in &active_snaps {
             if let Some(pair) = matched.matched.iter().find(|p| p.snapshot_id == snap.id)
-                && let Some(live_w) = live_windows.iter().find(|w| w.window_id == pair.live_window_id)
+                && let Some(live_w) = live_windows
+                    .iter()
+                    .find(|w| w.window_id == pair.live_window_id)
             {
                 let target_disp = display_map
                     .saved_to_live
                     .get(&snap.display_uuid)
                     .and_then(|u| displays.iter().find(|d| d.uuid == *u))
                     .or_else(|| displays.first());
-                let saved_disp = profile.displays.iter().find(|d| d.uuid == snap.display_uuid);
-                let expected = target_disp.map_or(snap.frame, |td| remap_frame(snap, saved_disp, td));
+                let saved_disp = profile
+                    .displays
+                    .iter()
+                    .find(|d| d.uuid == snap.display_uuid);
+                let expected =
+                    target_disp.map_or(snap.frame, |td| remap_frame(snap, saved_disp, td));
                 let drifted = frame_drifted(live_w.frame, expected, FRAME_TOLERANCE_PT);
                 if drifted {
                     all_matched = false;
@@ -738,7 +757,11 @@ mod tests {
             StepActionOutcome::ok()
         }
 
-        fn move_window_to_space(&self, _window_id: u32, _target_space_id: u64) -> StepActionOutcome {
+        fn move_window_to_space(
+            &self,
+            _window_id: u32,
+            _target_space_id: u64,
+        ) -> StepActionOutcome {
             StepActionOutcome::ok()
         }
 
@@ -759,7 +782,12 @@ mod tests {
             StepActionOutcome::ok_frame(target_frame)
         }
 
-        fn set_full_screen(&self, _pid: i32, _window_id: u32, _full_screen: bool) -> StepActionOutcome {
+        fn set_full_screen(
+            &self,
+            _pid: i32,
+            _window_id: u32,
+            _full_screen: bool,
+        ) -> StepActionOutcome {
             StepActionOutcome::ok()
         }
 
@@ -811,7 +839,10 @@ mod tests {
         assert!(!report.cancelled);
         assert_eq!(report.settled_windows, 1);
         assert_eq!(
-            *fake.place_calls.lock().unwrap_or_else(PoisonError::into_inner),
+            *fake
+                .place_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
             2
         );
     }

@@ -83,11 +83,7 @@ pub fn plan_virtual_switch(
 
     let mut hidden_bundles: BTreeSet<String> = BTreeSet::new();
     for win in leaving {
-        let bid_lower = win
-            .app
-            .bundle_id
-            .as_deref()
-            .map(str::to_ascii_lowercase);
+        let bid_lower = win.app.bundle_id.as_deref().map(str::to_ascii_lowercase);
         let can_hide_app = matches!(method, HideMethod::HideApp | HideMethod::Mixed)
             && bid_lower
                 .as_deref()

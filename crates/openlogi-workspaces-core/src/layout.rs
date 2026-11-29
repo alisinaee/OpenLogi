@@ -338,7 +338,8 @@ impl SnapController {
         }
         let hovered = layout.zone_at(point, display.visible_frame);
         let active_idx = hovered.map(|z| z.index);
-        self.active_zone = hovered.map(|z| (z.index, z.rect.to_rect(display.visible_frame, layout.gap)));
+        self.active_zone =
+            hovered.map(|z| (z.index, z.rect.to_rect(display.visible_frame, layout.gap)));
 
         let zones = layout
             .zones
@@ -529,7 +530,8 @@ mod tests {
     #[test]
     fn snap_controller_enforces_drag_threshold_and_gesture_id() {
         let d = disp("MAIN", 0.0, 1000.0, 800.0);
-        let layout = ZoneLayout::from_preset(Uuid::nil(), LayoutPreset::Halves, "Halves", None, 10.0);
+        let layout =
+            ZoneLayout::from_preset(Uuid::nil(), LayoutPreset::Halves, "Halves", None, 10.0);
         let mut ctrl = SnapController::new(20.0);
         let g1 = ctrl.mouse_down(Point::new(100.0, 100.0), true);
         assert_eq!(
