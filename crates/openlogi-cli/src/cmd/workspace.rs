@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
@@ -11,12 +12,21 @@ use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::host_platform;
 use openlogi_workspaces::store::WorkspaceStore;
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
-use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
+use openlogi_workspaces_core::profile::{LaunchPlan, WorkspaceProfile, WorkspaceProfileSummary};
 use openlogi_workspaces_core::restore::RestoreScope;
 use openlogi_workspaces_core::wire::{CaptureSelector, WorkspaceError};
 use serde::Serialize;
 use tarpc::context;
 use uuid::Uuid;
+
+use edit::{
+    LaunchEdit, apply_launch_edit, copy_profile, ensure_unique_name, parse_launch_edit,
+    rename_profile,
+};
+
+mod backup;
+mod edit;
+mod settings;
 
 /// Exit codes matching the native Workspaces CLI contract.
 pub const EXIT_OK: u8 = 0;
@@ -129,6 +139,18 @@ pub enum WorkspaceCmd {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
+    /// Automatic Space-pinning rules for newly opened windows (config).
+    #[command(subcommand)]
+    Pins(settings::PinsCmd),
+    /// Auto Profile: restore a profile when the monitor set changes (config).
+    #[command(subcommand)]
+    AutoProfile(settings::AutoProfileCmd),
+    /// Workspace keyboard shortcuts (config).
+    #[command(subcommand)]
+    Hotkeys(settings::HotkeysCmd),
+    /// Save and list macOS Space-binding backups.
+    #[command(subcommand)]
+    Backup(backup::BackupCmd),
 }
 
 /// `openlogi workspace profile` subcommands.
@@ -163,6 +185,38 @@ pub enum ProfileCmd {
     Import {
         /// Path to the JSON file.
         file: PathBuf,
+    },
+    /// Rename a profile; the new name must not clash with another profile.
+    Rename {
+        /// Profile UUID or case-insensitive name.
+        profile: String,
+        /// New name.
+        new_name: String,
+    },
+    /// Copy a profile under a new UUID.
+    Copy {
+        /// Profile UUID or case-insensitive name.
+        profile: String,
+        /// Name for the copy (defaults to "<name> copy").
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Show the app launch order, or edit one entry with a single flag.
+    LaunchOrder {
+        /// Profile UUID or case-insensitive name.
+        profile: String,
+        /// Pause after APP, in seconds (clamped to 0..=60).
+        #[arg(long = "set-delay", value_names = ["APP", "SECS"], num_args = 2)]
+        set_delay: Option<Vec<String>>,
+        /// Move APP one step in the order; DIRECTION is up or down.
+        #[arg(long = "move", value_names = ["APP", "DIRECTION"], num_args = 2)]
+        move_app: Option<Vec<String>>,
+        /// Launch APP.
+        #[arg(long, value_name = "APP")]
+        enable: Option<String>,
+        /// Skip launching APP (its windows are still placed).
+        #[arg(long, value_name = "APP")]
+        disable: Option<String>,
     },
 }
 
@@ -226,19 +280,32 @@ pub fn build_selectors(
 
 /// Entry point for `openlogi workspace`.
 pub async fn run(args: WorkspaceArgs) -> Result<ExitCode> {
-    let backend = match open_backend(args.via).await {
-        Ok(b) => b,
-        Err((code, msg)) => {
-            emit_error(args.json, code, &msg);
-            return Ok(ExitCode::from(code));
+    // Config-backed and local-only commands never need the agent or the store.
+    let code = match args.command {
+        WorkspaceCmd::Pins(cmd) => settings::pins(cmd, args.json).await,
+        WorkspaceCmd::AutoProfile(cmd) => settings::auto_profile(cmd, args.via, args.json).await,
+        WorkspaceCmd::Hotkeys(cmd) => settings::hotkeys(cmd, args.json).await,
+        WorkspaceCmd::Backup(cmd) => backup::run(cmd, args.json),
+        command => {
+            let backend = match open_backend(args.via).await {
+                Ok(b) => b,
+                Err((code, msg)) => {
+                    emit_error(args.json, code, &msg);
+                    return Ok(ExitCode::from(code));
+                }
+            };
+            dispatch(&backend, command, args.json).await
         }
     };
+    Ok(ExitCode::from(code))
+}
 
-    let code = match args.command {
-        WorkspaceCmd::Status | WorkspaceCmd::Doctor => cmd_status(&backend, args.json).await,
-        WorkspaceCmd::Spaces => cmd_spaces(&backend, args.json).await,
-        WorkspaceCmd::Windows => cmd_windows(&backend, args.json).await,
-        WorkspaceCmd::Profile(sub) => cmd_profile(&backend, sub, args.json).await,
+async fn dispatch(backend: &Backend, command: WorkspaceCmd, json: bool) -> u8 {
+    match command {
+        WorkspaceCmd::Status | WorkspaceCmd::Doctor => cmd_status(backend, json).await,
+        WorkspaceCmd::Spaces => cmd_spaces(backend, json).await,
+        WorkspaceCmd::Windows => cmd_windows(backend, json).await,
+        WorkspaceCmd::Profile(sub) => cmd_profile(backend, sub, json).await,
         WorkspaceCmd::Capture {
             name,
             apps,
@@ -246,7 +313,7 @@ pub async fn run(args: WorkspaceArgs) -> Result<ExitCode> {
             monitors,
         } => {
             let selectors = build_selectors(apps, desktops, monitors);
-            cmd_capture(&backend, name, selectors, args.json).await
+            cmd_capture(backend, name, selectors, json).await
         }
         WorkspaceCmd::Plan {
             profile,
@@ -255,7 +322,7 @@ pub async fn run(args: WorkspaceArgs) -> Result<ExitCode> {
             apps,
         } => {
             let scope = build_scope(monitors, desktops, apps);
-            cmd_plan(&backend, &profile, scope, args.json).await
+            cmd_plan(backend, &profile, scope, json).await
         }
         WorkspaceCmd::Run {
             profile,
@@ -265,12 +332,161 @@ pub async fn run(args: WorkspaceArgs) -> Result<ExitCode> {
             apps,
         } => {
             let scope = build_scope(monitors, desktops, apps);
-            cmd_run(&backend, &profile, scope, dry_run, args.json).await
+            cmd_run(backend, &profile, scope, dry_run, json).await
         }
-        WorkspaceCmd::Verify { profile } => cmd_verify(&backend, &profile, args.json).await,
-        WorkspaceCmd::ImportLegacy { dir } => cmd_import_legacy(&backend, dir, args.json).await,
+        WorkspaceCmd::Verify { profile } => cmd_verify(backend, &profile, json).await,
+        WorkspaceCmd::ImportLegacy { dir } => cmd_import_legacy(backend, dir, json).await,
+        // Routed in `run` before a backend is opened.
+        WorkspaceCmd::Pins(_)
+        | WorkspaceCmd::AutoProfile(_)
+        | WorkspaceCmd::Hotkeys(_)
+        | WorkspaceCmd::Backup(_) => EXIT_USAGE,
+    }
+}
+
+fn now_millis() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .unwrap_or(i64::MAX)
+}
+
+/// Print `data` as a JSON envelope, or as `human` text, and return the exit code.
+fn report<T: Serialize>(
+    json: bool,
+    result: Result<T, WorkspaceError>,
+    human: impl FnOnce(&T),
+) -> u8 {
+    match result {
+        Ok(value) => {
+            if json {
+                emit_ok(true, &value);
+            } else {
+                human(&value);
+            }
+            EXIT_OK
+        }
+        Err(e) => report_ws_error(json, &e),
+    }
+}
+
+async fn fetch_profile(backend: &Backend, id: Uuid) -> Result<WorkspaceProfile, WorkspaceError> {
+    match backend {
+        Backend::Agent(c) => c
+            .workspace_profile_get(context::current(), id)
+            .await
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .and_then(|r| r.map(|b| *b)),
+        Backend::Direct(m) => m
+            .store()
+            .load_profile(id)
+            .map_err(|e| WorkspaceError::NotFound(e.to_string())),
+    }
+}
+
+async fn save_profile(backend: &Backend, profile: &WorkspaceProfile) -> Result<(), WorkspaceError> {
+    match backend {
+        Backend::Agent(c) => c
+            .workspace_profile_save(context::current(), Box::new(profile.clone()))
+            .await
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .and_then(|r| r),
+        Backend::Direct(m) => m
+            .store()
+            .save_profile(profile)
+            .map_err(|e| WorkspaceError::Runtime(e.to_string())),
+    }
+}
+
+/// Resolve `query`, load the profile, apply `edit`, and save it.
+async fn update_profile(
+    backend: &Backend,
+    query: &str,
+    edit: impl FnOnce(&mut WorkspaceProfile) -> Result<(), WorkspaceError>,
+) -> Result<WorkspaceProfile, WorkspaceError> {
+    let id = resolve_profile_id(backend, query).await?;
+    let mut profile = fetch_profile(backend, id).await?;
+    edit(&mut profile)?;
+    save_profile(backend, &profile).await?;
+    Ok(profile)
+}
+
+async fn cmd_profile_rename(backend: &Backend, query: &str, new_name: &str, json: bool) -> u8 {
+    let result = match list_profiles(backend).await {
+        Ok(existing) => {
+            update_profile(backend, query, |p| {
+                ensure_unique_name(&existing, new_name, Some(p.id))?;
+                rename_profile(p, new_name, now_millis())
+            })
+            .await
+        }
+        Err(e) => Err(e),
     };
-    Ok(ExitCode::from(code))
+    report(json, result, |p| {
+        println!("Renamed profile {} to '{}'.", p.id, p.name);
+    })
+}
+
+async fn cmd_profile_copy(backend: &Backend, query: &str, name: Option<String>, json: bool) -> u8 {
+    let result = async {
+        let id = resolve_profile_id(backend, query).await?;
+        let source = fetch_profile(backend, id).await?;
+        let copy_name = name.unwrap_or_else(|| format!("{} copy", source.name));
+        let copy = copy_profile(&source, Uuid::new_v4(), &copy_name, now_millis())?;
+        ensure_unique_name(&list_profiles(backend).await?, &copy.name, None)?;
+        save_profile(backend, &copy).await?;
+        Ok::<_, WorkspaceError>(copy)
+    }
+    .await;
+    report(json, result, |p| {
+        println!("Copied to '{}' ({}).", p.name, p.id);
+    })
+}
+
+async fn cmd_profile_launch_order(
+    backend: &Backend,
+    query: &str,
+    edit: Option<LaunchEdit>,
+    json: bool,
+) -> u8 {
+    let result = match edit {
+        Some(edit) => update_profile(backend, query, |p| apply_launch_edit(p, &edit)).await,
+        None => match resolve_profile_id(backend, query).await {
+            Ok(id) => fetch_profile(backend, id).await,
+            Err(e) => Err(e),
+        },
+    };
+    report(json, result.map(|p| p.launch_plan), |plan| {
+        print_launch_plan(plan.as_ref());
+    })
+}
+
+fn print_launch_plan(plan: Option<&LaunchPlan>) {
+    use openlogi_workspaces_core::profile::LaunchMode;
+    let Some(plan) = plan else {
+        println!("No launch plan: missing apps launch in profile order.");
+        return;
+    };
+    let mode = match plan.mode {
+        LaunchMode::Sequential => "sequential",
+        LaunchMode::Parallel => "parallel",
+    };
+    println!("Mode: {mode}");
+    if plan.items.is_empty() {
+        println!("No apps listed; every missing app launches in profile order.");
+    }
+    for (index, item) in plan.items.iter().enumerate() {
+        println!(
+            "{:>2}. {}  {}  delay {:.1}s",
+            index + 1,
+            item.app.name,
+            if item.enabled { "enabled" } else { "disabled" },
+            item.delay_after_secs()
+        );
+    }
 }
 
 async fn open_backend(via: ViaMode) -> Result<Backend, (u8, String)> {
@@ -455,6 +671,25 @@ async fn cmd_profile(backend: &Backend, sub: ProfileCmd, json: bool) -> u8 {
         }
         ProfileCmd::Restore { id } => cmd_profile_restore(backend, id, json).await,
         ProfileCmd::Import { file } => cmd_profile_import(backend, &file, json).await,
+        ProfileCmd::Rename { profile, new_name } => {
+            cmd_profile_rename(backend, &profile, &new_name, json).await
+        }
+        ProfileCmd::Copy { profile, name } => cmd_profile_copy(backend, &profile, name, json).await,
+        ProfileCmd::LaunchOrder {
+            profile,
+            set_delay,
+            move_app,
+            enable,
+            disable,
+        } => match parse_launch_edit(
+            set_delay.as_deref(),
+            move_app.as_deref(),
+            enable.as_deref(),
+            disable.as_deref(),
+        ) {
+            Ok(edit) => cmd_profile_launch_order(backend, &profile, edit, json).await,
+            Err(e) => report_ws_error(json, &e),
+        },
     }
 }
 
@@ -623,16 +858,7 @@ async fn cmd_capture(
             .await
             .map_err(|e| WorkspaceError::Runtime(e.to_string()))
             .and_then(|r| r.map(|b| *b)),
-        Backend::Direct(m) => {
-            let now_ms = i64::try_from(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis(),
-            )
-            .unwrap_or(i64::MAX);
-            m.capture_profile(name, &selectors, now_ms)
-        }
+        Backend::Direct(m) => m.capture_profile(name, &selectors, now_millis()),
     };
     match res {
         Ok(p) => {

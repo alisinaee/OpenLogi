@@ -20,7 +20,7 @@ openlogi-assets = { path = "../openlogi-assets", version = "0.8.20" }
 openlogi-ipc = { path = "../openlogi-ipc", version = "0.8.20" }
 openlogi-workspaces-core = { workspace = true }
 openlogi-workspaces = { path = "../openlogi-workspaces" }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 atomic-write-file = { workspace = true }
 tarpc = { workspace = true }
 png = "0.17"
