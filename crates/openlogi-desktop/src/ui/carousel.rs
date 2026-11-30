@@ -30,7 +30,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, IconName, Sizable as _, Size,
-    button::Button,
+    button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
 
@@ -198,19 +198,15 @@ impl Carousel {
                 .items_center()
                 .px_4()
                 .when(multi, |this| {
-                    this.child(
-                        div()
-                            .debug_selector(|| "carousel-previous".into())
-                            .child(arrow(
-                                (id.clone(), "previous").into(),
-                                IconName::ChevronLeft,
-                                tr!("common.previous"),
-                                selected.saturating_sub(1),
-                                selected == 0,
-                                Size::Large,
-                                on_select.clone(),
-                            )),
-                    )
+                    this.child(arrow(
+                        (id.clone(), "previous").into(),
+                        IconName::ChevronLeft,
+                        tr!("common.previous"),
+                        selected.saturating_sub(1),
+                        selected == 0,
+                        Size::Large,
+                        on_select.clone(),
+                    ))
                 })
                 .child(
                     div()
@@ -221,19 +217,15 @@ impl Carousel {
                         .child(edge_fades(scroll_handle, 1..=len, surface)),
                 )
                 .when(multi, |this| {
-                    this.child(
-                        div()
-                            .debug_selector(|| "carousel-next".into())
-                            .child(arrow(
-                                (id.clone(), "next").into(),
-                                IconName::ChevronRight,
-                                tr!("common.next"),
-                                (selected + 1).min(len - 1),
-                                selected + 1 >= len,
-                                Size::Large,
-                                on_select.clone(),
-                            )),
-                    )
+                    this.child(arrow(
+                        (id.clone(), "next").into(),
+                        IconName::ChevronRight,
+                        tr!("common.next"),
+                        (selected + 1).min(len - 1),
+                        selected + 1 >= len,
+                        Size::Large,
+                        on_select.clone(),
+                    ))
                 });
 
             this.w_full().child(stage)
@@ -311,7 +303,7 @@ fn arrow(
         .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)
-        .outline()
+        .ghost()
         .with_size(size)
         .disabled(disabled)
         .when_some(on_select.filter(|_| !disabled), |this, handler| {

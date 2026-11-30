@@ -20,11 +20,11 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use core_graphics::display::CGDisplay;
 use objc2::AnyThread as _;
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
     NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep,
-    NSBitmapImageRepPropertyKey, NSRunningApplication, NSWorkspace,
+    NSBitmapImageRepPropertyKey, NSImage, NSRunningApplication, NSWorkspace,
 };
 use objc2_core_foundation::{CFArray, CFNumber, CFRetained, CFType};
 use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
@@ -43,6 +43,8 @@ use super::{API, Dictionary, SpaceState, dictionary, get, number};
 /// Space, minimised and off-screen ones included (the set yabai and Windows
 /// Manager use).
 const WINDOW_OPTIONS: u32 = 0x7;
+/// [`WINDOW_OPTIONS`] without the minimised windows.
+const SHOWN_WINDOW_OPTIONS: u32 = 0x2;
 /// The side, in points, the icon is rendered for; the overlay draws it
 /// smaller, at up to 3x.
 const ICON_POINTS: f64 = 64.0;
@@ -170,7 +172,7 @@ pub(crate) fn open_windows() -> (Vec<SwitcherWindow>, BTreeMap<String, String>) 
     };
     let mut apps: HashMap<c_int, Option<AppInfo>> = HashMap::new();
     let mut windows = Vec::new();
-    for window in catalog {
+    for window in without_leftovers(catalog) {
         let info = apps
             .entry(window.pid)
             .or_insert_with(|| app_for_pid(window.pid))
@@ -193,12 +195,94 @@ pub(crate) fn open_windows() -> (Vec<SwitcherWindow>, BTreeMap<String, String>) 
     };
     for info in apps.into_values().flatten() {
         let file = dir.join(icon_file_name(&info.id, Path::new(&info.bundle)));
-        let ready = file.exists() || render_icon(&info.bundle, &file);
+        let ready = ensure_icon(&info.bundle, &file, true);
         if let Some(path) = ready.then(|| file.to_str()).flatten() {
             icons.insert(info.id, path.to_owned());
         }
     }
     (windows, icons)
+}
+
+/// The windows that sit on some Space: with the minimised ones, and without.
+/// A window in neither is a leftover the window server keeps for a closed one.
+fn windows_on_spaces() -> Option<(HashSet<u32>, HashSet<u32>)> {
+    let copy = (*COPY_WINDOWS)?;
+    let api = API.as_ref()?;
+    // SAFETY: resolved read-only SPI with no arguments.
+    let connection = unsafe { (api.connection)() };
+    if connection == 0 {
+        return None;
+    }
+    let (mut all, mut shown) = (HashSet::new(), HashSet::new());
+    for space in api.all_spaces(connection) {
+        all.extend(space_windows_with(copy, connection, space, WINDOW_OPTIONS)?);
+        shown.extend(space_windows_with(
+            copy,
+            connection,
+            space,
+            SHOWN_WINDOW_OPTIONS,
+        )?);
+    }
+    (!all.is_empty()).then_some((all, shown))
+}
+
+/// How present a running app is on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppPresence {
+    /// It has an open window on some Space.
+    Open,
+    /// Every window is minimised, or the app is hidden.
+    Minimised,
+    /// It runs with no window.
+    Windowless,
+}
+
+/// Every ordinary running app and how present it is. Empty when the window
+/// server cannot say.
+pub(crate) fn app_presence() -> BTreeMap<String, AppPresence> {
+    let (Some((all, shown)), Some(catalog)) = (windows_on_spaces(), catalog()) else {
+        return BTreeMap::new();
+    };
+    let mut presence = BTreeMap::new();
+    for app in &NSWorkspace::sharedWorkspace().runningApplications() {
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+            continue;
+        }
+        let Some(id) = app.bundleIdentifier() else {
+            continue;
+        };
+        let pid = app.processIdentifier();
+        let mut own = catalog.iter().filter(|window| window.pid == pid);
+        let state = if own.clone().any(|window| shown.contains(&window.id)) && !app.isHidden() {
+            AppPresence::Open
+        } else if own.any(|window| all.contains(&window.id)) {
+            AppPresence::Minimised
+        } else {
+            AppPresence::Windowless
+        };
+        presence.insert(id.to_string(), state);
+    }
+    presence
+}
+
+/// `catalog` without leftovers of closed windows. An app with nothing but
+/// leftovers keeps one, so it is still listed and choosing it reopens it.
+fn without_leftovers(catalog: Vec<Window>) -> Vec<Window> {
+    let Some((all, _)) = windows_on_spaces() else {
+        return catalog;
+    };
+    let real: HashSet<c_int> = catalog
+        .iter()
+        .filter(|window| all.contains(&window.id))
+        .map(|window| window.pid)
+        .collect();
+    let mut kept = HashSet::new();
+    catalog
+        .into_iter()
+        .filter(|window| {
+            all.contains(&window.id) || (!real.contains(&window.pid) && kept.insert(window.pid))
+        })
+        .collect()
 }
 
 /// Every normal window of every Space, front-most first, from the window list
@@ -263,6 +347,16 @@ fn float(info: &Dictionary, key: &'static str) -> Option<f64> {
 
 /// The ids of the windows on `space`.
 fn space_windows(copy: CopyWindows, connection: c_int, space: u64) -> Option<HashSet<u32>> {
+    space_windows_with(copy, connection, space, WINDOW_OPTIONS)
+}
+
+/// The ids of the windows on `space` that `options` lists.
+fn space_windows_with(
+    copy: CopyWindows,
+    connection: c_int,
+    space: u64,
+    options: u32,
+) -> Option<HashSet<u32>> {
     let space = CFNumber::new_i64(i64::try_from(space).ok()?);
     let spaces = CFArray::from_retained_objects(&[space]);
     let (mut set_tags, mut clear_tags) = (0_u64, 0_u64);
@@ -274,7 +368,7 @@ fn space_windows(copy: CopyWindows, connection: c_int, space: u64) -> Option<Has
             connection,
             0,
             (&raw const *spaces).cast(),
-            WINDOW_OPTIONS,
+            options,
             &raw mut set_tags,
             &raw mut clear_tags,
         )
@@ -320,6 +414,13 @@ fn attach_icons(schema: &mut DesktopSchema, apps: &[(SchemaApp, String)], deadli
             }
         }
     }
+    for index in 0..apps.len() {
+        if let Ok(idx) = u16::try_from(index)
+            && !wanted.contains(&idx)
+        {
+            wanted.push(idx);
+        }
+    }
     let Ok(dir) = openlogi_core::paths::data_dir().map(|dir| dir.join("desktop-icons")) else {
         return;
     };
@@ -329,10 +430,13 @@ fn attach_icons(schema: &mut DesktopSchema, apps: &[(SchemaApp, String)], deadli
             continue;
         };
         let file = dir.join(icon_file_name(&app.id, Path::new(bundle)));
-        let ready = file.exists() || (Instant::now() < deadline && render_icon(bundle, &file));
+        let ready = ensure_icon(bundle, &file, Instant::now() < deadline);
         if !ready {
             later.push((bundle.clone(), file));
             continue;
+        }
+        if !file.with_extension("color.png").exists() {
+            later.push((bundle.clone(), file.clone()));
         }
         if let Some(app) = schema.apps.get_mut(usize::from(index)) {
             app.icon = file.to_str().map(str::to_owned);
@@ -387,7 +491,9 @@ fn render_in_background(jobs: Vec<(String, PathBuf)>) {
         .name("openlogi-icons".into())
         .spawn(move || {
             for (bundle, file) in jobs {
-                autoreleasepool(|_| render_icon(&bundle, &file));
+                autoreleasepool(|_| {
+                    let _ = ensure_icon(&bundle, &file, true);
+                });
                 PENDING
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -403,11 +509,38 @@ fn render_in_background(jobs: Vec<(String, PathBuf)>) {
     }
 }
 
-/// Render the icon of the app at `bundle` into `file`, atomically.
+/// Ensure both the display icon `file` and its original full-colour companion
+/// `<stem>.color.png` exist, rendering them when `allow_render` is true.
+fn ensure_icon(bundle: &str, file: &Path, allow_render: bool) -> bool {
+    let color_file = file.with_extension("color.png");
+    if !color_file.exists() && allow_render {
+        let _ = render_color_icon(bundle, &color_file);
+    }
+    file.exists() || (allow_render && render_icon(bundle, file))
+}
+
+/// Render the icon of the app at `bundle` into `file`, atomically, along with
+/// its full-colour original companion `<stem>.color.png`.
 fn render_icon(bundle: &str, file: &Path) -> bool {
+    let color_file = file.with_extension("color.png");
+    if !color_file.exists() {
+        let _ = render_color_icon(bundle, &color_file);
+    }
     let Some(png) = icon_png(bundle) else {
         return false;
     };
+    write_png_atomic(file, &png)
+}
+
+/// Render the original untinted icon resource inside `bundle` into `file`.
+fn render_color_icon(bundle: &str, file: &Path) -> bool {
+    let Some(png) = color_icon_png(bundle) else {
+        return false;
+    };
+    write_png_atomic(file, &png)
+}
+
+fn write_png_atomic(file: &Path, png: &[u8]) -> bool {
     let written = (|| {
         std::fs::create_dir_all(file.parent()?).ok()?;
         let temporary = file.with_extension("png.tmp");
@@ -417,9 +550,115 @@ fn render_icon(bundle: &str, file: &Path) -> bool {
     written.is_some()
 }
 
-/// The PNG of the icon `NSWorkspace` has for the app at `bundle`.
-fn icon_png(bundle: &str) -> Option<Vec<u8>> {
-    let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(bundle));
+/// Extract a `<string>` value following `<key>{key}</key>` in an XML `Info.plist`.
+fn plist_xml_string(xml: &str, key: &str) -> Option<String> {
+    let needle = format!("<key>{key}</key>");
+    let after_key = xml.split(&needle).nth(1)?;
+    let after_open = after_key.split("<string>").nth(1)?;
+    let value = after_open.split("</string>").next()?.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Locate the app's original full-colour `.icns` (or iOS wrapper `AppIcon*.png`)
+/// inside `bundle` so colour extraction sees the true brand colours even when
+/// macOS `NSWorkspace::iconForFile` renders a monochrome Clear/Dark icon.
+fn find_original_icon_file(bundle: &Path) -> Option<PathBuf> {
+    let res = bundle.join("Contents/Resources");
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(xml) = std::fs::read_to_string(bundle.join("Contents/Info.plist")) {
+        for key in ["CFBundleIconFile", "CFBundleIconName"] {
+            if let Some(val) = plist_xml_string(&xml, key) {
+                candidates.push(val);
+            }
+        }
+    }
+    if let Some(stem) = bundle.file_stem().and_then(|s| s.to_str()) {
+        candidates.push(stem.to_owned());
+        candidates.push(stem.replace(' ', ""));
+        if let Some(last) = stem.split_whitespace().last() {
+            candidates.push(last.to_owned());
+        }
+    }
+    for fallback in ["AppIcon", "icon", "app", "electron", "Code"] {
+        candidates.push(fallback.to_owned());
+    }
+    for candidate in &candidates {
+        let file_name = if Path::new(candidate)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("icns"))
+        {
+            candidate.clone()
+        } else {
+            format!("{candidate}.icns")
+        };
+        let direct = res.join(&file_name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        if let Ok(entries) = std::fs::read_dir(&res) {
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&file_name))
+                {
+                    return Some(entry.path());
+                }
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(&res) {
+        let mut icns: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("icns"))
+                    && !p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.to_ascii_lowercase().contains("doc"))
+            })
+            .collect();
+        icns.sort();
+        if let Some(first) = icns.into_iter().next() {
+            return Some(first);
+        }
+    }
+    if let Ok(wrappers) = std::fs::read_dir(bundle.join("Wrapper")) {
+        for wrapper in wrappers.flatten() {
+            let wpath = wrapper.path();
+            if wpath
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+                && let Ok(files) = std::fs::read_dir(&wpath)
+            {
+                let mut pngs: Vec<PathBuf> = files
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                            n.starts_with("AppIcon")
+                                && Path::new(n)
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+                        })
+                    })
+                    .collect();
+                pngs.sort();
+                if let Some(best) = pngs.pop() {
+                    return Some(best);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Render an `NSImage` at [`ICON_POINTS`] into PNG bytes.
+fn image_to_png(image: &NSImage) -> Option<Vec<u8>> {
     let mut rect = NSRect::new(
         NSPoint::new(0.0, 0.0),
         NSSize::new(ICON_POINTS, ICON_POINTS),
@@ -436,36 +675,69 @@ fn icon_png(bundle: &str) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 
+/// The PNG of the app's original full-colour icon resource inside `bundle`.
+fn color_icon_png(bundle: &str) -> Option<Vec<u8>> {
+    let path = find_original_icon_file(Path::new(bundle))?;
+    let path_str = path.to_str()?;
+    let image: Retained<NSImage> =
+        NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(path_str))?;
+    image_to_png(&image)
+}
+
+/// The PNG of the icon `NSWorkspace` has for the app at `bundle`.
+fn icon_png(bundle: &str) -> Option<Vec<u8>> {
+    let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(bundle));
+    image_to_png(&image)
+}
+
 /// How long the installed-app catalog is reused before it is read again.
 const CATALOG_TTL: Duration = Duration::from_secs(30);
 
 /// Installed apps' bundle identifiers and bundle paths, read again after
 /// [`CATALOG_TTL`]. Holding it keeps the switcher designer's two-second poll
 /// from re-walking the application folders every time.
-static CATALOG: Mutex<Option<(Instant, HashMap<String, PathBuf>)>> = Mutex::new(None);
+/// Each installed app's name and path by id, and when it was read.
+type Catalog = (Instant, HashMap<String, (String, PathBuf)>);
 
-/// The bundle path of every installed app, keyed by its bundle identifier.
-fn installed_bundles() -> HashMap<String, PathBuf> {
+static CATALOG: Mutex<Option<Catalog>> = Mutex::new(None);
+
+/// The name and bundle path of every installed app, keyed by its bundle identifier.
+fn installed_bundles() -> HashMap<String, (String, PathBuf)> {
     let mut cache = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((read, bundles)) = cache.as_ref()
         && read.elapsed() < CATALOG_TTL
     {
         return bundles.clone();
     }
-    let bundles: HashMap<String, PathBuf> = appcatalog::applications()
+    let mut bundles: HashMap<String, (String, PathBuf)> = appcatalog::applications()
         .unwrap_or_default()
         .into_iter()
         .flat_map(|app| {
-            let bundle = app.registration.clone();
+            let installed = (app.name.clone(), app.registration.clone());
             app.identities
                 .into_iter()
                 .filter(|identity| identity.kind() == appcatalog::IdentityKind::MacBundleIdentifier)
-                .map(move |identity| (identity.value().to_owned(), bundle.clone()))
+                .map(move |identity| (identity.value().to_owned(), installed.clone()))
                 .collect::<Vec<_>>()
         })
         .collect();
+    // OpenLogi itself may run from outside the application folders.
+    if let Some(own) = std::env::current_exe()
+        .ok()
+        .and_then(|executable| openlogi_core::brand::own_app(&executable))
+    {
+        bundles.insert(own.id, (own.name, own.bundle));
+    }
     *cache = Some((Instant::now(), bundles.clone()));
     bundles
+}
+
+/// The name of each installed app in `ids`, keyed by app id.
+pub(crate) fn app_names(ids: &[String]) -> BTreeMap<String, String> {
+    let bundles = installed_bundles();
+    ids.iter()
+        .filter_map(|id| Some((id.clone(), bundles.get(id)?.0.clone())))
+        .collect()
 }
 
 /// The icon file of each installed app in `ids`, keyed by app id. An icon that
@@ -479,12 +751,11 @@ pub(crate) fn app_icons(ids: &[String]) -> BTreeMap<String, String> {
     let bundles = installed_bundles();
     let deadline = Instant::now() + Duration::from_millis(400);
     for id in ids {
-        let Some(bundle) = bundles.get(id) else {
+        let Some((_, bundle)) = bundles.get(id) else {
             continue;
         };
         let file = dir.join(icon_file_name(id, bundle));
-        let ready = file.exists()
-            || (Instant::now() < deadline && render_icon(&bundle.to_string_lossy(), &file));
+        let ready = ensure_icon(&bundle.to_string_lossy(), &file, Instant::now() < deadline);
         if ready && let Some(path) = file.to_str() {
             icons.insert(id.clone(), path.to_owned());
         }

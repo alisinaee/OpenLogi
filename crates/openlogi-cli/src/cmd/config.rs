@@ -22,7 +22,6 @@ use crate::agent;
 
 mod bindings;
 mod doc;
-mod generic;
 mod schema;
 
 use doc::Session;
@@ -88,16 +87,6 @@ pub enum ConfigCommand {
     /// Read or change button bindings.
     #[command(subcommand)]
     Bindings(bindings::BindingsCommand),
-    /// Turn the generic-mouse bindings (mice OpenLogi does not identify) on or
-    /// off, or show their state.
-    #[command(subcommand)]
-    Generic(generic::GenericCommand),
-    /// Bind or clear the generic-mouse left + right chord.
-    #[command(subcommand)]
-    Chord(generic::ChordCommand),
-    /// List, bind or clear keyboard triggers.
-    #[command(subcommand)]
-    Keyboard(generic::KeyboardCommand),
     /// List every settable key with its type, range, default and description.
     Schema {
         /// Emit a JSON envelope instead of text.
@@ -339,9 +328,6 @@ pub(crate) fn execute(command: ConfigCommand, path: &Path) -> Result<Applied, Ap
         }
         ConfigCommand::Unset { key, device } => unset(&mut session, &key, device.as_deref()),
         ConfigCommand::Bindings(command) => bindings::run(&mut session, command),
-        ConfigCommand::Generic(command) => generic::run_generic(&mut session, &command),
-        ConfigCommand::Chord(command) => generic::run_chord(&mut session, command),
-        ConfigCommand::Keyboard(command) => generic::run_keyboard(&mut session, command),
         ConfigCommand::Schema { .. } => Ok(Applied::read(
             schema::document().as_object().cloned().unwrap_or_default(),
         )),

@@ -118,7 +118,7 @@ pub struct FlowView {
 }
 
 impl FlowView {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let state_obs = cx.subscribe_in(
@@ -215,12 +215,9 @@ impl Render for FlowView {
 /// another computer.
 fn toolbar(model: &FlowModel, pal: Palette, cx: &Context<FlowView>) -> impl IntoElement {
     h_flex()
-        .debug_selector(|| "flow-toolbar".into())
         .flex_none()
-        .flex_wrap()
-        .min_h(px(52.))
+        .h(px(52.))
         .px_4()
-        .py_2()
         .gap_4()
         .items_center()
         .border_b_1()
@@ -265,7 +262,6 @@ fn toolbar(model: &FlowModel, pal: Palette, cx: &Context<FlowView>) -> impl Into
 fn footer(model: &FlowModel, pal: Palette) -> impl IntoElement {
     let require_modifier = model.config.require_modifier;
     v_flex()
-        .debug_selector(|| "flow-footer".into())
         .flex_none()
         .px_4()
         .py_3()

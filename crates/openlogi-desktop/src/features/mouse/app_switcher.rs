@@ -6,7 +6,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{App, Context, IntoElement, ParentElement as _, Styled as _, Window};
+use gpui::{
+    App, Context, IntoElement, ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _,
+};
 use gpui_component::{
     Selectable as _,
     button::{Button, ButtonGroup},
@@ -20,9 +22,10 @@ use super::inspector::{hold_range, hold_seconds};
 use super::view::MouseModelView;
 use crate::state::AppState;
 use crate::ui::commit_slider::{CommitSlider, SliderRange};
-use crate::ui::theme::SelectableStyle as _;
+use crate::ui::components::control_button;
 use crate::ui::number_entry::NumberEntry;
 use crate::ui::slider_row::{SliderRow, slider_with_entry};
+use crate::ui::theme::SelectableStyle as _;
 
 /// The step slider's range, in raw mouse counts. The ends are the config's
 /// own bounds ([`StepPx`]).
@@ -133,35 +136,49 @@ impl AppSwitcherControls {
         self.hold_entry.sync(hold_ms(params), window, cx);
     }
 
-    /// The editable step and hold time of the selected app switcher button.
+    /// The editable interaction mode, and step/hold time when `Move` is selected.
     pub(super) fn panel(
         &self,
         params: AppSwitcherParams,
         hold_slider: &CommitSlider<u16>,
         cx: &App,
     ) -> impl IntoElement {
-        let step = self.step_slider.shown(params.step().get());
-        let hold = hold_slider.shown(hold_ms(params));
         v_flex()
             .gap_3()
-            .child(interaction_row(params.interaction(), self.button.clone(), cx))
-            .child(
-                SliderRow::new(
-                    tr!("actions.step_distance"),
-                    slider_with_entry(self.step_slider.slider(), self.step_entry.input()),
+            .child(interaction_row(
+                params.interaction(),
+                self.button.clone(),
+                cx,
+            ))
+            .when(params.interaction() == SwitcherInteraction::Move, |col| {
+                let step = self.step_slider.shown(params.step().get());
+                let hold = hold_slider.shown(hold_ms(params));
+                col.child(
+                    SliderRow::new(
+                        tr!("actions.step_distance"),
+                        slider_with_entry(self.step_slider.slider(), self.step_entry.input()),
+                    )
+                    .value(format!("{step}"), [format!("{}", StepPx::MAX)])
+                    .description(tr!("actions.step_distance_description")),
                 )
-                .value(format!("{step}"), [format!("{}", StepPx::MAX)])
-                .description(tr!("actions.step_distance_description")),
-            )
-            .child(
-                SliderRow::new(
-                    tr!("actions.hold_time"),
-                    slider_with_entry(hold_slider.slider(), self.hold_entry.input()),
+                .child(
+                    SliderRow::new(
+                        tr!("actions.hold_time"),
+                        slider_with_entry(hold_slider.slider(), self.hold_entry.input()),
+                    )
+                    .value(
+                        format!("{} s", hold_seconds(hold)),
+                        [format!("{} s", hold_seconds(HoldThreshold::MAX_MS))],
+                    ),
                 )
-                .value(
-                    format!("{} s", hold_seconds(hold)),
-                    [format!("{} s", hold_seconds(HoldThreshold::MAX_MS))],
-                ),
+            })
+            .child(
+                control_button("inspector-open-switcher-designer")
+                    .w_full()
+                    .label(tr!("switcher_designer.open"))
+                    .on_click(|_, _, cx| {
+                        crate::windows::switcher_designer::open(cx);
+                    }),
             )
     }
 }

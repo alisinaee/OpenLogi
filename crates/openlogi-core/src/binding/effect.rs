@@ -190,6 +190,8 @@ pub enum NativeAction {
     ShowDesktop,
     /// Open the application launcher.
     LaunchpadShow,
+    /// Open the system search (macOS Spotlight).
+    Spotlight,
     /// Lock the screen.
     LockScreen,
     /// Capture a full-screen screenshot.
@@ -254,6 +256,7 @@ impl Action {
             Action::NextDesktop => Effect::Native(NativeAction::NextDesktop),
             Action::ShowDesktop => Effect::Native(NativeAction::ShowDesktop),
             Action::LaunchpadShow => Effect::Native(NativeAction::LaunchpadShow),
+            Action::OpenSpotlight => Effect::Native(NativeAction::Spotlight),
 
             Action::LockScreen => Effect::Native(NativeAction::LockScreen),
             Action::Screenshot => Effect::Native(NativeAction::Screenshot),
@@ -279,9 +282,19 @@ impl Action {
             | Action::ToggleSmartShift
             | Action::TogglePrecisionMode
             | Action::ShowActionsRing
+            | Action::ClipboardHistory
             | Action::PreviousKeypadPage
             | Action::NextKeypadPage
-            | Action::OpenApplication(_) => Effect::AgentSide,
+            | Action::OpenApplication(_)
+            | Action::RunWorkspaceProfile(_)
+            | Action::CaptureWorkspace
+            | Action::SnapWindowToZone { .. }
+            | Action::CycleWindowSize(_)
+            | Action::MoveWindowToDisplay(_)
+            | Action::SwitchVirtualWorkspace(_)
+            | Action::NextVirtualWorkspace
+            | Action::PrevVirtualWorkspace
+            | Action::MoveWindowToVirtualWorkspace(_) => Effect::AgentSide,
 
             Action::ScrollUp => Effect::Scroll { dx: 0, dy: 1 },
             Action::ScrollDown => Effect::Scroll { dx: 0, dy: -1 },

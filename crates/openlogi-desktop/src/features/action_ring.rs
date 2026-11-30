@@ -142,19 +142,15 @@ impl Render for ActionRingPanel {
                     .justify_center()
                     .gap_4()
                     .child(ring_preview(&layout, self.selected_slot, &view, pal))
-                    .child(
-                        div()
-                            .h(px(library_height(window)))
-                            .child(action_library(
-                                self.selected_slot,
-                                layout.slots.get(&self.selected_slot),
-                                &application_input,
-                                &shortcut_input,
-                                &power_user,
-                                &self.library_scroll,
-                                pal,
-                            )),
-                    ),
+                    .child(action_library(
+                        self.selected_slot,
+                        layout.slots.get(&self.selected_slot),
+                        &application_input,
+                        &shortcut_input,
+                        &power_user,
+                        &self.library_scroll,
+                        pal,
+                    )),
             )
             .child(toggle_row(
                 "ring-enabled-row",
@@ -225,19 +221,6 @@ fn current_device_supports_haptics(cx: &Context<ActionRingPanel>) -> bool {
 }
 
 const PREVIEW_SIZE: f32 = 320.0;
-/// Height of the slot editor card that the window leaves for the page: the window
-/// minus the title, the description and the toggle rows below the panel.
-const LIBRARY_CHROME_H: f32 = 300.0;
-/// The slot editor card is never shorter than this, so its rows scroll rather than
-/// squeeze, and never taller than this, so the page stays scannable.
-const LIBRARY_MIN_H: f32 = 420.0;
-const LIBRARY_MAX_H: f32 = 760.0;
-
-/// The slot editor card's height in a window `window` tall (V9, V33).
-fn library_height(window: &Window) -> f32 {
-    (f32::from(window.viewport_size().height) - LIBRARY_CHROME_H)
-        .clamp(LIBRARY_MIN_H, LIBRARY_MAX_H)
-}
 const PREVIEW_RADIUS: f32 = 106.0;
 const PREVIEW_SLOT_SIZE: f32 = 50.0;
 

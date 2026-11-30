@@ -1,0 +1,201 @@
+//! macOS native backend for [`crate::platform::WorkspacePlatform`].
+//!
+//! All private SkyLight and ApplicationServices symbols are resolved through
+//! [`openlogi_inject::macos_platform`] so the workspace shares a single `dlopen`
+//! handle and `_AXUIElementGetWindow` resolver. Window titles are read
+//! exclusively through `AXUIElement` — `kCGWindowName` is never accessed.
+
+pub mod app_launcher;
+pub mod ax;
+pub mod displays;
+pub mod skylight;
+pub mod stage_manager;
+
+use std::collections::{BTreeMap, HashMap};
+
+use openlogi_workspaces_core::model::{
+    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect,
+};
+use openlogi_workspaces_core::restore::LiveWindow;
+use openlogi_workspaces_core::wire::SkyLightHealth;
+
+use crate::platform::{PlatformError, StepActionOutcome, WorkspacePlatform};
+
+/// Production macOS implementation of [`WorkspacePlatform`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MacOsWorkspacePlatform;
+
+impl WorkspacePlatform for MacOsWorkspacePlatform {
+    fn accessibility_granted(&self) -> bool {
+        ax::accessibility_granted()
+    }
+
+    fn skylight_health(&self) -> SkyLightHealth {
+        skylight::probe_health()
+    }
+
+    fn live_stage_manager(&self) -> Option<bool> {
+        stage_manager::is_enabled()
+    }
+
+    fn live_displays(&self) -> Result<Vec<DisplayIdentity>, PlatformError> {
+        displays::live_displays()
+    }
+
+    fn display_spaces(&self) -> Result<Vec<DisplaySpaces>, PlatformError> {
+        skylight::read_display_spaces()
+    }
+
+    fn window_catalog(&self) -> Result<Vec<CatalogWindow>, PlatformError> {
+        skylight::window_catalog()
+    }
+
+    fn live_windows(&self) -> Result<Vec<LiveWindow>, PlatformError> {
+        if !ax::accessibility_granted() {
+            return Err(PlatformError::PermissionDenied);
+        }
+        let catalog = skylight::window_catalog()?;
+        let window_ids: Vec<u32> = catalog.iter().map(|w| w.window_id).collect();
+        let spaces_by_wid: HashMap<u32, Vec<u64>> = skylight::spaces_for_windows(&window_ids);
+        let displays = displays::live_displays().unwrap_or_default();
+
+        // Group catalog windows by PID so each app is scanned once via AX.
+        let mut by_pid: BTreeMap<i32, Vec<&CatalogWindow>> = BTreeMap::new();
+        for w in &catalog {
+            by_pid.entry(w.pid).or_default().push(w);
+        }
+
+        let mut out = Vec::new();
+        for (pid, cat_wins) in by_pid {
+            // Only capture regular user-facing apps (matches Windows Manager's WorkspaceScanner).
+            if !app_launcher::is_regular_app(pid) {
+                continue;
+            }
+            let Some(app_ref) = app_launcher::app_ref_for_pid(pid) else {
+                continue;
+            };
+            if is_excluded_system_app(&app_ref) {
+                continue;
+            }
+            let ax_wins = ax::scan_app_windows(pid);
+            let ax_by_wid: HashMap<u32, ax::AxWindowInfo> = ax_wins
+                .into_iter()
+                .filter_map(|info| info.window_id.map(|wid| (wid, info)))
+                .collect();
+
+            let mut idx_in_app = 0u32;
+            for cw in cat_wins {
+                let ax_info = ax_by_wid.get(&cw.window_id);
+                let is_minimized = ax_info.is_some_and(|i| i.is_minimized);
+                let frame = ax_info.and_then(|i| i.frame).unwrap_or(cw.frame);
+                let space_ids = spaces_by_wid
+                    .get(&cw.window_id)
+                    .cloned()
+                    .unwrap_or_default();
+
+                // Drop tiny helper/overlay windows (< 100pt on either axis) and off-Space
+                // phantom windows that are not minimized.
+                if frame.width.min(frame.height) < 100.0 {
+                    continue;
+                }
+                if space_ids.is_empty() && !is_minimized {
+                    continue;
+                }
+                // Drop non-standard AX subroles (sheets, popovers, tooltips) when AX reports them.
+                if let Some(info) = ax_info
+                    && let Some(subrole) = info.subrole.as_deref()
+                    && subrole != "AXStandardWindow"
+                {
+                    continue;
+                }
+
+                let display_uuid = Some(displays::display_uuid_for_frame(&displays, frame));
+                let title = ax_info.map(|i| i.title.clone()).filter(|t| !t.is_empty());
+                out.push(LiveWindow {
+                    window_id: cw.window_id,
+                    pid,
+                    app: app_ref.clone(),
+                    title,
+                    document_path: ax_info.and_then(|i| i.document_path.clone()),
+                    index_in_app: idx_in_app,
+                    frame,
+                    space_ids,
+                    display_uuid,
+                    is_minimized,
+                    is_full_screen: ax_info.is_some_and(|i| i.is_full_screen),
+                });
+                idx_in_app += 1;
+            }
+        }
+        Ok(out)
+    }
+
+    fn launch_app(&self, app: &AppRef, min_windows: u32) -> StepActionOutcome {
+        app_launcher::launch_app(app, min_windows)
+    }
+
+    fn hide_app(&self, app: &AppRef) -> StepActionOutcome {
+        app_launcher::hide_app(app)
+    }
+
+    fn quit_app(&self, app: &AppRef) -> StepActionOutcome {
+        app_launcher::quit_app(app)
+    }
+
+    fn move_window_to_space(&self, window_id: u32, target_space_id: u64) -> StepActionOutcome {
+        skylight::move_window_to_space(window_id, target_space_id)
+    }
+
+    fn place_window(
+        &self,
+        pid: i32,
+        window_id: u32,
+        target_frame: Rect,
+        unminimize: bool,
+    ) -> StepActionOutcome {
+        ax::place_window(pid, window_id, target_frame, unminimize)
+    }
+
+    fn set_full_screen(&self, pid: i32, window_id: u32, full_screen: bool) -> StepActionOutcome {
+        ax::set_full_screen(pid, window_id, full_screen)
+    }
+
+    fn raise_window(&self, pid: i32, window_id: u32) -> StepActionOutcome {
+        ax::raise_window(pid, window_id)
+    }
+
+    fn read_window_frame(&self, pid: i32, window_id: u32) -> Option<Rect> {
+        ax::read_window_frame(pid, window_id)
+    }
+}
+
+fn is_excluded_system_app(app: &AppRef) -> bool {
+    let lower_name = app.name.to_ascii_lowercase();
+    if matches!(
+        lower_name.as_str(),
+        "dock"
+            | "window server"
+            | "control center"
+            | "systemuiserver"
+            | "notification center"
+            | "windowmanager"
+            | "openlogi"
+            | "openlogi dev"
+            | "openlogi-desktop"
+    ) {
+        return true;
+    }
+    app.bundle_id.as_deref().is_some_and(|bid| {
+        let lower = bid.to_ascii_lowercase();
+        lower.starts_with("org.openlogi.")
+            || matches!(
+                lower.as_str(),
+                "com.apple.dock"
+                    | "com.apple.controlcenter"
+                    | "com.apple.systemuiserver"
+                    | "com.apple.notificationcenterui"
+                    | "com.apple.windowmanager"
+                    | "dev.windowsmanager.windowsmanager"
+            )
+    })
+}

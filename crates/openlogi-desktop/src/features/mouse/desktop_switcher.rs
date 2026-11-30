@@ -1,7 +1,7 @@
 //! The desktop switcher controls, shown in the thumb wheel inspector while the
 //! wheel is bound to Previous / Next Desktop.
 
-use gpui::{App, InteractiveElement as _, IntoElement, ParentElement, Styled, div};
+use gpui::{App, IntoElement, ParentElement, Styled, div};
 use gpui_component::{
     Disableable as _, Selectable as _,
     radio::{Radio, RadioGroup},
@@ -13,9 +13,28 @@ use crate::state::AppState;
 use crate::ui::components::{Toggle, toggle_row};
 use crate::ui::theme::{Palette, Typography as _};
 
+/// [`desktop_switcher_settings`] as a titled block for the inspector.
+pub(crate) fn desktop_switcher_panel(pal: Palette, cx: &App) -> impl IntoElement {
+    v_flex()
+        .w_full()
+        .p_3()
+        .gap_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(pal.border)
+        .bg(pal.panel)
+        .child(
+            div()
+                .text_body()
+                .text_color(pal.text_primary)
+                .child(tr!("app.desktop_switcher_card_title")),
+        )
+        .child(desktop_switcher_settings(pal, cx))
+}
+
 /// The overlay that Previous and Next Desktop show: whether it is shown, its
 /// apps, whether the desktop switch animates, and its size.
-pub(crate) fn desktop_switcher_panel(pal: Palette, cx: &App) -> impl IntoElement {
+pub(crate) fn desktop_switcher_settings(pal: Palette, cx: &App) -> impl IntoElement {
     let app: AppSettings = AppState::try_read(cx)
         .map(|state| state.app_settings().clone())
         .unwrap_or_default();
@@ -52,18 +71,8 @@ pub(crate) fn desktop_switcher_panel(pal: Palette, cx: &App) -> impl IntoElement
         });
     v_flex()
         .w_full()
-        .p_3()
-        .gap_3()
-        .rounded_lg()
-        .border_1()
-        .border_color(pal.border)
-        .bg(pal.panel)
-        .child(
-            div()
-                .text_body()
-                .text_color(pal.text_primary)
-                .child(tr!("app.desktop_switcher_card_title")),
-        )
+        .min_w_0()
+        .gap_4()
         .child(toggle_row(
             "mouse-desktop-switcher-shown-row",
             pal,
@@ -108,6 +117,6 @@ pub(crate) fn desktop_switcher_panel(pal: Palette, cx: &App) -> impl IntoElement
                         .text_color(pal.text_muted)
                         .child(tr!("app.desktop_switcher_size_description")),
                 )
-                .child(div().debug_selector(|| "mouse-desktop-switcher-sizes".into()).child(sizes)),
+                .child(sizes),
         )
 }

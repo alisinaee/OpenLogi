@@ -1,0 +1,15 @@
+# Owner: openlogi-inject::macos_platform (app_services.rs / ax.rs)
+# Prevents duplicate SkyLight dlopen handles or _AXUIElementGetWindow lookups across the workspace.
+id: macos-single-skylight-ax
+language: rust
+severity: error
+message: Use openlogi_inject::macos_platform::{sky_light_symbol, ax_window_id} instead of duplicating SkyLight dlopen or _AXUIElementGetWindow lookups.
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/openlogi-inject/src/inject/macos/app_services.rs
+  - crates/openlogi-inject/src/inject/macos/ax.rs
+rule:
+  any:
+    - pattern: c"_AXUIElementGetWindow"
+    - pattern: c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"

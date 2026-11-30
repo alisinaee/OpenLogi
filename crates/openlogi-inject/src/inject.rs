@@ -19,9 +19,9 @@ use openlogi_core::binding::{Script, WorkflowStep};
 use openlogi_core::scroll::ScrollDelta;
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{VirtualKeyboard, is_virtual_keyboard_product};
+pub use macos::{VirtualKeyboard, is_virtual_keyboard_product, macos_virtual_keycode};
 
 #[cfg(any(target_os = "macos", test))]
 mod space_switch;
@@ -534,6 +534,31 @@ pub fn open_windows() -> (
     }
 }
 
+/// Every ordinary running app's status on screen, without which one is in
+/// front. Empty off macOS.
+#[must_use]
+pub fn app_statuses() -> BTreeMap<String, openlogi_core::switcher_layout::AppStatus> {
+    cfg_select! {
+        target_os = "macos" => {
+            use openlogi_core::switcher_layout::AppStatus;
+            macos::app_presence()
+                .into_iter()
+                .map(|(id, presence)| {
+                    let status = match presence {
+                        macos::AppPresence::Open => AppStatus::Open,
+                        macos::AppPresence::Minimised => AppStatus::Minimized,
+                        macos::AppPresence::Windowless => AppStatus::Windowless,
+                    };
+                    (id, status)
+                })
+                .collect()
+        }
+        _ => {
+            BTreeMap::new()
+        }
+    }
+}
+
 /// The unread count the Dock shows on each app, keyed by the Dock item's
 /// title (the app's display name). Only macOS has a Dock to read; elsewhere
 /// the map is empty.
@@ -544,6 +569,21 @@ pub fn dock_badges() -> BTreeMap<String, String> {
             macos::dock_badges()
         }
         _ => {
+            BTreeMap::new()
+        }
+    }
+}
+
+/// The name of each installed app in `ids`, keyed by app id. Apps that are not
+/// installed are left out. Only macOS reads them; elsewhere the map is empty.
+#[must_use]
+pub fn app_names(ids: &[String]) -> BTreeMap<String, String> {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::app_names(ids)
+        }
+        _ => {
+            let _ = ids;
             BTreeMap::new()
         }
     }

@@ -129,19 +129,15 @@ fn launch_agent(path: &std::path::Path) -> std::io::Result<()> {
 enum Kickstart {
     /// launchd took the start request.
     Started,
-    /// launchd has no job under that label — the registration record
-    /// `SMAppService` reads outlived the job itself, so only re-registering
-    /// can produce something startable again.
+    /// launchd has no startable job under that label — either the job is gone
+    /// (the registration record `SMAppService` reads outlived it) or launchd
+    /// keeps it but cannot spawn it (a stale launch constraint after a
+    /// rebuild). Only re-registering rebuilds either, so both take that path.
     NoSuchJob,
     /// Nothing to kickstart (not registered, or the user switched it off in
     /// Login Items), or launchctl itself failed.
     Unavailable,
 }
-
-/// `launchctl`'s exit status for "Could not find service": the label is not in
-/// the domain at all, as opposed to a job that exists and refused to start.
-#[cfg(target_os = "macos")]
-const LAUNCHCTL_SERVICE_NOT_FOUND: i32 = 113;
 
 /// `launchctl kickstart` the agent's registered launchd service. Anything but
 /// [`Kickstart::Started`] lets the caller converge the registration before
@@ -153,10 +149,19 @@ fn kickstart_registered_agent() -> Kickstart {
     if registration::status() != registration::ServiceStatus::Enabled {
         return Kickstart::Unavailable;
     }
-    let Some(target) = registration::launchd_target() else {
+    let Some(target) = registration::agent_launchd_target() else {
         return Kickstart::Unavailable;
     };
-    match registration::run_launchctl(&["kickstart", target.as_str()]) {
+    // `kickstart` exits 0 even when launchd then fails to spawn the job, so
+    // check the one fact that says so before trusting it.
+    if registration::launchd_job_rejected() {
+        return Kickstart::NoSuchJob;
+    }
+    match std::process::Command::new("/bin/launchctl")
+        .arg("kickstart")
+        .arg(&target)
+        .output()
+    {
         Ok(out) if out.status.success() => {
             info!(%target, "agent not running — kickstarted the registered service");
             Kickstart::Started
@@ -182,7 +187,7 @@ fn kickstart_registered_agent() -> Kickstart {
 /// warrants rebuilding the registration.
 #[cfg(target_os = "macos")]
 fn failed_kickstart(code: Option<i32>) -> Kickstart {
-    if code == Some(LAUNCHCTL_SERVICE_NOT_FOUND) {
+    if code == Some(crate::platform::registration::LAUNCHCTL_SERVICE_NOT_FOUND) {
         Kickstart::NoSuchJob
     } else {
         Kickstart::Unavailable
@@ -192,7 +197,7 @@ fn failed_kickstart(code: Option<i32>) -> Kickstart {
 /// Resolve the agent executable relative to the running GUI: a sibling in the
 /// cargo target dir (dev, and the flat Windows install layout), else the
 /// embedded `OpenLogi Agent.app` login-item helper (packaged macOS build).
-fn agent_binary_path() -> Option<PathBuf> {
+pub(crate) fn agent_binary_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     // EXE_SUFFIX, or the Windows lookup misses `openlogi-agent.exe` and the
@@ -234,7 +239,9 @@ mod tests {
         // job that exists and did not start — re-registering would restart a
         // working service for nothing.
         assert_eq!(
-            failed_kickstart(Some(LAUNCHCTL_SERVICE_NOT_FOUND)),
+            failed_kickstart(Some(
+                crate::platform::registration::LAUNCHCTL_SERVICE_NOT_FOUND
+            )),
             Kickstart::NoSuchJob
         );
         assert_eq!(failed_kickstart(Some(1)), Kickstart::Unavailable);

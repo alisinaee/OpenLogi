@@ -38,20 +38,6 @@ fn an_edit_that_changes_nothing_adds_no_step() {
 }
 
 #[test]
-fn a_tile_drags_only_after_the_hold_and_the_travel() {
-    use std::time::Duration;
-    // Click: released before the hold, however far it moved.
-    assert!(!super::drag_has_started(Duration::from_millis(40), 80.0, 0.0));
-    // Held long enough but still: no drag.
-    assert!(!super::drag_has_started(Duration::from_millis(400), 2.0, 1.0));
-    // Quick flick under the hold: no drag.
-    assert!(!super::drag_has_started(Duration::from_millis(149), 30.0, 30.0));
-    // Hold, then travel past the slop: a drag, on either axis.
-    assert!(super::drag_has_started(Duration::from_millis(150), 0.0, 6.0));
-    assert!(super::drag_has_started(Duration::from_millis(300), -6.5, 0.0));
-}
-
-#[test]
 fn undo_then_redo_restores_the_edit() {
     let mut model = model();
     model.apply(|layout| layout.set_columns(12)).expect("fits");
@@ -424,17 +410,30 @@ fn loading_pages_then_undo_restores_the_previous_pages() {
 }
 
 mod render {
-    use gpui::{AppContext as _, TestAppContext};
+    use std::time::{Duration, Instant};
+
+    use gpui::{
+        AppContext as _, Bounds, MouseButton, Pixels, Size, TestAppContext, VisualTestContext, px,
+    };
     use gpui_component::{Theme, ThemeMode};
     use openlogi_core::config::Config;
+    use openlogi_core::switcher_layout::{
+        Appearance, CellSize, FullScale, Material, Presentation, Rect, RowAlign, RowKind, StartOn,
+        SwitcherLayout, Theme as SwitcherTheme, TileContent, WindowsMode,
+    };
 
-    use super::super::{SidebarTab, SwitcherDesignerView};
+    use super::super::model::Selection;
+    use super::super::sidebar;
+    use super::super::{
+        DRAG_SLOP, Gesture, HistoryStep, MOTION, Motion, NoticeKind, SIDEBAR_MAX_W, SIDEBAR_MIN_W,
+        SidebarTab, StageBackdrop, StageMode, SwitcherDesignerView, drag_has_started, edges,
+        magnet_pull, sticky_cell,
+    };
     use crate::services::assets::AssetResolver;
     use crate::state::{AppState, Sources};
     use crate::ui::theme;
 
-    #[gpui::test]
-    fn the_designer_opens_with_sample_sources_and_draws_every_sidebar_tab(cx: &mut TestAppContext) {
+    fn init_state(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
         cx.update(theme::register_builtin_themes);
         cx.update(|cx| {
@@ -445,277 +444,523 @@ mod render {
             });
             AppState::set_global(state, cx);
         });
+    }
+
+    fn assert_contained(outer: Bounds<Pixels>, inner: Bounds<Pixels>, name: &str) {
+        assert!(
+            inner.left() >= outer.left() - px(0.5)
+                && inner.right() <= outer.right() + px(0.5)
+                && inner.top() >= outer.top() - px(0.5)
+                && inner.bottom() <= outer.bottom() + px(0.5),
+            "{name} ({inner:?}) overflows container ({outer:?})"
+        );
+    }
+
+    #[test]
+    fn a_press_becomes_a_drag_only_after_pointer_travel() {
+        let start = (100.0, 100.0);
+        assert!(!drag_has_started(start, (100.0 + DRAG_SLOP - 1.0, 100.0)));
+        assert!(drag_has_started(start, (100.0 + DRAG_SLOP, 100.0)));
+    }
+
+    #[test]
+    fn a_held_cell_sticks_past_halfway_and_the_magnet_fades_before_it_lets_go() {
+        assert_eq!(sticky_cell(1.55, Some(1), 5), 1);
+        assert_eq!(sticky_cell(1.65, Some(1), 5), 2);
+        assert!(magnet_pull(0.0) > 0.5);
+        assert!(
+            magnet_pull(0.4).abs() < 1e-4,
+            "no jump when the cell switches"
+        );
+    }
+
+    #[test]
+    fn a_retargeted_slide_keeps_its_place_and_speed() {
+        let rect = |x| Rect {
+            x,
+            y: 0,
+            w: 10,
+            h: 10,
+        };
+        let start = Instant::now();
+        let mid = start + Duration::from_millis(60);
+        let slide = Motion::between(rect(0), rect(100), start);
+        let turned = slide.retarget(rect(200), mid);
+        assert_eq!(turned.at(mid), slide.at(mid));
+        assert!(turned.state(mid).1[0] > 0.0);
+        assert_eq!(slide.at(start + MOTION), rect(100));
+    }
+
+    #[gpui::test]
+    fn dragging_over_a_neighbour_moves_it_live_and_dropping_commits(cx: &mut TestAppContext) {
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let list = view.update(cx, |designer, cx| {
+            let list = designer
+                .draft()
+                .rows
+                .iter()
+                .find(|row| row.kind == RowKind::List)
+                .map(|row| row.id)
+                .expect("a list");
+            designer
+                .edit(cx, |layout| {
+                    while layout.remove_tile(list, 0).is_ok() {}
+                    for (col, id) in [(0, "com.a"), (1, "com.b")] {
+                        layout.place(list, (col, 0), (1, 1), TileContent::App(id.into()))?;
+                    }
+                    Ok(())
+                })
+                .expect("two tiles fit");
+            list
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let (from, to) = view.read_with(cx, |designer, _| {
+            let scale = designer.stage_scale.get();
+            let (left, top) = designer.stage_origin.get();
+            let key = |id: &str| (list, format!("own:{:?}:0", TileContent::App(id.into())));
+            let centre = |id: &str| {
+                let [x, y, w, h] = edges(designer.targets[&key(id)]);
+                gpui::point(
+                    px(left + (x + w / 2.0) * scale),
+                    px(top + (y + h / 2.0) * scale),
+                )
+            };
+            (centre("com.a"), centre("com.b"))
+        });
+        let mods = gpui::Modifiers::default();
+        cx.simulate_mouse_down(from, MouseButton::Left, mods);
+        cx.simulate_mouse_move(to, MouseButton::Left, mods);
+        let cols = |designer: &SwitcherDesignerView, layout: &SwitcherLayout| {
+            let _ = designer;
+            let row = layout.rows.iter().find(|row| row.id == list).expect("list");
+            let mut cols: Vec<_> = row
+                .tiles
+                .iter()
+                .map(|tile| (format!("{:?}", tile.content), tile.col))
+                .collect();
+            cols.sort();
+            cols.into_iter().map(|(_, col)| col).collect::<Vec<_>>()
+        };
+        view.read_with(cx, |designer, _| {
+            assert_eq!(cols(designer, &designer.preview_layout()), [1, 0], "live");
+            assert_eq!(cols(designer, designer.draft()), [0, 1], "not saved yet");
+            assert!(designer.held_rect(Instant::now()).is_some());
+        });
+        cx.simulate_mouse_up(to, MouseButton::Left, mods);
+        view.read_with(cx, |designer, _| {
+            assert_eq!(cols(designer, designer.draft()), [1, 0], "saved");
+            assert!(designer.gesture.is_none() && designer.landing.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn an_automatic_row_can_be_deleted_and_added_back(cx: &mut TestAppContext) {
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        view.update(cx, |designer, cx| {
+            let recent = designer
+                .draft()
+                .rows
+                .iter()
+                .find(|row| row.kind == RowKind::Recent)
+                .map(|row| row.id)
+                .expect("a Recent row");
+            assert_eq!(
+                designer.missing_rows(),
+                [RowKind::Clipboard, RowKind::Workspaces]
+            );
+            designer.delete_row(recent, cx);
+            assert_eq!(
+                designer.missing_rows(),
+                [RowKind::Recent, RowKind::Clipboard, RowKind::Workspaces]
+            );
+            designer.add_row_of(RowKind::Recent, cx);
+            assert_eq!(
+                designer.missing_rows(),
+                [RowKind::Clipboard, RowKind::Workspaces]
+            );
+            designer.add_row_of(RowKind::Clipboard, cx);
+            assert_eq!(designer.missing_rows(), [RowKind::Workspaces]);
+            designer.add_row_of(RowKind::Workspaces, cx);
+            assert!(designer.missing_rows().is_empty());
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn the_designer_opens_with_sample_sources_and_draws_every_sidebar_tab(cx: &mut TestAppContext) {
+        init_state(cx);
         let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |designer, _| {
             assert!(!designer.live, "no agent: the sample stands in");
         });
-        for tab in [
-            SidebarTab::Apps,
-            SidebarTab::Actions,
-            SidebarTab::Widgets,
-            SidebarTab::Inspector,
-            SidebarTab::Look,
-        ] {
-            view.update(cx, |designer, cx| {
-                designer.tab = tab;
-                cx.notify();
-            });
-            cx.update(|window, cx| {
-                Theme::change(ThemeMode::Dark, Some(window), cx);
-                window.draw(cx).clear(cx);
-            });
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for tab in [
+                SidebarTab::Apps,
+                SidebarTab::Actions,
+                SidebarTab::Widgets,
+                SidebarTab::Inspector,
+                SidebarTab::Look,
+            ] {
+                view.update(cx, |designer, cx| {
+                    designer.tab = tab;
+                    cx.notify();
+                });
+                cx.update(|window, cx| {
+                    Theme::change(mode, Some(window), cx);
+                    window.draw(cx).clear(cx);
+                });
+            }
         }
     }
 
     #[gpui::test]
-    fn look_changes_are_undone_one_step_at_a_time(cx: &mut TestAppContext) {
-        use openlogi_core::switcher_layout::{Appearance, Theme};
-        cx.update(gpui_component::init);
-        cx.update(theme::register_builtin_themes);
-        cx.update(|cx| {
-            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
-            let resolver = AssetResolver::new();
-            let state = cx.new(|_| {
-                AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands))
-            });
-            AppState::set_global(state, cx);
-        });
+    fn look_and_layout_changes_share_one_undo_redo_history(cx: &mut TestAppContext) {
+        init_state(cx);
         let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
-        let first = Appearance {
-            theme: Theme::Paper,
-            ..Appearance::default()
-        };
-        let appearance = |cx: &mut gpui::VisualTestContext| {
-            view.read_with(cx, |designer, _| designer.model.appearance().clone())
-        };
-        view.update(cx, |designer, cx| designer.change_appearance(first.clone(), cx));
-        assert_eq!(appearance(cx), first);
-        view.update(cx, |designer, cx| designer.step_history(false, cx));
-        assert_eq!(appearance(cx), Appearance::default());
-        // Undo with nothing left to undo leaves the appearance alone.
-        view.update(cx, |designer, cx| designer.step_history(false, cx));
-        assert_eq!(appearance(cx), Appearance::default());
-        // Redo brings the Look change back.
-        view.update(cx, |designer, cx| designer.step_history(true, cx));
-        assert_eq!(appearance(cx), first);
-    }
-
-    #[gpui::test]
-    fn a_layout_edit_and_a_look_change_undo_in_the_order_made(cx: &mut TestAppContext) {
-        use openlogi_core::switcher_layout::{Appearance, MIN_COLUMNS, Theme};
-        cx.update(gpui_component::init);
-        cx.update(theme::register_builtin_themes);
-        cx.update(|cx| {
-            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
-            let resolver = AssetResolver::new();
-            let state = cx.new(|_| {
-                AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands))
-            });
-            AppState::set_global(state, cx);
-        });
-        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
-        let read = |cx: &mut gpui::VisualTestContext| {
-            view.read_with(cx, |designer, _| {
-                (designer.model.draft().columns, designer.model.appearance().clone())
-            })
-        };
-        let (start_columns, start_look) = read(cx);
-        let edited_columns = if start_columns > MIN_COLUMNS {
-            start_columns - 1
-        } else {
-            start_columns + 1
-        };
         let paper = Appearance {
-            theme: Theme::Paper,
+            theme: SwitcherTheme::Paper,
+            material: Material::Translucent,
+            opacity: 75,
             ..Appearance::default()
         };
-        // Layout edit, then Look change, then Look change to the default again.
         view.update(cx, |designer, cx| {
-            let _ = designer.edit(cx, |layout| layout.set_columns(edited_columns));
             designer.change_appearance(paper.clone(), cx);
+            designer
+                .edit(cx, |layout| layout.set_cell(CellSize::L))
+                .expect("valid cell size");
         });
-        assert_eq!(read(cx), (edited_columns, paper.clone()));
-        view.update(cx, |designer, cx| designer.step_history(false, cx));
-        assert_eq!(read(cx), (edited_columns, start_look.clone()));
-        view.update(cx, |designer, cx| designer.step_history(false, cx));
-        assert_eq!(read(cx), (start_columns, start_look.clone()));
-        view.update(cx, |designer, cx| designer.step_history(true, cx));
-        assert_eq!(read(cx), (edited_columns, start_look.clone()));
-        view.update(cx, |designer, cx| designer.step_history(true, cx));
-        assert_eq!(read(cx), (edited_columns, paper));
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.appearance().clone()),
+            paper
+        );
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.draft().cell),
+            CellSize::L
+        );
+
+        // First undo reverts the cell-size edit; appearance stays Paper.
+        view.update(cx, |designer, cx| {
+            designer.step_history(HistoryStep::Undo, cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.draft().cell),
+            CellSize::M
+        );
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.appearance().clone()),
+            paper
+        );
+
+        // Second undo reverts the Look change back to default.
+        view.update(cx, |designer, cx| {
+            designer.step_history(HistoryStep::Undo, cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.appearance().clone()),
+            Appearance::default()
+        );
+        assert!(!view.read_with(cx, |designer, _| designer.model.can_undo()));
+
+        // Redo restores the Look change, then the cell-size edit.
+        view.update(cx, |designer, cx| {
+            designer.step_history(HistoryStep::Redo, cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.appearance().clone()),
+            paper
+        );
+        view.update(cx, |designer, cx| {
+            designer.step_history(HistoryStep::Redo, cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |designer, _| designer.draft().cell),
+            CellSize::L
+        );
     }
-}
 
-/// Layout tests: the designer drawn in a window at its floor size.
-mod layout {
-    use std::{cell::RefCell, rc::Rc};
-
-    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
-    use gpui_component::Root;
-
-    use super::super::sidebar::tab_tag;
-    use super::super::{SIDEBAR_DEFAULT_W, SIDEBAR_MAX_W, SIDEBAR_MIN_W, SidebarTab, SwitcherDesignerView};
-    use crate::services::assets::AssetResolver;
-    use crate::state::{AgentLink, AppState, Sources};
-    use crate::test_support::assert_inside;
-
-    /// The designer drawn at `width` by `height`, with its sidebar `sidebar_w` wide.
-    fn drawn(
+    #[gpui::test]
+    fn sidebar_tabs_page_strip_row_toggle_and_contextual_height_keep_exact_bounds(
         cx: &mut TestAppContext,
-        width: f32,
-        height: f32,
-        sidebar_w: f32,
-    ) -> (Entity<SwitcherDesignerView>, VisualTestContext) {
-        rust_i18n::set_locale("en");
-        cx.update(gpui_component::init);
-        cx.update(|cx| {
-            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
-            let resolver = AssetResolver::new();
-            let state = cx.new(|_| {
-                let mut state = AppState::new(Sources::in_memory(
-                    openlogi_core::config::Config::ephemeral(),
-                    &resolver,
-                    commands,
-                ));
-                let _ = state.set_agent_link(AgentLink::Connecting);
-                state
-            });
-            AppState::set_global(state, cx);
-        });
-        let hosted = Rc::new(RefCell::new(None));
-        let slot = Rc::clone(&hosted);
-        let (_, mut cx) = cx.add_window_view(move |window, cx| {
-            let view = cx.new(|cx| SwitcherDesignerView::new(window, cx));
-            *slot.borrow_mut() = Some(view.clone());
-            Root::new(view, window, cx)
-        });
-        let view = hosted.borrow_mut().take().expect("the window hosts the designer");
-        cx.simulate_resize(size(px(width), px(height)));
-        cx.update(|_, cx| {
-            view.update(cx, |this, cx| {
-                this.sidebar_w = sidebar_w;
-                cx.notify();
-            });
+    ) {
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        cx.simulate_resize(Size::new(px(960.0), px(640.0)));
+        view.update(cx, |designer, cx| {
+            designer.sidebar_w = SIDEBAR_MIN_W;
+            designer.tab = SidebarTab::Look;
+            designer.change_appearance(
+                Appearance {
+                    material: Material::Translucent,
+                    ..Appearance::default()
+                },
+                cx,
+            );
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        (view, cx.clone())
-    }
 
-    #[gpui::test]
-    fn the_history_controls_stay_inside_the_toolbar_at_the_floor(cx: &mut TestAppContext) {
-        let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
-        assert_inside(&mut cx, "designer-toolbar", &["designer-history"]);
-    }
+        // 1. All five icon tabs stay strictly inside the sidebar tab bar even at minimum width.
+        let tab_strip =
+            VisualTestContext::debug_bounds(cx, "sidebar-tabs").expect("sidebar tab bar drawn");
+        for id in [
+            "sidebar-tab-apps",
+            "sidebar-tab-actions",
+            "sidebar-tab-widgets",
+            "sidebar-tab-inspector",
+            "sidebar-tab-look",
+        ] {
+            let bounds = VisualTestContext::debug_bounds(cx, id).expect("sidebar tab drawn");
+            assert_contained(tab_strip, bounds, id);
+            assert!(bounds.size.width >= px(40.0), "{id} collapsed too narrow");
+        }
 
-    #[gpui::test]
-    fn six_long_page_names_scroll_in_the_strip_and_add_stays_visible(cx: &mut TestAppContext) {
-        let (view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
-        cx.update(|_, cx| {
-            view.update(cx, |this, cx| {
-                // Six pages (the cap), each name 32 characters long.
-                for n in 1..6 {
-                    let _ = this.model.add_page(format!("{n:x<32}"));
-                }
-                cx.notify();
-            });
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_inside(
-            &mut cx,
-            "designer-page-strip",
-            &["designer-page-tabs-area", "designer-page-add"],
-        );
-        let area = cx
-            .debug_bounds("designer-page-tabs-area")
-            .expect("the tabs area is drawn");
-        let last = cx
-            .debug_bounds("designer-page-5")
-            .expect("the sixth page is drawn");
+        // 2. The page strip is docked flush to the top of the workspace (not vertically centred).
+        let workspace =
+            VisualTestContext::debug_bounds(cx, "designer-workspace").expect("workspace drawn");
+        let page_strip =
+            VisualTestContext::debug_bounds(cx, "designer-page-strip").expect("page strip drawn");
         assert!(
-            last.right() > area.right(),
-            "the tabs run past the area, so the strip must scroll them: {last:?} in {area:?}"
+            (page_strip.top() - workspace.top()).abs() <= px(1.0),
+            "page strip ({page_strip:?}) should sit flush at top of workspace ({workspace:?})"
         );
+
+        // 3. The row-height toolbar stepper is always visible in the toolbar alongside Width.
+        let toolbar =
+            VisualTestContext::debug_bounds(cx, "designer-toolbar").expect("toolbar drawn");
+        let default_height_stepper = VisualTestContext::debug_bounds(cx, "toolbar-row-height")
+            .expect("toolbar always shows the height stepper next to Width");
+        assert_contained(
+            toolbar,
+            default_height_stepper,
+            "toolbar row-height stepper",
+        );
+
+        // 4. Every row's eye toggle fits strictly inside its row title band.
+        let first_row = view.read_with(cx, |designer, _| designer.draft().rows[0].id);
+        let title_bounds =
+            VisualTestContext::debug_bounds(cx, "first-row-title").expect("row title band drawn");
+        let toggle_bounds =
+            VisualTestContext::debug_bounds(cx, "first-row-toggle").expect("row eye toggle drawn");
+        assert_contained(title_bounds, toggle_bounds, "row eye toggle");
+
+        // 5. Selecting a row keeps the row-height stepper contained in the toolbar.
+        view.update(cx, |designer, cx| {
+            designer.select(Selection::Row(first_row), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let toolbar =
+            VisualTestContext::debug_bounds(cx, "designer-toolbar").expect("toolbar drawn");
+        let height_stepper = VisualTestContext::debug_bounds(cx, "toolbar-row-height")
+            .expect("row-height stepper stays visible when a row is selected");
+        assert_contained(toolbar, height_stepper, "toolbar row-height stepper");
     }
 
     #[gpui::test]
-    fn a_reset_offers_undo_and_undo_brings_the_layout_back(cx: &mut TestAppContext) {
-        use gpui::SharedString;
-        use openlogi_core::switcher_layout::{MIN_COLUMNS, SwitcherLayout};
-
-        let (view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
-        let default_columns = SwitcherLayout::default_layout().columns;
-        let other = if default_columns > MIN_COLUMNS {
-            default_columns - 1
-        } else {
-            default_columns + 1
-        };
-        view.update(&mut cx, |designer, cx| {
-            let _ = designer.edit(cx, |layout| layout.set_columns(other));
-        });
-        view.update(&mut cx, |designer, cx| {
-            designer.edit_with_undo_notice(
-                cx,
-                SharedString::from("reset"),
-                |layout| {
-                    *layout = SwitcherLayout::default_layout();
-                    Ok(())
+    fn sidebar_resize_gesture_clamps_to_bounds_and_reset_shows_undoable_notice(
+        cx: &mut TestAppContext,
+    ) {
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        view.update(cx, |designer, cx| {
+            let start_w = designer.sidebar_w;
+            designer.begin_gesture(
+                Gesture::Sidebar {
+                    start_x: 900.0,
+                    start_w,
                 },
+                cx,
+            );
+            designer.drag_to(100.0, 200.0, cx);
+            assert!((designer.sidebar_w - SIDEBAR_MAX_W).abs() < f32::EPSILON);
+            designer.drag_to(1500.0, 200.0, cx);
+            assert!((designer.sidebar_w - SIDEBAR_MIN_W).abs() < f32::EPSILON);
+            designer.finish_gesture(cx);
+
+            designer.replace_layout_with_notice(
+                SwitcherLayout::default_layout(),
+                Some("Reset".into()),
+                cx,
+            );
+            assert_eq!(
+                designer.notice.as_ref().map(|n| n.kind),
+                Some(NoticeKind::Undoable)
             );
         });
-        let offers_undo = view.read_with(&cx, |designer, _| {
-            designer.notice.as_ref().map(|notice| notice.undo)
-        });
-        assert_eq!(offers_undo, Some(true));
-        view.update(&mut cx, |designer, cx| designer.step_history(false, cx));
-        let (columns, notice) = view.read_with(&cx, |designer, _| {
-            (designer.model.draft().columns, designer.notice.is_some())
-        });
-        assert_eq!(columns, other);
-        assert!(!notice, "Undo clears the notice");
     }
 
     #[gpui::test]
-    fn a_reset_that_changes_nothing_shows_no_notice(cx: &mut TestAppContext) {
-        use gpui::SharedString;
-        use openlogi_core::switcher_layout::SwitcherLayout;
+    fn inspector_draws_overlay_row_and_tile_editors(cx: &mut TestAppContext) {
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let (windows_row, list_row) = view.read_with(cx, |designer, _| {
+            let rows = &designer.draft().rows;
+            let windows = rows
+                .iter()
+                .find(|row| row.kind == RowKind::Windows)
+                .map(|row| row.id)
+                .expect("default layout has a Windows row");
+            let list = rows
+                .iter()
+                .find(|row| row.kind == RowKind::List)
+                .map(|row| row.id)
+                .expect("default layout has a List row");
+            (windows, list)
+        });
+        view.update(cx, |designer, cx| {
+            designer.tab = SidebarTab::Inspector;
+            designer
+                .edit(cx, |layout| {
+                    layout.set_presentation(Presentation::FullScreen)?;
+                    layout.set_full_scale(FullScale::Fill)?;
+                    layout.set_start_on(StartOn::First)?;
+                    layout.set_row_windows(windows_row, WindowsMode::PerWindow)?;
+                    layout.set_row_align(windows_row, RowAlign::Start)?;
+                    layout.place(
+                        list_row,
+                        (0, 0),
+                        (1, 1),
+                        TileContent::App("com.apple.Safari".to_owned()),
+                    )
+                })
+                .expect("valid layout options");
+            designer.select(Selection::None, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |designer, cx| {
+            designer.select(Selection::Row(windows_row), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |designer, cx| {
+            designer.select(Selection::Row(list_row), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |designer, cx| {
+            designer.select(Selection::Tile(list_row, 0), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
 
-        let (view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_DEFAULT_W);
-        view.update(&mut cx, |designer, cx| {
-            designer.edit_with_undo_notice(
-                cx,
-                SharedString::from("reset"),
-                |layout| {
-                    *layout = SwitcherLayout::default_layout();
-                    Ok(())
-                },
+    #[test]
+    fn every_designer_icon_path_loads_from_app_assets() {
+        use gpui::AssetSource as _;
+        let mut paths: Vec<&str> = sidebar::SIDEBAR_TABS
+            .iter()
+            .map(|(_, _, icon, _)| *icon)
+            .collect();
+        paths.extend([
+            "action-icons/rotate-ccw.svg",
+            "action-icons/folder.svg",
+            "action-icons/file.svg",
+            "action-icons/check.svg",
+            "action-icons/ban.svg",
+            "action-icons/x.svg",
+            "action-icons/bookmark.svg",
+            "action-icons/lock.svg",
+            "action-icons/plus.svg",
+            "action-icons/minus.svg",
+            "action-icons/undo-2.svg",
+            "action-icons/redo-2.svg",
+            "action-icons/layout-template.svg",
+            "action-icons/sliders-horizontal.svg",
+            "icons/eye.svg",
+            "icons/eye-off.svg",
+            "icons/ellipsis.svg",
+        ]);
+        for path in paths {
+            let bytes = crate::app_assets::AppAssets
+                .load(path)
+                .unwrap_or_else(|err| panic!("failed to load {path}: {err}"))
+                .unwrap_or_else(|| panic!("missing icon asset {path}"));
+            let text = std::str::from_utf8(&bytes).expect("SVG is UTF-8");
+            assert!(text.contains("<svg"), "{path} is not an SVG");
+        }
+    }
+
+    #[gpui::test]
+    fn preview_mode_backdrops_and_custom_hex_accent_render_cleanly(cx: &mut TestAppContext) {
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let hex_input = view.read_with(cx, |designer, _| designer.custom_hex_input.clone());
+        cx.update(|window, cx| {
+            hex_input.update(cx, |input, cx| input.set_value("#FF6B35", window, cx));
+        });
+        view.update(cx, |designer, cx| {
+            designer.tab = SidebarTab::Look;
+            designer.commit_custom_hex(cx);
+            assert_eq!(
+                designer.appearance().accent,
+                openlogi_core::switcher_layout::Accent::Custom(
+                    openlogi_core::switcher_layout::Rgb {
+                        r: 0xFF,
+                        g: 0x6B,
+                        b: 0x35,
+                    }
+                )
             );
+            let mut next = designer.appearance().clone();
+            next.theme = openlogi_core::switcher_layout::Theme::Aurora;
+            next.tiles = openlogi_core::switcher_layout::TileStyle::Glass;
+            next.material = openlogi_core::switcher_layout::Material::Frosted;
+            designer.change_appearance(next, cx);
+            designer.set_stage_mode(StageMode::Preview, cx);
         });
-        assert!(view.read_with(&cx, |designer, _| designer.notice.is_none()));
+        for backdrop in [
+            StageBackdrop::Studio,
+            StageBackdrop::Wallpaper,
+            StageBackdrop::Light,
+        ] {
+            view.update(cx, |designer, cx| {
+                designer.stage_backdrop = backdrop;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                cx.debug_bounds("designer-preview-card").is_some(),
+                "preview card renders in {backdrop:?}"
+            );
+        }
     }
 
     #[gpui::test]
-    fn the_stage_and_sidebar_stay_inside_the_window_at_the_floor(cx: &mut TestAppContext) {
-        let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_MAX_W);
-        assert_inside(&mut cx, "designer-toolbar", &["designer-history"]);
-        assert_inside(&mut cx, "designer-sidebar", &["sidebar-tab-look"]);
-        assert!(cx.debug_bounds("designer-stage").is_some());
-    }
-
-    #[gpui::test]
-    fn every_sidebar_tab_stays_inside_the_sidebar_at_the_narrowest_width(cx: &mut TestAppContext) {
-        let (_view, mut cx) = drawn(cx, 1000., 640., SIDEBAR_MIN_W);
-        let tabs: Vec<&'static str> = [
-            SidebarTab::Apps,
-            SidebarTab::Actions,
-            SidebarTab::Widgets,
-            SidebarTab::Inspector,
-            SidebarTab::Look,
-        ]
-        .map(tab_tag)
-        .to_vec();
-        assert_inside(&mut cx, "designer-sidebar", &tabs);
+    fn duplicate_tile_and_keyboard_nudge_update_the_selected_tile(cx: &mut TestAppContext) {
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let list_row = view.read_with(cx, |designer, _| {
+            designer
+                .draft()
+                .rows
+                .iter()
+                .find(|row| row.kind == RowKind::List)
+                .map(|row| row.id)
+                .expect("default layout has a List row")
+        });
+        view.update(cx, |designer, cx| {
+            designer
+                .edit(cx, |layout| {
+                    layout.set_row_height(list_row, 2)?;
+                    layout.place(
+                        list_row,
+                        (0, 0),
+                        (1, 1),
+                        TileContent::App("com.apple.Safari".to_owned()),
+                    )
+                })
+                .expect("place tile");
+            designer.select(Selection::Tile(list_row, 0), cx);
+            designer.nudge_selected_tile(1, 0, false, cx);
+            designer.nudge_selected_tile(1, 1, true, cx);
+            designer.duplicate_tile(list_row, 0, cx);
+            let row = designer
+                .draft()
+                .rows
+                .iter()
+                .find(|r| r.id == list_row)
+                .expect("list row exists");
+            assert_eq!(row.tiles.len(), 2);
+            assert_eq!((row.tiles[0].col, row.tiles[0].line), (1, 0));
+            assert_eq!((row.tiles[0].w, row.tiles[0].h), (2, 2));
+        });
     }
 }

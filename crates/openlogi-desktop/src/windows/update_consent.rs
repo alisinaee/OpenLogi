@@ -29,7 +29,7 @@ pub struct UpdateConsentView {
 }
 
 impl UpdateConsentView {
-    pub(crate) fn new(
+    fn new(
         manifest_host: Result<String, url::ParseError>,
         window: &mut Window,
         cx: &mut Context<Self>,

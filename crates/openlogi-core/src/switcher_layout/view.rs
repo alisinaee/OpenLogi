@@ -6,18 +6,107 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Appearance, CellSize, FullScale, Header, Metrics, Presentation, Reading, Rect, Row, RowFilter,
-    RowKind, StartOn, SwitcherLayout, TileContent, TileLook, Visibility, WhenEmpty, Widget,
-    WidgetView, WindowsMode, logical_px, tab_layout,
+    AppStatus, Appearance, CardSize, CellSize, ClipboardSectionMode, DEFAULT_WINDOW_SCALE,
+    FullScale, MAX_CLIPBOARD_ROWS, Presentation, Reading, Rect, Row, RowAlign, RowFilter, RowKind,
+    StartOn, SwitcherLayout, TileContent, TileTint, Visibility, Widget, WidgetView, WindowsMode,
+    expand_tabs, logical_px, shift,
 };
 use crate::app::ForegroundApp;
-use crate::binding::ActionRingEntry;
+use crate::binding::{ActionRingEntry, StepPx};
+use crate::clipboard::ClipSummary;
 use crate::switcher_rows::{RowApp, SwitcherRows, SwitcherWindow};
 
 /// Mouse counts that carry the pointer across one tile. The gain is per tile, so
 /// the same hand travel moves the selection the same number of tiles whatever the
 /// cell size, the overlay's fit, or the mouse's resolution.
 pub const COUNTS_PER_TILE: f32 = 24.0;
+
+/// Live clipboard items and runtime state carried in [`SwitcherSources`] for
+/// [`RowKind::Clipboard`] sections.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardRowData {
+    /// Whether clipboard history is enabled in settings.
+    pub enabled: bool,
+    /// Whether clipboard capture is currently paused.
+    pub paused: bool,
+    /// Lightweight item summaries of the whole history, in display order.
+    pub items: Vec<ClipSummary>,
+    /// Total number of items currently stored.
+    pub total_items: u32,
+}
+
+/// Compact summary of one saved workspace profile carried in [`WorkspaceRowData`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRowItem {
+    /// Stable profile UUID.
+    pub id: uuid::Uuid,
+    /// User-visible profile name.
+    pub name: String,
+    /// Number of windows saved in this profile.
+    pub window_count: u32,
+    /// Whether this profile is currently the last-restored active profile.
+    pub is_active: bool,
+}
+
+/// Connected display summary carried in [`CanvasView::displays`] and
+/// [`WorkspaceRowData::displays`] for overlay right-click display actions and
+/// the Workspaces switcher page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitcherDisplayItem {
+    /// Stable display UUID (matching `DisplayIdentity::uuid`).
+    pub uuid: String,
+    /// User-visible display name (e.g. "Built-in Retina Display").
+    pub name: String,
+    /// Whether this is the primary/main display.
+    pub is_main: bool,
+}
+
+/// Live workspace profiles and status carried in [`SwitcherSources`] for
+/// [`RowKind::Workspaces`] sections.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRowData {
+    /// Saved workspace profiles available to restore.
+    pub profiles: Vec<WorkspaceRowItem>,
+    /// Active restore progress message when a profile restore is in flight.
+    pub active_run_label: Option<String>,
+    /// Connected displays for quick visibility on the Workspaces page.
+    #[serde(default)]
+    pub displays: Vec<SwitcherDisplayItem>,
+}
+
+/// Resolved clipboard section payload inside [`ViewRow::clipboard`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "ClipboardViewData carries independent section options and runtime state flags"
+)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardViewData {
+    /// List or responsive grid display mode.
+    pub mode: ClipboardSectionMode,
+    /// How many items the section shows at once (`1..=MAX_CLIPBOARD_ROWS`);
+    /// the rest are reached by scrolling.
+    pub max_items: u8,
+    /// Whether only pinned items are shown.
+    pub pinned_only: bool,
+    /// Whether item previews/thumbnails are revealed (`false` redacts in overlay).
+    pub show_contents: bool,
+    /// Whether clipboard history is enabled in settings.
+    pub enabled: bool,
+    /// Whether clipboard capture is paused.
+    pub paused: bool,
+    /// Total items in clipboard history.
+    pub total_items: u32,
+    /// Every item the section can show, from `offset` on: the agent sends
+    /// them all and the overlay scrolls by dropping the ones above.
+    pub items: Vec<ClipSummary>,
+    /// How many items were scrolled past: `items[0]` is item `offset + 1`.
+    #[serde(default)]
+    pub offset: u32,
+    /// How many logical px of `items[0]`'s row are scrolled out of view
+    /// above, for a scroll that moves by the pixel. Set by the overlay only.
+    #[serde(skip)]
+    pub shift: u32,
+}
 
 /// Everything the agent knows that a switcher view is filled from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +123,20 @@ pub struct SwitcherSources {
     pub badges: BTreeMap<String, String>,
     /// The latest reading per widget the agent has sampled.
     pub readings: BTreeMap<Widget, Reading>,
+    /// Runtime lifecycle status per running app bundle id (Active, Open, Minimized).
+    /// Apps absent from this map are [`AppStatus::Closed`].
+    #[serde(default)]
+    pub app_statuses: BTreeMap<String, AppStatus>,
+    /// The name of each installed app a list shows, by id: what an app that is
+    /// not running is called.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
+    /// Live clipboard items and status for [`RowKind::Clipboard`] sections.
+    #[serde(default)]
+    pub clipboard: ClipboardRowData,
+    /// Live workspace profiles and status for [`RowKind::Workspaces`] sections.
+    #[serde(default)]
+    pub workspaces: WorkspaceRowData,
 }
 
 impl SwitcherSources {
@@ -73,9 +176,18 @@ impl SwitcherSources {
                 most_used: vec![row_app("com.apple.Finder", "Finder", true)],
             },
             icons: BTreeMap::new(),
-            frontmost: None,
+            frontmost: Some("com.apple.Safari".to_owned()),
             badges: BTreeMap::new(),
             readings: BTreeMap::new(),
+            names: BTreeMap::new(),
+            app_statuses: BTreeMap::from([
+                ("com.apple.Safari".to_owned(), AppStatus::Active),
+                ("com.apple.Terminal".to_owned(), AppStatus::Open),
+                ("com.apple.Finder".to_owned(), AppStatus::Open),
+                ("com.apple.Notes".to_owned(), AppStatus::Minimized),
+            ]),
+            clipboard: ClipboardRowData::default(),
+            workspaces: WorkspaceRowData::default(),
         }
     }
 }
@@ -96,6 +208,19 @@ pub enum ViewEntry {
     Widget(WidgetView),
 }
 
+impl ViewEntry {
+    /// Whether choosing this entry triggers an action. Read-only status
+    /// widgets and empty slots return `false`.
+    #[must_use]
+    pub fn is_selectable(&self) -> bool {
+        match self {
+            Self::Window(_) | Self::App(_) | Self::Action(_) => true,
+            Self::Widget(view) => view.widget.is_selectable(),
+            Self::EmptySlot => false,
+        }
+    }
+}
+
 /// One tile of a row in the view, with its rectangle.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewTile {
@@ -103,10 +228,36 @@ pub struct ViewTile {
     pub rect: Rect,
     /// What the tile shows.
     pub entry: ViewEntry,
-    /// The tile's own colour and style over the switcher's look. Appended last.
-    /// Not skipped on serialize: the canvas rides bincode, see [`TileLook`].
-    #[serde(default)]
-    pub look: TileLook,
+    /// Optional custom solid or gradient colour fill for this tile.
+    pub tint: Option<TileTint>,
+}
+
+/// Whether `row` draws its shown tiles in the middle instead of on its cells.
+#[must_use]
+pub fn centres_shown(row: &Row) -> bool {
+    row.kind.is_automatic() && row.fill && row.align == RowAlign::Centre
+}
+
+/// Move the tiles `row` shows to the middle of its `body`, when the row does that.
+/// Every line of a purely automatic row is centred by itself; a row with tiles of
+/// its own moves as one block, so they keep their places among each other.
+pub fn centre_shown(row: &Row, body: Rect, rects: &mut [&mut Rect]) {
+    if !centres_shown(row) {
+        return;
+    }
+    let mut lines: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    let line_of = |rect: &Rect| if row.tiles.is_empty() { rect.y } else { 0 };
+    for rect in rects.iter() {
+        let span = lines
+            .entry(line_of(rect))
+            .or_insert((rect.x, rect.x + rect.w));
+        *span = (span.0.min(rect.x), span.1.max(rect.x + rect.w));
+    }
+    for rect in rects.iter_mut() {
+        let (left, right) = lines[&line_of(rect)];
+        let spare = body.w.saturating_sub(right - left);
+        rect.x = rect.x - left + body.x + spare / 2;
+    }
 }
 
 /// One row in the view.
@@ -124,6 +275,12 @@ pub struct ViewRow {
     pub body: Rect,
     /// The tiles that show something.
     pub tiles: Vec<ViewTile>,
+    /// Clipboard section data when `kind == RowKind::Clipboard`.
+    #[serde(default)]
+    pub clipboard: Option<ClipboardViewData>,
+    /// Workspace profiles section data when `kind == RowKind::Workspaces`.
+    #[serde(default)]
+    pub workspaces: Option<WorkspaceRowData>,
 }
 
 /// Everything the overlay draws. Built from a layout by [`SwitcherLayout::view`],
@@ -157,8 +314,8 @@ pub struct CanvasView {
     pub pages: Vec<String>,
     /// The page this view shows, an index into `pages`.
     pub page: u8,
-    /// One tab rectangle per page, in strip coordinates (see [`TabStrip`]).
-    /// Empty with a single page.
+    /// One tab rectangle per page, in the overlay's pixels. Empty with a
+    /// single page.
     pub tabs: Vec<Rect>,
     /// The selected page tab, when the pointer is on one. Then `cursor` is `None`.
     pub tab_cursor: Option<u8>,
@@ -166,14 +323,27 @@ pub struct CanvasView {
     pub full_scale: FullScale,
     /// How the card looks: colours, material, corners, tiles and density.
     pub appearance: Appearance,
-    /// The part of the canvas the tab strip shows, in canvas px. Empty with a
-    /// single page. Appended last: the wire format is append-only.
+    /// Live lifecycle state per running app id (absent = Closed).
     #[serde(default)]
-    pub tab_strip: Rect,
-    /// How far the tabs are scrolled left inside [`tab_strip`](Self::tab_strip),
-    /// in strip px. Appended last: the wire format is append-only.
+    pub app_statuses: BTreeMap<String, AppStatus>,
+    /// Overlay window scale in percent (`60..=150`, default `100`).
+    #[serde(default = "default_view_window_scale")]
+    pub window_scale: u8,
+    /// The page that shows only the clipboard history, when the switcher has
+    /// one. The overlay names its tab.
     #[serde(default)]
-    pub tab_scroll: u32,
+    pub clipboard_page: Option<u8>,
+    /// The dedicated Workspaces page index, when enabled. The overlay names its tab.
+    #[serde(default)]
+    pub workspaces_page: Option<u8>,
+    /// Live connected displays, used by the overlay's right-click app context
+    /// menu ("Open / Full Screen on <Display>").
+    #[serde(default)]
+    pub displays: Vec<SwitcherDisplayItem>,
+}
+
+const fn default_view_window_scale() -> u8 {
+    DEFAULT_WINDOW_SCALE
 }
 
 /// What the pointer is on: a tile of a row or a page tab.
@@ -185,91 +355,119 @@ pub enum Pick {
     Tab(u8),
 }
 
-/// The frame every page of one showing is drawn in: the largest width and the
-/// largest height over `views`. An empty list has no frame.
-#[must_use]
-pub fn common_frame(views: &[CanvasView]) -> (u32, u32) {
-    views
-        .iter()
-        .fold((0, 0), |(w, h), view| (w.max(view.w), h.max(view.h)))
-}
-
 impl CanvasView {
-    /// The part of page tab `index` the tab strip shows, in canvas px, or `None`
-    /// when the tab is scrolled out of the strip. This is the tab's click target:
-    /// a clipped part outside the strip is not a target.
+    /// Where a click-mode card draws its Close button: at the end of the line of
+    /// page tabs, level with them, or in the corner of a card without tabs.
     #[must_use]
-    pub fn tab_hit(&self, index: usize) -> Option<Rect> {
-        let tab = self.tabs.get(index)?;
-        let strip = self.tab_strip;
-        let left = i64::from(strip.x) + i64::from(tab.x) - i64::from(self.tab_scroll);
-        let right = left + i64::from(tab.w);
-        let lo = left.max(i64::from(strip.x));
-        let hi = right.min(i64::from(strip.x) + i64::from(strip.w));
-        if hi <= lo {
-            return None;
+    pub fn close_rect(&self) -> Rect {
+        let (inset, y, side) = match self.tabs.first() {
+            // The tabs start one padding in, so the button ends one padding in.
+            Some(tab) => (tab.x, tab.y, tab.h),
+            None => (super::CLOSE_INSET, super::CLOSE_INSET, super::CLOSE_SIZE),
+        };
+        Rect {
+            x: self.w.saturating_sub(inset + side),
+            y,
+            w: side,
+            h: side,
         }
-        Some(Rect {
-            x: u32::try_from(lo).ok()?,
-            y: strip.y + tab.y,
-            w: u32::try_from(hi - lo).ok()?,
-            h: tab.h,
-        })
     }
 
-    /// The page tab under the point `(x, y)` in canvas px, counting only the
-    /// visible part of each tab. `None` when the point is on no visible tab.
-    #[must_use]
-    pub fn tab_at(&self, x: u32, y: u32) -> Option<u8> {
-        (0..self.tabs.len()).find_map(|index| {
-            let rect = self.tab_hit(index)?;
-            let inside = x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
-            inside.then(|| u8::try_from(index).ok()).flatten()
-        })
-    }
-
-    /// Whether the tab strip is scrolled past its left edge and whether tabs
-    /// continue past its right edge: the two soft fades that mark a clipped side.
-    #[must_use]
-    pub fn tab_fades(&self) -> (bool, bool) {
-        let left = self.tab_scroll > 0;
-        let content_end = self.tabs.last().map_or(0, |tab| tab.x + tab.w);
-        (left, content_end > self.tab_scroll + self.tab_strip.w)
-    }
-
-    /// Draw this view in a `w`×`h` frame: rows and tiles move right by half the
-    /// frame's extra width, so they stay centred, and the view takes the frame's
-    /// size. Rows keep their place from the top. The tab strip does not move with
-    /// them: it is laid out again for the frame's width, starting at the same
-    /// left padding, so every page of one showing has the same tab rectangles and
-    /// the same Close button.
-    pub fn fit_into(&mut self, w: u32, h: u32) {
-        let shift = w.saturating_sub(self.w) / 2;
-        let move_right = |rect: &mut Rect| rect.x += shift;
+    /// Grow the card to `size`, never shrink it, with the same rules as
+    /// [`Geometry::expand_to`](super::Geometry::expand_to): the rows move by
+    /// half the extra width and height and the page tabs stay at the top.
+    pub fn expand_to(&mut self, size: CardSize) {
+        let by = size.inset_of(self.w, self.h);
+        self.w = self.w.max(size.w);
+        self.h = self.h.max(size.h);
         for row in &mut self.rows {
-            if let Some(title) = row.title.as_mut() {
-                move_right(title);
-            }
-            move_right(&mut row.body);
+            shift(row.title.as_mut(), by);
+            shift(Some(&mut row.body), by);
             for tile in &mut row.tiles {
-                move_right(&mut tile.rect);
+                shift(Some(&mut tile.rect), by);
             }
         }
-        if !self.tabs.is_empty() {
-            // The strip's left edge is the padding it was laid out with.
-            let pad = self.tab_strip.x;
-            let strip = tab_layout(
-                &self.pages,
-                w.saturating_sub(pad * 2),
-                pad,
-                usize::from(self.page),
-            );
-            self.tabs = strip.tabs;
-            self.tab_strip = strip.visible;
-            self.tab_scroll = strip.scroll;
+        expand_tabs(&mut self.tabs, self.w);
+    }
+
+    /// Finish the view of [`SwitcherLayout::clipboard_page`] for a card of
+    /// `size`: the History section lists what the Pinned section above it
+    /// does not, every section keeps its place at the top instead of
+    /// floating in the middle, and History runs down to the card's bottom
+    /// edge, showing as many items as fit.
+    pub fn finish_clipboard_page(&mut self, size: CardSize) {
+        use super::{CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW};
+        let has_pins_row = self
+            .rows
+            .iter()
+            .any(|row| row.id == CLIPBOARD_PAGE_PINNED_ROW);
+        if has_pins_row
+            && let Some(clip) = self
+                .rows
+                .iter_mut()
+                .find(|row| row.id == CLIPBOARD_PAGE_HISTORY_ROW)
+                .and_then(|row| row.clipboard.as_mut())
+            && !clip.pinned_only
+        {
+            clip.items.retain(|item| item.pin_key.is_none());
         }
-        self.w = w;
+        let natural: Vec<(Option<u32>, u32)> = self
+            .rows
+            .iter()
+            .map(|row| (row.title.map(|title| title.y), row.body.y))
+            .collect();
+        let pad = self.tabs.first().map_or(0, |tab| tab.y);
+        let least =
+            super::CLIPBOARD_LIST_ROW_H + super::CLIPBOARD_LIST_GAP + super::CLIPBOARD_FOOTER_H;
+        let history_y = self
+            .rows
+            .iter()
+            .find(|row| row.id == CLIPBOARD_PAGE_HISTORY_ROW)
+            .map_or(0, |row| row.body.y);
+        self.expand_to(size);
+        // The card's own height, not this page's: History takes what is left,
+        // unless the pins leave it less than one row.
+        let h = size.h.max(history_y + least + pad);
         self.h = h;
+        for (row, (title_y, body_y)) in self.rows.iter_mut().zip(natural) {
+            if let (Some(title), Some(y)) = (row.title.as_mut(), title_y) {
+                title.y = y;
+            }
+            row.body.y = body_y;
+            if row.id == CLIPBOARD_PAGE_HISTORY_ROW {
+                // Exactly to the bottom edge, longer or shorter than laid out.
+                row.body.h = h.saturating_sub(body_y + pad).max(least);
+            }
+        }
+    }
+
+    /// Finish the view of [`SwitcherLayout::workspaces_page`] for a card of
+    /// `size`: stretches the Workspaces section down to the card's bottom edge.
+    pub fn finish_workspaces_page(&mut self, size: CardSize) {
+        use super::WORKSPACES_PAGE_ROW;
+        let natural: Vec<(Option<u32>, u32)> = self
+            .rows
+            .iter()
+            .map(|row| (row.title.map(|title| title.y), row.body.y))
+            .collect();
+        let pad = self.tabs.first().map_or(0, |tab| tab.y);
+        let ws_y = self
+            .rows
+            .iter()
+            .find(|row| row.id == WORKSPACES_PAGE_ROW)
+            .map_or(0, |row| row.body.y);
+        self.expand_to(size);
+        let h = size.h.max(ws_y + 180 + pad);
+        self.h = h;
+        for (row, (title_y, body_y)) in self.rows.iter_mut().zip(natural) {
+            if let (Some(title), Some(y)) = (row.title.as_mut(), title_y) {
+                title.y = y;
+            }
+            row.body.y = body_y;
+            if row.id == WORKSPACES_PAGE_ROW {
+                row.body.h = h.saturating_sub(body_y + pad).max(160);
+            }
+        }
     }
 
     /// The target nearest the point `(x, y)`: a tile or a page tab. `None` only
@@ -285,11 +483,13 @@ impl CanvasView {
                 .map_or_else(Rect::default, |tile| tile.rect);
             (distance_sq(rect, x, y), Pick::Tile(row, index))
         });
-        let tab = (0..self.tabs.len())
-            .filter_map(|index| {
-                let rect = self.tab_hit(index)?;
+        let tab = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, rect)| {
                 Some((
-                    distance_sq(rect, x, y),
+                    distance_sq(*rect, x, y),
                     Pick::Tab(u8::try_from(index).ok()?),
                 ))
             })
@@ -323,16 +523,20 @@ impl CanvasView {
     /// tile closest to it. `None` only when the view holds no tile.
     #[must_use]
     pub fn nearest_tile(&self, x: u32, y: u32) -> Option<(u16, u16)> {
-        self.rows
-            .iter()
-            .flat_map(|row| {
-                row.tiles
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, tile)| (row.id, index, tile.rect))
-            })
-            .min_by_key(|(_, _, rect)| distance_sq(*rect, x, y))
-            .and_then(|(id, index, _)| Some((id, u16::try_from(index).ok()?)))
+        let nearest = |only_selectable: bool| {
+            self.rows
+                .iter()
+                .flat_map(|row| {
+                    row.tiles
+                        .iter()
+                        .enumerate()
+                        .filter(move |(_, tile)| !only_selectable || tile.entry.is_selectable())
+                        .map(move |(index, tile)| (row.id, index, tile.rect))
+                })
+                .min_by_key(|(_, _, rect)| distance_sq(*rect, x, y))
+                .and_then(|(id, index, _)| Some((id, u16::try_from(index).ok()?)))
+        };
+        nearest(true).or_else(|| nearest(false))
     }
 
     /// The tile under the point `(x, y)`, as `(row id, index into its tiles)`.
@@ -414,35 +618,22 @@ impl SwitcherLayout {
     /// plain single-page view.
     #[must_use]
     pub fn view_page(&self, sources: &SwitcherSources, pages: &[String], page: u8) -> CanvasView {
-        self.view_page_with_header(sources, pages, page, Header::None)
+        self.for_overlay(sources)
+            .build(sources, ViewScope::Overlay, pages, page)
     }
 
-    /// [`view_page`](Self::view_page) with the top band decided by `header`. A
-    /// click-mode canvas asks for [`Header::Band`] so its Close button has room.
+    /// This layout without the context rows that do not apply and without rows
+    /// that have no tiles to show on the overlay for `sources`.
     #[must_use]
-    pub fn view_page_with_header(
-        &self,
-        sources: &SwitcherSources,
-        pages: &[String],
-        page: u8,
-        header: Header,
-    ) -> CanvasView {
-        self.for_context(sources.frontmost.as_deref())
-            .without_empty_rows(sources)
-            .build(sources, ViewScope::Overlay, pages, page, header)
-    }
-
-    /// This layout without the list rows that have nothing to show and are set
-    /// to [`WhenEmpty::Hide`]: the overlay leaves them out, so they take no space.
-    fn without_empty_rows(&self, sources: &SwitcherSources) -> Self {
-        let mut layout = self.clone();
+    pub fn for_overlay(&self, sources: &SwitcherSources) -> Self {
+        let mut layout = self.for_context(sources.frontmost.as_deref());
         layout.rows.retain(|row| {
-            row.when_empty == WhenEmpty::Keep
-                || !row.enabled
-                || self
-                    .entries_for(row, sources, ViewScope::Overlay)
-                    .iter()
-                    .any(Option::is_some)
+            row.enabled
+                && (matches!(row.kind, RowKind::Clipboard | RowKind::Workspaces)
+                    || self
+                        .entries_for(row, sources, ViewScope::Overlay)
+                        .iter()
+                        .any(Option::is_some))
         });
         layout
     }
@@ -473,7 +664,7 @@ impl SwitcherLayout {
         pages: &[String],
         page: u8,
     ) -> CanvasView {
-        self.build(sources, ViewScope::Designer, pages, page, Header::None)
+        self.build(sources, ViewScope::Designer, pages, page)
     }
 
     fn build(
@@ -482,9 +673,8 @@ impl SwitcherLayout {
         scope: ViewScope,
         pages: &[String],
         page: u8,
-        header: Header,
     ) -> CanvasView {
-        let geometry = self.geometry_with(scope.rows(), pages.len(), header);
+        let geometry = self.geometry_paged(scope.rows(), pages.len());
         let laid_out = self
             .rows
             .iter()
@@ -495,21 +685,35 @@ impl SwitcherLayout {
             .zip(geometry.rows.iter());
         let rows = laid_out
             .map(|(row, rows)| {
-                let effective = self.effective_tiles(row);
-                let entries = self.entries_for(row, sources, scope);
-                let tiles = entries
-                    .into_iter()
-                    .zip(rows.tiles.iter())
-                    .zip(effective.iter())
-                    .filter_map(|((entry, rect), tile)| {
-                        entry.map(|entry| ViewTile {
-                            rect: *rect,
-                            entry,
-                            look: tile.look,
+                let tiles = if matches!(row.kind, RowKind::Clipboard | RowKind::Workspaces) {
+                    Vec::new()
+                } else {
+                    let effective = self.effective_tiles(row);
+                    let entries = self.entries_for(row, sources, scope);
+                    let mut tiles: Vec<ViewTile> = entries
+                        .into_iter()
+                        .zip(rows.tiles.iter())
+                        .zip(effective.iter())
+                        .filter_map(|((entry, rect), tile)| {
+                            entry.map(|entry| ViewTile {
+                                rect: *rect,
+                                entry,
+                                tint: tile.tint,
+                            })
                         })
-                    })
-                    .collect();
-                debug_assert_eq!(effective.len(), rows.tiles.len());
+                        .collect();
+                    if scope == ViewScope::Overlay {
+                        let mut rects: Vec<&mut Rect> =
+                            tiles.iter_mut().map(|tile| &mut tile.rect).collect();
+                        centre_shown(row, rows.body, &mut rects);
+                    }
+                    debug_assert_eq!(effective.len(), rows.tiles.len());
+                    tiles
+                };
+                let clipboard = (row.kind == RowKind::Clipboard)
+                    .then(|| build_clipboard_view_data(row, sources, scope));
+                let workspaces =
+                    (row.kind == RowKind::Workspaces).then(|| sources.workspaces.clone());
                 ViewRow {
                     id: row.id,
                     kind: row.kind,
@@ -517,16 +721,11 @@ impl SwitcherLayout {
                     title: rows.title,
                     body: rows.body,
                     tiles,
+                    clipboard,
+                    workspaces,
                 }
             })
             .collect();
-        let metrics = Metrics::of(self.density);
-        let strip = tab_layout(
-            pages,
-            geometry.w.saturating_sub(metrics.pad * 2),
-            metrics.pad,
-            usize::from(page),
-        );
         CanvasView {
             w: geometry.w,
             h: geometry.h,
@@ -544,12 +743,15 @@ impl SwitcherLayout {
                 Vec::new()
             },
             page,
-            tabs: strip.tabs,
+            tabs: geometry.tabs,
             tab_cursor: None,
             full_scale: self.full_scale,
             appearance: Appearance::default(),
-            tab_strip: strip.visible,
-            tab_scroll: strip.scroll,
+            app_statuses: sources.app_statuses.clone(),
+            window_scale: self.window_scale,
+            clipboard_page: None,
+            workspaces_page: None,
+            displays: sources.workspaces.displays.clone(),
         }
     }
 
@@ -619,7 +821,7 @@ impl SwitcherLayout {
                 .cloned()
                 .map(ViewEntry::App)
                 .collect(),
-            RowKind::List => Vec::new(),
+            RowKind::List | RowKind::Clipboard | RowKind::Workspaces => Vec::new(),
         };
         let mut slots: Vec<usize> = (0..effective.len())
             .filter(|&index| effective[index].content == TileContent::Slot)
@@ -638,6 +840,41 @@ impl SwitcherLayout {
     }
 }
 
+fn build_clipboard_view_data(
+    row: &Row,
+    sources: &SwitcherSources,
+    scope: ViewScope,
+) -> ClipboardViewData {
+    let max_items = row.clipboard_rows.clamp(1, MAX_CLIPBOARD_ROWS);
+    let mut items: Vec<ClipSummary> = sources
+        .clipboard
+        .items
+        .iter()
+        .filter(|item| !row.clipboard_pinned_only || item.pin_key.is_some())
+        .cloned()
+        .collect();
+    if scope == ViewScope::Overlay && !row.clipboard_show_contents {
+        for item in &mut items {
+            "• • •".clone_into(&mut item.preview);
+            item.custom_title = None;
+            item.thumbnail_path = None;
+            item.swatch = None;
+        }
+    }
+    ClipboardViewData {
+        mode: row.clipboard_mode,
+        max_items,
+        pinned_only: row.clipboard_pinned_only,
+        show_contents: row.clipboard_show_contents || scope == ViewScope::Designer,
+        enabled: sources.clipboard.enabled || scope == ViewScope::Designer,
+        paused: sources.clipboard.paused,
+        total_items: sources.clipboard.total_items,
+        items,
+        offset: 0,
+        shift: 0,
+    }
+}
+
 /// The entry for an app named in a list. Running state comes from the open
 /// windows and the app rows; an app nothing knows is shown as not running,
 /// named by its id.
@@ -651,7 +888,7 @@ fn app_entry(id: &str, sources: &SwitcherSources) -> RowApp {
         .chain(&sources.rows.most_used)
         .find(|app| app.app.id == id)
         .cloned();
-    match known {
+    let mut entry = match known {
         Some(app) => RowApp {
             open: app.open || open,
             ..app
@@ -664,7 +901,11 @@ fn app_entry(id: &str, sources: &SwitcherSources) -> RowApp {
                 .map_or_else(|| ForegroundApp::unnamed(id.to_owned()), |w| w.app.clone()),
             open,
         },
+    };
+    if let Some(name) = sources.names.get(id) {
+        entry.app.display_name.clone_from(name);
     }
+    entry
 }
 
 /// Pointer selection over a view. Moving the pointer selects the tile under it;
@@ -681,7 +922,7 @@ impl CanvasSelection {
     /// `tab`, and select that tab. Without such a tab it opens as [`open`](Self::open) does.
     #[must_use]
     pub fn open_on_tab(mut view: CanvasView, tab: u8) -> Self {
-        let Some(rect) = view.tab_hit(usize::from(tab)) else {
+        let Some(rect) = view.tabs.get(usize::from(tab)).copied() else {
             return Self::open(view);
         };
         let pointer = (
@@ -714,13 +955,19 @@ impl CanvasSelection {
             .rows
             .iter()
             .find(|row| row.kind == RowKind::Windows)
-            .and_then(|row| row.tiles.get(1))
+            .and_then(|row| {
+                row.tiles
+                    .iter()
+                    .filter(|tile| tile.entry.is_selectable())
+                    .nth(1)
+            })
             .map(centre);
         let first = view
             .rows
             .iter()
             .flat_map(|row| row.tiles.iter())
-            .next()
+            .find(|tile| tile.entry.is_selectable())
+            .or_else(|| view.rows.iter().flat_map(|row| row.tiles.iter()).next())
             .map(centre);
         let start_at = match start {
             StartOn::Previous => previous.or(first),
@@ -733,12 +980,20 @@ impl CanvasSelection {
         Self { view, pointer }
     }
 
-    /// Move the pointer by `dx`, `dy` mouse counts. The pointer always selects the
-    /// tile it is nearest to, so gaps and edges never leave a stale selection.
-    /// Returns whether the selection changed.
+    /// Move the pointer by `dx`, `dy` mouse counts using the default step size.
+    /// The pointer always selects the tile it is nearest to, so gaps and edges
+    /// never leave a stale selection. Returns whether the selection changed.
     pub fn motion(&mut self, dx: i16, dy: i16) -> bool {
+        self.motion_with_step(dx, dy, StepPx::DEFAULT)
+    }
+
+    /// Move the pointer by `dx`, `dy` mouse counts scaled by `step`. The
+    /// pointer always selects the tile it is nearest to, so gaps and edges
+    /// never leave a stale selection. Returns whether the selection changed.
+    pub fn motion_with_step(&mut self, dx: i16, dy: i16, step: StepPx) -> bool {
         let pitch = logical_px(self.view.cell.px() + self.view.cell.gap());
-        let gain = pitch / COUNTS_PER_TILE;
+        let counts = COUNTS_PER_TILE * (f32::from(step.get()) / f32::from(StepPx::DEFAULT.get()));
+        let gain = pitch / counts.max(1.0);
         let x = (self.pointer.0 + f32::from(dx) * gain).clamp(0.0, last_px(self.view.w));
         let y = (self.pointer.1 + f32::from(dy) * gain).clamp(0.0, last_px(self.view.h));
         self.pointer = (x, y);
@@ -925,8 +1180,15 @@ mod tests {
             .find(|row| row.kind == RowKind::List)
             .expect("default layout has a list row");
         row.when = vec!["com.example.edit".to_owned()];
-        // Kept on screen when empty, so only the app-in-front rule decides.
-        row.when_empty = WhenEmpty::Keep;
+        row.tiles.push(super::super::Tile {
+            col: 0,
+            line: 0,
+            w: 1,
+            h: 1,
+            content: TileContent::App("com.example.tool".to_owned()),
+            locked: false,
+            tint: None,
+        });
         let mut src = sources(&[]);
         src.frontmost = Some("com.example.other".to_owned());
         let hidden = layout.view(&src);
@@ -1035,309 +1297,5 @@ mod tests {
             previous.selection(),
             Some(ViewEntry::Window(window)) if window.id == 7
         ));
-    }
-}
-
-#[cfg(test)]
-mod frame_tests {
-    use super::super::{CLOSE_INSET, CLOSE_SIZE};
-    use super::*;
-
-    /// The default layout drawn with `columns` columns and no live sources.
-    fn view_with_columns(columns: u8) -> CanvasView {
-        let mut layout = SwitcherLayout::default_layout();
-        layout.columns = columns;
-        layout.view(&SwitcherSources::default())
-    }
-
-    #[test]
-    fn the_common_frame_is_the_largest_width_and_height() {
-        let narrow = view_with_columns(3);
-        let wide = view_with_columns(6);
-        assert!(wide.w > narrow.w, "the test needs two widths");
-        assert_eq!(
-            common_frame(&[narrow.clone(), wide.clone()]),
-            (wide.w.max(narrow.w), wide.h.max(narrow.h))
-        );
-        assert_eq!(common_frame(&[]), (0, 0));
-    }
-
-    #[test]
-    fn a_narrow_page_fitted_into_the_frame_stays_inside_it_and_centred() {
-        let narrow = view_with_columns(3);
-        let wide = view_with_columns(6);
-        let (w, h) = common_frame(&[narrow.clone(), wide.clone()]);
-        let mut fitted = narrow.clone();
-        fitted.fit_into(w, h);
-
-        assert_eq!((fitted.w, fitted.h), (w, h));
-        let shift = (w - narrow.w) / 2;
-        for (before, after) in narrow.rows.iter().zip(&fitted.rows) {
-            assert_eq!(after.body.x, before.body.x + shift);
-            assert_eq!(after.body.y, before.body.y, "rows keep their height");
-            for (tile_before, tile_after) in before.tiles.iter().zip(&after.tiles) {
-                assert_eq!(tile_after.rect.x, tile_before.rect.x + shift);
-                assert_eq!(tile_after.rect.y, tile_before.rect.y);
-                assert!(tile_after.rect.x + tile_after.rect.w <= w);
-            }
-        }
-    }
-
-    #[test]
-    fn fitting_a_view_into_its_own_size_changes_nothing() {
-        let view = view_with_columns(4);
-        let mut same = view.clone();
-        same.fit_into(view.w, view.h);
-        assert_eq!(same, view);
-    }
-
-    /// One page per name, each laid out with `columns` columns, so the pages of
-    /// one showing have different natural widths and the same tab names.
-    fn pages_of_showing(names: &[String], columns: &[u8]) -> Vec<CanvasView> {
-        columns
-            .iter()
-            .enumerate()
-            .map(|(index, &columns)| {
-                let mut layout = SwitcherLayout::default_layout();
-                layout.columns = columns;
-                let page = u8::try_from(index).unwrap_or(0);
-                layout.view_page_with_header(&SwitcherSources::default(), names, page, Header::Band)
-            })
-            .collect()
-    }
-
-    #[test]
-    fn every_page_of_a_showing_keeps_its_tabs_and_close_button_while_rows_centre() {
-        let names: Vec<String> = std::iter::once(String::new())
-            .chain((1..4).map(|page| format!("Page {page} with a long name")))
-            .collect();
-        let mut pages = pages_of_showing(&names, &[2, 6, 4]);
-        let natural: Vec<(u32, Vec<Rect>)> = pages
-            .iter()
-            .map(|view| (view.w, view.rows.iter().map(|row| row.body).collect()))
-            .collect();
-        let widths: Vec<u32> = pages.iter().map(|view| view.w).collect();
-        assert!(
-            widths.iter().max() != widths.iter().min(),
-            "the test needs pages of different natural widths"
-        );
-        let (frame_w, frame_h) = common_frame(&pages);
-        for view in &mut pages {
-            view.fit_into(frame_w, frame_h);
-        }
-        let first = &pages[0];
-        let close_x = frame_w - CLOSE_INSET - CLOSE_SIZE;
-        for (index, view) in pages.iter().enumerate() {
-            assert_eq!(view.w, frame_w);
-            assert_eq!(view.tabs, first.tabs, "page {index}: tab rects moved");
-            assert_eq!(view.tab_strip, first.tab_strip, "page {index}: strip moved");
-            assert_eq!(
-                view.w - CLOSE_INSET - CLOSE_SIZE,
-                close_x,
-                "page {index}: Close moved"
-            );
-            let (natural_w, bodies) = &natural[index];
-            let shift = (frame_w - natural_w) / 2;
-            for (row, body) in view.rows.iter().zip(bodies) {
-                assert_eq!(row.body.x, body.x + shift, "page {index}: row not centred");
-            }
-            for i in 0..view.tabs.len() {
-                let Some(hit) = view.tab_hit(i) else {
-                    continue;
-                };
-                let picked = view.tab_at(hit.x + hit.w / 2, hit.y + hit.h / 2);
-                assert_eq!(
-                    picked,
-                    u8::try_from(i).ok(),
-                    "page {index}: pick misses tab {i}"
-                );
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tab_tests {
-    use super::super::{TAB_GAP, TAB_H, TAB_NAMED_MIN_W, TAB_TRAILING, TabStrip};
-    use super::*;
-
-    fn names(count: usize, len: usize) -> Vec<String> {
-        (0..count)
-            .map(|page| {
-                if page == 0 {
-                    String::new()
-                } else {
-                    format!("{page}{}", "W".repeat(len))
-                }
-            })
-            .collect()
-    }
-
-    #[test]
-    fn six_long_names_scroll_and_stay_clear_of_the_close_button() {
-        let names = names(6, 31);
-        let (body_w, pad) = (480, 10);
-        for selected in 0..names.len() {
-            let strip = tab_layout(&names, body_w, pad, selected);
-            assert_eq!(strip.tabs.len(), names.len());
-            if selected + 1 == names.len() {
-                assert!(
-                    strip.scroll > 0,
-                    "the last of six long names scrolls the strip"
-                );
-            }
-            assert_eq!(strip.visible.x, pad);
-            assert_eq!(strip.visible.w, body_w - TAB_TRAILING);
-            for tab in &strip.tabs {
-                assert!(
-                    tab.w >= TAB_NAMED_MIN_W,
-                    "tab {tab:?} narrower than the floor"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_short_name_gets_its_own_width_within_the_clamp() {
-        // The first tab is the empty name, shown as "Page 1" (six characters).
-        let names = [String::new(), "Hi".to_owned()];
-        let strip = tab_layout(&names, 600, 10, 0);
-        assert_eq!(strip.tabs[0].w, 6 * 13 / 2 + 20);
-        assert_eq!(
-            strip.tabs[1].w, TAB_NAMED_MIN_W,
-            "a short name is clamped up to the minimum"
-        );
-        assert_eq!(strip.tabs[1].x, strip.tabs[0].x + strip.tabs[0].w + TAB_GAP);
-        assert_eq!(strip.scroll, 0, "tabs that fit do not scroll");
-        assert_eq!(
-            tab_layout(&names[..1], 600, 10, 0),
-            TabStrip::default(),
-            "one page has no tabs"
-        );
-    }
-
-    #[test]
-    fn the_selected_tab_is_scrolled_fully_into_view() {
-        let names = names(6, 20);
-        for selected in 0..names.len() {
-            let strip = tab_layout(&names, 300, 10, selected);
-            let tab = strip.tabs[selected];
-            assert!(
-                tab.x >= strip.scroll,
-                "tab {selected} is scrolled off the left"
-            );
-            assert!(
-                tab.x + tab.w <= strip.scroll + strip.visible.w,
-                "tab {selected} runs past the strip"
-            );
-        }
-    }
-
-    #[test]
-    fn a_clipped_tab_has_no_target_past_the_strip() {
-        let names = names(6, 20);
-        let mut view = empty_tab_view(&names, 300, 10, 5);
-        view.tab_strip = Rect {
-            x: 10,
-            y: 10,
-            w: 200,
-            h: TAB_H,
-        };
-        for index in 0..view.tabs.len() {
-            if let Some(hit) = view.tab_hit(index) {
-                assert!(
-                    hit.x >= view.tab_strip.x
-                        && hit.x + hit.w <= view.tab_strip.x + view.tab_strip.w
-                );
-            }
-        }
-        assert_eq!(
-            view.tab_hit(0),
-            None,
-            "the first tab is scrolled out of view"
-        );
-        assert_eq!(
-            view.tab_at(9, 12),
-            None,
-            "a point left of the strip is no target"
-        );
-        let shown = view.tab_hit(5).expect("the selected tab is visible");
-        assert_eq!(view.tab_at(shown.x + shown.w / 2, shown.y + 1), Some(5));
-    }
-
-    /// A view carrying only the tab fields of a strip laid out over `names`.
-    fn empty_tab_view(names: &[String], body_w: u32, pad: u32, selected: usize) -> CanvasView {
-        let strip = tab_layout(names, body_w, pad, selected);
-        let mut view =
-            SwitcherLayout::default_layout().view_page(&SwitcherSources::default(), &[], 0);
-        view.tabs = strip.tabs;
-        view.tab_strip = strip.visible;
-        view.tab_scroll = strip.scroll;
-        view
-    }
-}
-
-#[cfg(test)]
-mod empty_row_tests {
-    use super::*;
-
-    /// The default layout plus one list row with no tiles, set to `when_empty`.
-    fn with_empty_list(when_empty: WhenEmpty) -> SwitcherLayout {
-        let mut layout = SwitcherLayout::default_layout();
-        let mut row = Row::list(900, "Empty".to_owned());
-        row.when_empty = when_empty;
-        layout.rows.push(row);
-        layout
-    }
-
-    fn shows_row(view: &CanvasView, id: u16) -> bool {
-        view.rows.iter().any(|row| row.id == id)
-    }
-
-    #[test]
-    fn an_empty_row_set_to_hide_takes_no_space_in_the_overlay() {
-        let layout = with_empty_list(WhenEmpty::Hide);
-        let view = layout.view(&SwitcherSources::default());
-        assert!(!shows_row(&view, 900));
-        let without = {
-            let mut bare = layout.clone();
-            bare.rows.retain(|row| row.id != 900);
-            bare.view(&SwitcherSources::default())
-        };
-        assert_eq!(view.h, without.h, "a hidden empty row does not add height");
-    }
-
-    #[test]
-    fn an_empty_row_set_to_keep_stays_in_the_overlay() {
-        let layout = with_empty_list(WhenEmpty::Keep);
-        let view = layout.view(&SwitcherSources::default());
-        assert!(shows_row(&view, 900));
-    }
-
-    #[test]
-    fn the_designer_always_shows_an_empty_row() {
-        let layout = with_empty_list(WhenEmpty::Hide);
-        let view = layout.view_for_designer(&SwitcherSources::default());
-        assert!(shows_row(&view, 900));
-    }
-
-    #[test]
-    fn a_view_tile_carries_its_own_look() {
-        let mut layout = SwitcherLayout::default_layout();
-        let app = TileContent::App("com.example.look".to_owned());
-        layout.place(2, (0, 0), (2, 1), app).expect("fits");
-        let look = TileLook {
-            tint: None,
-            style: Some(super::super::TileStyle::Outlined),
-        };
-        layout.set_tile_look(2, 0, look).expect("the tile exists");
-        let view = layout.view(&SwitcherSources::default());
-        let tile = view
-            .rows
-            .iter()
-            .find(|row| row.id == 2)
-            .and_then(|row| row.tiles.first())
-            .expect("the placed tile shows");
-        assert_eq!(tile.look, look);
     }
 }

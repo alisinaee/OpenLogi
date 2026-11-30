@@ -8,6 +8,7 @@ pub mod api;
 pub mod assets;
 pub mod backlight;
 pub mod camera;
+pub mod clipboard;
 pub mod config;
 pub mod diag;
 pub mod fixture;
@@ -15,8 +16,9 @@ pub mod fixture;
 mod input_monitoring;
 pub mod light;
 pub mod list;
+pub mod mcp;
 pub mod snapshot;
-pub mod switcher;
+pub mod workspace;
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -46,8 +48,13 @@ pub enum Command {
     /// Inspect and control standalone Logitech lights.
     #[command(subcommand)]
     Light(light::LightCmd),
-    /// Open or close the app switcher canvas without a mouse button.
-    Switcher(switcher::SwitcherArgs),
+    /// Clipboard history through the running agent: list, search, pin, clear.
+    #[command(subcommand)]
+    Clipboard(clipboard::ClipboardCmd),
+    /// Native Workspaces: profiles, capture, plan, restore, verify, spaces, windows.
+    Workspace(workspace::WorkspaceArgs),
+    /// Unified JSON-RPC 2.0 MCP server over stdio (Devices, Workspaces, Clipboard, Config).
+    Mcp,
 }
 
 impl Command {
@@ -71,7 +78,9 @@ impl Command {
             Self::Diag(cmd) => cmd.run().await?,
             Self::Fixture(cmd) => cmd.run().await?,
             Self::Light(cmd) => cmd.run().await?,
-            Self::Switcher(args) => switcher::run(args).await?,
+            Self::Clipboard(cmd) => cmd.run().await?,
+            Self::Workspace(args) => return workspace::run(args).await,
+            Self::Mcp => return mcp::run(),
         }
         Ok(ExitCode::SUCCESS)
     }

@@ -341,86 +341,22 @@ pub fn plan_for_device(
     // gesture at once, each armed with its own raw-XY divert (the capture
     // target below derives the CIDs to divert from this map's keys).
     let gesture_bindings = hidpp_gesture_maps_for(config, Some(config_key), app);
-    let mut divert_gesture_buttons = Vec::new();
     let motion_buttons = motion_streaming_buttons(&bindings);
-    if os_mouse_hook_available {
-        divert_gesture_buttons.extend(DIVERTABLE_STANDARD_BUTTONS.into_iter().filter(
-            |(_, button)| {
-                side_gesture_bindings.contains_key(button) || motion_buttons.contains(button)
-            },
-        ));
-    }
-    if gesture_bindings.contains_key(&ButtonId::DpiToggle)
-        || motion_buttons.contains(&ButtonId::DpiToggle)
-    {
-        divert_gesture_buttons.extend(
-            DPI_MODE_SHIFT_CIDS
-                .into_iter()
-                .map(|cid| (cid, ButtonId::DpiToggle)),
-        );
-    }
-    // Wheel-hold turns the main wheel into a virtual thumb wheel, which works
-    // only while the agent can post scroll events. Without the mouse hook
-    // (on macOS, without Accessibility) Back/Forward are plain-diverted below
-    // like a long press instead: the click still runs, and the wheel stays
-    // native. Arming then diverts raw wheel only where a control offers it.
-    let divert_wheel_buttons: Vec<(u16, ButtonId)> =
-        if os_mouse_hook_available && config.app_settings.capture_mouse_events {
-            DIVERTABLE_STANDARD_BUTTONS
-                .into_iter()
-                .filter(|(_, button)| button.supports_wheel_hold())
-                .filter(|(_, button)| bindings.get(button).is_some_and(Binding::is_wheel_hold))
-                .collect()
-        } else {
-            Vec::new()
-        };
-    // The HID++ gesture sources never reach the OS hook, so a non-default
-    // single binding on one is deliverable only via a plain HID++ divert — but
-    // only while the source is NOT in gesture mode (the raw-XY gesture divert
-    // owns a gesturing source's CID).
-    let plain_sources = GESTURE_SOURCE_BUTTONS
-        .into_iter()
-        .filter(|(_, button)| !gesture_bindings.contains_key(button));
-    let divert_buttons: Vec<(u16, ButtonId)> = DIVERTABLE_STANDARD_BUTTONS
-        .into_iter()
-        .chain(plain_sources)
-        // These controls are owned by the OS-hook path. The capture opt-out
-        // must leave them native even when they carry a non-default binding;
-        // HID++-only controls remain independently remappable.
-        .filter(|(_, button)| {
-            config.app_settings.capture_mouse_events || !button.is_os_hook_button()
-        })
-        .filter(|(_, button)| !oshook.contains_key(button))
-        .filter(|entry| !divert_wheel_buttons.contains(entry))
-        .filter(|(_, button)| {
-            bindings.get(button).is_some_and(|binding| {
-                // Both decide on release whether the click runs, which only
-                // the shared button runtime can do.
-                if matches!(binding, Binding::LongPress(_) | Binding::WheelHold(_)) {
-                    return true;
-                }
-                let action = binding.click_action();
-                // Gesture sources have no host-visible firmware action, so any
-                // single binding needs the divert. `None` leaves them native.
-                if GESTURE_SOURCE_BUTTONS.iter().any(|(_, source)| source == button) {
-                    action != Action::None
-                } else {
-                    action != default_binding(*button)
-                }
-            })
-        })
-        .collect();
-    let thumbwheel_bindings_nondefault = [
-        ButtonId::Thumbwheel,
-        ButtonId::ThumbwheelScrollUp,
-        ButtonId::ThumbwheelScrollDown,
-    ]
-    .iter()
-    .any(|button| {
-        bindings
-            .get(button)
-            .is_some_and(|binding| binding.click_action() != default_binding(*button))
-    });
+    let divert_gesture_buttons = gesture_divert_buttons(
+        os_mouse_hook_available,
+        &side_gesture_bindings,
+        &gesture_bindings,
+        &motion_buttons,
+    );
+    let divert_wheel_buttons =
+        wheel_hold_divert_buttons(config, &bindings, os_mouse_hook_available);
+    let divert_buttons = plain_divert_buttons(
+        config,
+        &bindings,
+        &oshook,
+        &gesture_bindings,
+        &divert_wheel_buttons,
+    );
     let thumbwheel_sensitivity = config.thumbwheel_sensitivity(config_key);
     DeviceCapturePlan {
         target: CaptureTarget {
@@ -428,7 +364,7 @@ pub fn plan_for_device(
             route,
             spec: CaptureSpec {
                 capture_thumbwheel: thumbwheel_sensitivity != ThumbwheelSensitivity::DEFAULT
-                    || thumbwheel_bindings_nondefault,
+                    || thumbwheel_bindings_nondefault(&bindings),
                 divert_gesture_sources: GESTURE_SOURCE_BUTTONS
                     .into_iter()
                     .filter(|(_, button)| {
@@ -459,6 +395,119 @@ pub fn plan_for_device(
             shift_bindings: shift_bindings_for(config, config_key),
         },
     }
+}
+
+/// Gesture-source and DPI-toggle buttons diverted through the OS mouse hook
+/// or the HID++ raw-XY gesture divert.
+fn gesture_divert_buttons(
+    os_mouse_hook_available: bool,
+    side_gesture_bindings: &BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
+    gesture_bindings: &BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
+    motion_buttons: &[ButtonId],
+) -> Vec<(u16, ButtonId)> {
+    let mut divert = Vec::new();
+    if os_mouse_hook_available {
+        divert.extend(
+            DIVERTABLE_STANDARD_BUTTONS
+                .into_iter()
+                .filter(|(_, button)| {
+                    side_gesture_bindings.contains_key(button) || motion_buttons.contains(button)
+                }),
+        );
+    }
+    if gesture_bindings.contains_key(&ButtonId::DpiToggle)
+        || motion_buttons.contains(&ButtonId::DpiToggle)
+    {
+        divert.extend(
+            DPI_MODE_SHIFT_CIDS
+                .into_iter()
+                .map(|cid| (cid, ButtonId::DpiToggle)),
+        );
+    }
+    divert
+}
+
+/// Wheel-hold turns the main wheel into a virtual thumb wheel, which works
+/// only while the agent can post scroll events. Without the mouse hook
+/// (on macOS, without Accessibility) Back/Forward are plain-diverted below
+/// like a long press instead: the click still runs, and the wheel stays
+/// native. Arming then diverts raw wheel only where a control offers it.
+fn wheel_hold_divert_buttons(
+    config: &Config,
+    bindings: &BTreeMap<ButtonId, Binding>,
+    os_mouse_hook_available: bool,
+) -> Vec<(u16, ButtonId)> {
+    if os_mouse_hook_available && config.app_settings.capture_mouse_events {
+        DIVERTABLE_STANDARD_BUTTONS
+            .into_iter()
+            .filter(|(_, button)| button.supports_wheel_hold())
+            .filter(|(_, button)| bindings.get(button).is_some_and(Binding::is_wheel_hold))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Plain HID++ diverts for every standard and gesture-source button whose
+/// binding is non-default, excluding buttons owned elsewhere.
+fn plain_divert_buttons(
+    config: &Config,
+    bindings: &BTreeMap<ButtonId, Binding>,
+    oshook: &BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
+    gesture_bindings: &BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
+    divert_wheel_buttons: &[(u16, ButtonId)],
+) -> Vec<(u16, ButtonId)> {
+    // The HID++ gesture sources never reach the OS hook, so a non-default
+    // single binding on one is deliverable only via a plain HID++ divert — but
+    // only while the source is NOT in gesture mode (the raw-XY gesture divert
+    // owns a gesturing source's CID).
+    let plain_sources = GESTURE_SOURCE_BUTTONS
+        .into_iter()
+        .filter(|(_, button)| !gesture_bindings.contains_key(button));
+    DIVERTABLE_STANDARD_BUTTONS
+        .into_iter()
+        .chain(plain_sources)
+        // These controls are owned by the OS-hook path. The capture opt-out
+        // must leave them native even when they carry a non-default binding;
+        // HID++-only controls remain independently remappable.
+        .filter(|(_, button)| {
+            config.app_settings.capture_mouse_events || !button.is_os_hook_button()
+        })
+        .filter(|(_, button)| !oshook.contains_key(button))
+        .filter(|entry| !divert_wheel_buttons.contains(entry))
+        .filter(|(_, button)| {
+            bindings.get(button).is_some_and(|binding| {
+                // Both decide on release whether the click runs, which only
+                // the shared button runtime can do.
+                if matches!(binding, Binding::LongPress(_) | Binding::WheelHold(_)) {
+                    return true;
+                }
+                let action = binding.click_action();
+                // Gesture sources have no host-visible firmware action, so any
+                // single binding needs the divert. `None` leaves them native.
+                if GESTURE_SOURCE_BUTTONS.iter().any(|(_, source)| source == button) {
+                    action != Action::None
+                } else {
+                    action != default_binding(*button)
+                }
+            })
+        })
+        .collect()
+}
+
+/// Whether any thumbwheel control carries a binding other than its default.
+fn thumbwheel_bindings_nondefault(bindings: &BTreeMap<ButtonId, Binding>) -> bool {
+    [
+        ButtonId::Thumbwheel,
+        ButtonId::ThumbwheelScrollUp,
+        ButtonId::ThumbwheelScrollDown,
+    ]
+    .iter()
+    .any(|button| {
+        bindings
+            .get(button)
+            .is_some_and(|binding| binding.click_action() != default_binding(*button))
+    })
 }
 
 #[cfg(test)]

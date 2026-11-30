@@ -26,9 +26,113 @@ pub enum Widget {
     KeyboardLayout,
     /// The output of the user's own command.
     Script(ScriptWidget),
+    /// The Persian date, the month, and Iran's official holidays.
+    PersianCalendar,
+    /// The networks and VPNs connected now.
+    Connections,
+    /// One network. Choosing it with a click turns it on or off.
+    NetworkSwitch(NetworkTarget),
+    /// Bytes moved over the physical networks today.
+    DataUsage,
+    /// How much of an AI tool's allowance is used.
+    AiUsage(AiTool),
+    /// Whether the computer is kept awake. Choosing it toggles that.
+    KeepAwake,
+    /// The sound volume. Choosing it mutes or unmutes.
+    Volume,
+    /// The newest clipboard items. Choosing it opens the clipboard panel.
+    Clipboard,
+    /// Native workspace status and quick-restore tile. Choosing it opens Workspaces.
+    Workspace,
+}
+
+/// What a [`Widget::NetworkSwitch`] turns on and off.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkTarget {
+    /// The Wi-Fi radio.
+    Wifi,
+    /// The VPN with this name in the system's settings.
+    Vpn(String),
+}
+
+/// An AI tool whose usage a tile shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiTool {
+    /// Claude Code: today's tokens from its local logs, and the limits when
+    /// the user has installed `CodexBar`.
+    Claude,
+    /// Antigravity, from its own `agy` usage report.
+    Antigravity,
+    /// Codex, when the user has installed `CodexBar`.
+    Codex,
+}
+
+impl AiTool {
+    /// The tool's product name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Antigravity => "Antigravity",
+            Self::Codex => "Codex",
+        }
+    }
 }
 
 impl Widget {
+    /// Whether clicking the widget on a canvas that stays open does something.
+    /// The one owner of that decision.
+    #[must_use]
+    pub fn is_clickable(&self) -> bool {
+        match self {
+            Self::NowPlaying
+            | Self::KeyboardLayout
+            | Self::NetworkSwitch(_)
+            | Self::KeepAwake
+            | Self::Volume
+            | Self::Clipboard
+            | Self::Workspace => true,
+            Self::Script(script) => !script.on_choose.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// Whether a held pointer may land on the widget. A network switch takes a
+    /// deliberate click only, so letting go of a hold never drops a connection.
+    #[must_use]
+    pub fn is_selectable(&self) -> bool {
+        self.is_clickable() && !matches!(self, Self::NetworkSwitch(_))
+    }
+
+    /// Whether choosing it leaves the canvas open, as a toggle does.
+    #[must_use]
+    pub const fn stays_open(&self) -> bool {
+        matches!(
+            self,
+            Self::NowPlaying
+                | Self::KeyboardLayout
+                | Self::NetworkSwitch(_)
+                | Self::KeepAwake
+                | Self::Volume
+        )
+    }
+
+    /// Whether taking a reading starts another program or reads many files.
+    #[must_use]
+    pub const fn is_slow(&self) -> bool {
+        matches!(
+            self,
+            Self::Script(_)
+                | Self::NowPlaying
+                | Self::Connections
+                | Self::NetworkSwitch(_)
+                | Self::AiUsage(_)
+                | Self::Volume
+        )
+    }
+
     /// The size in cells a widget tile is placed at from the designer: 1×1.
     /// Widgets never push other tiles; the user resizes one afterwards.
     #[must_use]
@@ -42,10 +146,17 @@ impl Widget {
     pub fn interval(&self) -> Duration {
         match self {
             Self::Clock(_) => Duration::from_secs(1),
-            Self::Cpu | Self::Memory | Self::Network | Self::NowPlaying | Self::KeyboardLayout => {
-                Duration::from_secs(2)
-            }
-            Self::Storage => Duration::from_secs(60),
+            Self::Cpu
+            | Self::Memory
+            | Self::Network
+            | Self::NowPlaying
+            | Self::KeyboardLayout
+            | Self::Clipboard
+            | Self::Workspace => Duration::from_secs(2),
+            Self::KeepAwake | Self::Volume | Self::NetworkSwitch(_) => Duration::from_secs(3),
+            Self::Connections | Self::DataUsage => Duration::from_secs(5),
+            Self::Storage | Self::PersianCalendar => Duration::from_secs(60),
+            Self::AiUsage(_) => Duration::from_secs(120),
             Self::DeviceBattery => Duration::from_secs(30),
             Self::Script(script) => Duration::from_secs(u64::from(script.every_s)),
         }
@@ -75,8 +186,7 @@ pub struct ScriptWidget {
     /// Title drawn on the tile, at most `MAX_NAME_CHARS` characters.
     pub title: String,
     /// Command run when the tile is chosen. Empty for none.
-    /// Never skipped on serialize: a `Widget` is a key of the bincode IPC's
-    /// `readings` map, so its fields must always be encoded.
+    // Always encoded: a skipped field corrupts the positional bincode IPC.
     #[serde(default)]
     pub on_choose: String,
 }
@@ -92,6 +202,34 @@ pub struct Reading {
     pub percent: Option<u8>,
     /// Whether the value can be trusted.
     pub freshness: Freshness,
+    /// Labelled lines a large tile lists: limits, connections.
+    pub rows: Vec<ReadingRow>,
+    /// The month a calendar tile draws.
+    pub month: Option<MonthGrid>,
+}
+
+/// One labelled line of a reading.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingRow {
+    /// What the line is.
+    pub label: String,
+    /// Its value.
+    pub value: String,
+    /// A 0..=100 level for its bar.
+    pub percent: Option<u8>,
+}
+
+/// One month as a calendar tile draws it, in weeks that start on Saturday.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonthGrid {
+    /// The weekday of day 1, Saturday being 0.
+    pub first_weekday: u8,
+    /// How many days the month has.
+    pub days: u8,
+    /// Today's day.
+    pub today: u8,
+    /// The official holidays, by day.
+    pub holidays: Vec<u8>,
 }
 
 /// How good a reading is.
@@ -135,7 +273,10 @@ mod tests {
 
     #[test]
     fn each_widget_refreshes_at_its_own_rate() {
-        assert_eq!(Widget::Clock(ClockStyle::H24).interval(), Duration::from_secs(1));
+        assert_eq!(
+            Widget::Clock(ClockStyle::H24).interval(),
+            Duration::from_secs(1)
+        );
         assert_eq!(Widget::Cpu.interval(), Duration::from_secs(2));
         assert_eq!(Widget::Memory.interval(), Duration::from_secs(2));
         assert_eq!(Widget::Storage.interval(), Duration::from_secs(60));
@@ -165,5 +306,27 @@ mod tests {
         assert_eq!(reading.freshness, Freshness::Unavailable);
         assert!(reading.primary.is_empty());
         assert_eq!(reading.percent, None);
+    }
+
+    #[test]
+    fn the_clipboard_tile_round_trips_through_toml() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Holder {
+            widget: Widget,
+        }
+        let held = Holder {
+            widget: Widget::Clipboard,
+        };
+        let text = toml::to_string(&held).expect("serializes");
+        let back: Holder = toml::from_str(&text).expect("parses");
+        assert_eq!(back, held);
+        assert!(text.contains("clipboard"));
+    }
+
+    #[test]
+    fn the_clipboard_tile_is_clickable_and_refreshes() {
+        assert!(Widget::Clipboard.is_clickable());
+        assert_eq!(Widget::Clipboard.default_span(), (1, 1));
+        assert_eq!(Widget::Clipboard.interval(), Duration::from_secs(2));
     }
 }

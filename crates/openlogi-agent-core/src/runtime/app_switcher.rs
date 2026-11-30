@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use openlogi_core::binding::{APP_SWITCHER_HOLD_LIMIT, Action};
+use openlogi_core::binding::{APP_SWITCHER_HOLD_LIMIT, Action, StepPx};
 use openlogi_core::switcher_layout::CanvasSelection;
 
 /// Runs the action a switcher cell holds, as a button binding would. The
@@ -34,14 +34,16 @@ use crate::switcher::{SwitcherPort, SwitcherTarget};
 struct Overlay {
     port: Arc<dyn SwitcherPort>,
     run: ActionRunner,
+    step: StepPx,
     selection: Option<CanvasSelection>,
 }
 
 impl Overlay {
-    fn new(port: Arc<dyn SwitcherPort>, run: ActionRunner) -> Self {
+    fn new(port: Arc<dyn SwitcherPort>, run: ActionRunner, step: StepPx) -> Self {
         Self {
             port,
             run,
+            step,
             selection: None,
         }
     }
@@ -50,11 +52,15 @@ impl Overlay {
     /// selected cell moved.
     fn motion(&mut self, dx: i16, dy: i16) {
         let Self {
-            port, selection, ..
+            port,
+            step,
+            selection,
+            ..
         } = self;
         let opened = selection.is_none();
-        let selection = selection.get_or_insert_with(|| CanvasSelection::open_from(port.snapshot(), port.start_on()));
-        let moved = selection.motion(dx, dy);
+        let selection = selection
+            .get_or_insert_with(|| CanvasSelection::open_from(port.snapshot(), port.start_on()));
+        let moved = selection.motion_with_step(dx, dy, *step);
         // The pointer reached the tab of another page: the hold goes on there,
         // with the pointer on that same tab.
         if let Some(tab) = selection.selected_tab()
@@ -230,8 +236,8 @@ impl HeldAppSwitchers {
 
     /// Open the switcher for `press`, then replay the travel it was sent
     /// before it opened.
-    pub(super) fn start(&mut self, press: &PressToken) {
-        let overlay = Overlay::new(Arc::clone(&self.port), Arc::clone(&self.run));
+    pub(super) fn start(&mut self, press: &PressToken, step: StepPx) {
+        let overlay = Overlay::new(Arc::clone(&self.port), Arc::clone(&self.run), step);
         // A second start for one press replaces the first; its rows come down
         // without activating, since the press it followed was never released.
         self.by_press.insert(

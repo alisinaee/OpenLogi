@@ -710,27 +710,31 @@ impl ButtonInputHandle {
                 ..UnsentMotion::default()
             };
         }
-        let total_dx = owed.dx + i32::from(dx);
-        let total_dy = owed.dy + i32::from(dy);
-        let (send_dx, send_dy) = (clamp_counts(total_dx), clamp_counts(total_dy));
+        let total_horizontal = owed.dx + i32::from(dx);
+        let total_vertical = owed.dy + i32::from(dy);
+        let (send_horizontal, send_vertical) =
+            (clamp_counts(total_horizontal), clamp_counts(total_vertical));
         let sent = self
             .events
             .try_send(ButtonCommand::Input {
                 generation,
                 input: ButtonInput::MotionWhilePressed {
                     token: token.clone(),
-                    dx: send_dx,
-                    dy: send_dy,
+                    dx: send_horizontal,
+                    dy: send_vertical,
                 },
             })
             .is_ok();
-        let (kept_dx, kept_dy) = if sent {
-            (total_dx - i32::from(send_dx), total_dy - i32::from(send_dy))
+        let (kept_horizontal, kept_vertical) = if sent {
+            (
+                total_horizontal - i32::from(send_horizontal),
+                total_vertical - i32::from(send_vertical),
+            )
         } else {
-            (total_dx, total_dy)
+            (total_horizontal, total_vertical)
         };
-        owed.dx = kept_dx;
-        owed.dy = kept_dy;
+        owed.dx = kept_horizontal;
+        owed.dy = kept_vertical;
         sent
     }
 

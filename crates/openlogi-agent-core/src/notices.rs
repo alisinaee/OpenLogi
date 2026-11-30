@@ -132,14 +132,17 @@ impl NoticeBoard {
     }
 
     /// Show the app switcher canvas, replacing the one on show, until
-    /// [`Self::end_app_switcher`] or the hold's limit, whichever is first.
-    /// Callable from any thread: it takes a short lock and never waits.
+    /// [`Self::end_app_switcher`] or its lifetime expires, whichever is first.
+    /// Interactive (click-mode) canvases use a long lifetime instead of the hold
+    /// safety limit. Callable from any thread: it takes a short lock and never
+    /// waits.
     pub fn post_app_canvas(&self, view: CanvasView, language: Option<String>) {
-        self.post_for(
-            NoticeKind::AppCanvas { view },
-            language,
-            APP_SWITCHER_HOLD_LIMIT,
-        );
+        let lifetime = if view.interactive {
+            Duration::from_secs(3600)
+        } else {
+            APP_SWITCHER_HOLD_LIMIT
+        };
+        self.post_for(NoticeKind::AppCanvas { view }, language, lifetime);
     }
 
     /// Remove the app switcher from the board: its press ended.

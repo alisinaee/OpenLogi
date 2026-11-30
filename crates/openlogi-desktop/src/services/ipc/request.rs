@@ -16,6 +16,9 @@
 
 use std::future::Future;
 
+use openlogi_core::clipboard::{
+    ClearScope, ClipboardRuntimeStatus, MaccyImportError, PasteboardPermission,
+};
 use openlogi_core::config::{ConfigRevision, Lighting};
 use openlogi_core::hid::{
     BacklightChange, BacklightState, DeviceRoute, DisableKeysMask, DisableKeysState, Dpi, DpiInfo,
@@ -1062,23 +1065,6 @@ impl Request for CancelFlowPairing {
     }
 }
 
-/// Open the click-mode switcher on page `page` for the designer's Preview
-/// button. An unreachable agent shows nothing, and the designer says nothing.
-pub struct SwitcherPreview {
-    /// The page to show, counting from 0.
-    pub page: u32,
-}
-
-impl Request for SwitcherPreview {
-    type Answer = ();
-
-    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
-        client.switcher_preview(context::current(), self.page).await
-    }
-
-    fn deliver(self, _: Result<Self::Answer, Unavailable>, _: &UpdateSender) {}
-}
-
 /// Close Flow pairing. An unreachable agent has nothing open to close.
 pub struct StopFlowPairing;
 
@@ -1143,6 +1129,104 @@ impl Request for PollEventMonitor {
 
     fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
         let _ = self.reply.send(outcome.unwrap_or_default());
+    }
+}
+
+/// Read the clipboard history's runtime status for the Clipboard settings
+/// page. The answer goes back over `reply`; `None` means no agent answered.
+pub struct ReadClipboardStatus {
+    pub reply: oneshot::Sender<Option<ClipboardRuntimeStatus>>,
+}
+
+impl Request for ReadClipboardStatus {
+    type Answer = ClipboardRuntimeStatus;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client.clipboard_status(context::current()).await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
+        let _ = self.reply.send(outcome.ok());
+    }
+}
+
+/// Clear the clipboard history in `scope`; the number of items removed goes
+/// back over `reply`, `None` when no agent answered.
+pub struct ClipboardClear {
+    pub scope: ClearScope,
+    pub reply: oneshot::Sender<Option<u32>>,
+}
+
+impl Request for ClipboardClear {
+    type Answer = u32;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client.clipboard_clear(context::current(), self.scope).await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
+        let _ = self.reply.send(outcome.ok());
+    }
+}
+
+/// Pause or resume clipboard recording. `reply` is `true` when the agent
+/// took the change.
+pub struct ClipboardSetPaused {
+    pub paused: bool,
+    pub reply: oneshot::Sender<bool>,
+}
+
+impl Request for ClipboardSetPaused {
+    type Answer = ();
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client
+            .clipboard_set_paused(context::current(), self.paused)
+            .await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
+        let _ = self.reply.send(outcome.is_ok());
+    }
+}
+
+/// Import the local Maccy store into the clipboard history. The agent's
+/// verdict goes back over `reply`; `None` when no agent answered.
+pub struct ClipboardImportMaccy {
+    pub reply: oneshot::Sender<Option<Result<u32, MaccyImportError>>>,
+}
+
+impl Request for ClipboardImportMaccy {
+    type Answer = Result<u32, MaccyImportError>;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client
+            .clipboard_import_maccy(context::current(), None)
+            .await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
+        let _ = self.reply.send(outcome.ok());
+    }
+}
+
+/// Read the pasteboard permission again. The answer goes back over `reply`;
+/// `None` when no agent answered.
+pub struct ClipboardRefreshPermission {
+    pub reply: oneshot::Sender<Option<PasteboardPermission>>,
+}
+
+impl Request for ClipboardRefreshPermission {
+    type Answer = PasteboardPermission;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client
+            .clipboard_refresh_permission(context::current())
+            .await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
+        let _ = self.reply.send(outcome.ok());
     }
 }
 
@@ -1220,9 +1304,13 @@ commands! {
     ConfirmFlowPairing,
     CancelFlowPairing,
     StopFlowPairing,
-    SwitcherPreview,
     #[cfg(all(target_os = "macos", debug_assertions))]
     PollEventMonitor,
+    ReadClipboardStatus,
+    ClipboardClear,
+    ClipboardSetPaused,
+    ClipboardImportMaccy,
+    ClipboardRefreshPermission,
 }
 
 #[cfg(test)]

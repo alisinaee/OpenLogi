@@ -5,8 +5,9 @@
 //! service, registered once, and deliberately not coupled to the
 //! `launch_at_login` preference — the plist always carries the login trigger
 //! and supervision, while the preference is a config value the *agent* reads
-//! (the sunk-switch model), so the toggle never touches `SMAppService`. A
-//! service the user switched off under Login Items
+//! (the sunk-switch model), so the toggle never touches the agent's service.
+//! The GUI app's own login item (`ensure_gui_login_item`) does follow the
+//! toggle. A service the user switched off under Login Items
 //! ([`ServiceStatus::RequiresApproval`]) is never re-registered; the
 //! settings window surfaces it instead. `macos` owns every `SMAppService`
 //! call; `unsupported` reports `ServiceStatus::Unsupported` (a variant that
@@ -23,7 +24,9 @@ use macos as platform;
 use unsupported as platform;
 
 #[cfg(target_os = "macos")]
-pub use macos::{launchd_target, reregister_missing_job, run_launchctl};
+pub use macos::{
+    LAUNCHCTL_SERVICE_NOT_FOUND, agent_launchd_target, launchd_job_rejected, reregister_missing_job,
+};
 
 /// Where the agent service stands with launchd, mirroring
 /// `SMAppServiceStatus` plus a "not this platform" arm.
@@ -69,6 +72,28 @@ pub fn status() -> ServiceStatus {
 /// plist (bare dev binary), or launchd refusing. Never fails off macOS.
 pub fn ensure_registered() -> Result<(), String> {
     platform::ensure_registered()
+}
+
+/// Converge the GUI app's own login item with the launch-at-login setting.
+/// Blocking framework call: run it off the UI thread. Never fails off macOS.
+///
+/// # Errors
+///
+/// The framework's error description if the login item cannot be changed.
+pub fn ensure_gui_login_item(enabled: bool) -> Result<(), String> {
+    platform::ensure_gui_login_item(enabled)
+}
+
+/// Converge both login registrations with the launch-at-login setting: the
+/// agent service, then the GUI's own login item. Blocking framework calls, so
+/// run it off the UI thread. Never fails off macOS.
+pub fn sync_login_registration(enabled: bool) {
+    if let Err(error) = ensure_registered() {
+        tracing::warn!(error, "service registration failed");
+    }
+    if let Err(error) = ensure_gui_login_item(enabled) {
+        tracing::warn!(error, enabled, "GUI login item registration failed");
+    }
 }
 
 /// Open System Settings on the Login Items pane — where the user re-enables a

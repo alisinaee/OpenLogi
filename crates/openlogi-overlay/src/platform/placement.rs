@@ -3,6 +3,7 @@
 use gpui::{
     Bounds, DisplayId, Pixels, PlatformDisplay, Point, Size, WindowBounds, WindowOptions, point, px,
 };
+use openlogi_core::clipboard::PopupPosition;
 use tracing::warn;
 
 use crate::notice::{bottom_centre, centre, notice_window_options};
@@ -131,6 +132,44 @@ impl NoticePlacement {
     }
 }
 
+/// Options for the clipboard panel of `size`, placed so that `largest`, its
+/// size with the preview open, still fits the display.
+pub(crate) fn panel_window(
+    cx: &gpui::App,
+    size: Size<Pixels>,
+    largest: Size<Pixels>,
+    position: PopupPosition,
+    last: Option<(i32, i32)>,
+) -> WindowOptions {
+    let screen = cursor_screen(cx);
+    let area = screen.usable.or(screen.bounds).unwrap_or_default();
+    let wanted = match position {
+        PopupPosition::Cursor => screen.cursor,
+        PopupPosition::ScreenCenter => None,
+        PopupPosition::MenuBar => Some(point(area.right() - size.width, area.origin.y)),
+        PopupPosition::LastPosition => last.map(|(x, y)| {
+            let as_px = |value: i32| px(f32::from(i16::try_from(value).unwrap_or_default()));
+            point(as_px(x), as_px(y))
+        }),
+    };
+    let origin = wanted.unwrap_or_else(|| centre(area, size));
+    let max = point(
+        (area.right() - largest.width).max(area.origin.x),
+        (area.bottom() - largest.height).max(area.origin.y),
+    );
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            origin.clamp(&area.origin, &max),
+            size,
+        ))),
+        display_id: screen.display_id,
+        focus: true,
+        is_movable: true,
+        app_id: Some("openlogi-clipboard".to_owned()),
+        ..notice_window_options()
+    }
+}
+
 /// The display under the cursor, in the space GPUI positions its windows in.
 struct CursorScreen {
     display_id: Option<DisplayId>,
@@ -143,15 +182,28 @@ struct CursorScreen {
     usable: Option<Bounds<Pixels>>,
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "native cursor coordinates are screen-sized and exactly usable as GPUI f32 pixels"
-)]
 /// The GPUI display under the cursor, the one a notice opened now would sit on.
 pub(crate) fn cursor_display(cx: &gpui::App) -> Option<DisplayId> {
     cursor_screen(cx).display_id
 }
 
+/// The size of the usable part of the display under the cursor, where the
+/// platform reports one (the part free of the menu bar and Dock on macOS), or
+/// the whole display. The app switcher caps its canvas at a share of this.
+pub(crate) fn cursor_usable(cx: &gpui::App) -> Option<Size<Pixels>> {
+    let screen = cursor_screen(cx);
+    let display = screen
+        .display_id
+        .and_then(|id| cx.displays().into_iter().find(|display| display.id() == id));
+    display
+        .map(|display| display.visible_bounds().size)
+        .or_else(|| screen.bounds.map(|bounds| bounds.size))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "native cursor coordinates are screen-sized and exactly usable as GPUI f32 pixels"
+)]
 fn cursor_screen(cx: &gpui::App) -> CursorScreen {
     let cursor = openlogi_hook::cursor_position();
     // macOS GPUI bounds are display-relative; translate the global cursor
@@ -552,17 +604,4 @@ mod tests {
             ))
         );
     }
-}
-
-/// The size of the usable part of the display under the cursor, where the
-/// platform reports one (the part free of the menu bar and Dock on macOS), or
-/// the whole display. The app switcher caps its canvas at a share of this.
-pub(crate) fn cursor_usable(cx: &gpui::App) -> Option<Size<Pixels>> {
-    let screen = cursor_screen(cx);
-    let display = screen
-        .display_id
-        .and_then(|id| cx.displays().into_iter().find(|display| display.id() == id));
-    display
-        .map(|display| display.visible_bounds().size)
-        .or_else(|| screen.bounds.map(|bounds| bounds.size))
 }

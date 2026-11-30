@@ -88,37 +88,6 @@ openlogi config bindings clear --device unit:aabbccdd Back      # back to built-
 - Clearing a button restores its built-in default; there is no "disabled"
   except the `None`/disable action if the schema lists one.
 
-## Any mouse and keyboard shortcuts
-
-The same actions can sit on mice OpenLogi does not identify, and on keyboard
-shortcuts. This is **off by default**; a user's other mouse never changes
-behaviour unless they turn it on.
-
-```sh
-openlogi config generic enable
-openlogi config generic status
-openlogi config bindings set --generic MiddleClick PreviousDesktop
-openlogi config bindings set --generic --app com.apple.Safari Back PreviousDesktop
-openlogi config chord set left-right PreviousDesktop
-openlogi config keyboard set cmd+shift+k PreviousDesktop
-openlogi config keyboard list
-openlogi config generic disable
-```
-
-- `--generic` replaces `--device`; the two are mutually exclusive. Only
-  `MiddleClick`, `Back` and `Forward` can be bound alone. `LeftClick` and
-  `RightClick` only take part in the chord.
-- Bindings are single actions, long presses (`{"short":A,"long":B}`) or the app
-  switcher. Gestures and wheel-hold need a Logitech device and are refused.
-- The chord (`left-right`) fires on the second button of a left+right press,
-  within 150 ms. The first click still reaches the app under the pointer; the
-  second button is swallowed. Nothing is delayed.
-- Keyboard triggers need Cmd, Ctrl or Alt. Shift alone is not enough, and a bare
-  letter, digit or space is refused, so typing is never swallowed. Function keys
-  (`esc`, `f1`..`f19`) may stand alone.
-- Trackpads and Apple pointing devices are never remapped, with or without the
-  switch.
-
 ## Live hardware (`openlogi api`, needs the agent)
 
 ```sh

@@ -876,20 +876,10 @@ impl Orchestrator {
         // A disabled selected device gets empty maps: the OS hook then passes
         // its events through untouched instead of applying remaps to a device
         // the user asked OpenLogi to leave alone.
-        let (app, pointer_target) = self.mouse_context();
-        // Generic bindings are not a device's, so a disabled selected device
-        // does not switch them off.
-        let generic_enabled = self.config.generic_mouse.enabled;
-        let generic_bindings = self.config.generic_mouse_bindings_for(app);
-        let generic_chords = self.config.generic_mouse_chords();
         if key.is_some_and(|k| !self.config.device_enabled(k)) {
-            return HookMaps {
-                generic_enabled,
-                generic_bindings,
-                generic_chords,
-                ..HookMaps::default()
-            };
+            return HookMaps::default();
         }
+        let (app, pointer_target) = self.mouse_context();
         let pointer = self.pointer_selection(key, app, pointer_target);
         // The OS hook only sees standard HID buttons, whose defaults no
         // G-series layout changes, so this map needs no layout.
@@ -920,9 +910,6 @@ impl Orchestrator {
             pointer,
             selected_device: key.map(str::to_owned),
             shift_bindings,
-            generic_enabled,
-            generic_bindings,
-            generic_chords,
             ..HookMaps::default()
         }
     }
@@ -2159,6 +2146,7 @@ impl Orchestrator {
         let id = app.as_ref().map(|app| app.id.clone());
         if id != self.current_app
             && let Some(app) = &app
+            && !crate::switcher::is_excluded_switcher_app(&app.id)
         {
             self.app_usage.record(app);
         }

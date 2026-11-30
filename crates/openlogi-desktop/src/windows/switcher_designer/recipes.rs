@@ -4,14 +4,15 @@
 //! [`openlogi_core::binding::recipe`].
 
 use gpui::{
-    AnyElement, AppContext as _, Context, ElementId, IntoElement as _, ParentElement as _,
+    AnyElement, App, AppContext as _, Context, ElementId, IntoElement as _, ParentElement as _,
     Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::{
     Disableable as _, Sizable as _,
-    button::ButtonVariants as _,
+    button::{Button, ButtonVariants as _},
     h_flex,
     input::{InputEvent, InputState},
+    scroll::ScrollableElement as _,
     v_flex,
 };
 use openlogi_core::binding::KeyCombo;
@@ -22,8 +23,9 @@ use openlogi_core::binding::{
 use openlogi_core::switcher_layout::TileContent;
 
 use super::SwitcherDesignerView;
-use crate::ui::components::{control_button, control_input};
-use crate::ui::theme::Palette;
+use super::stage::lucide;
+use crate::ui::components::{control_button, control_input, localize_placeholder};
+use crate::ui::theme::{Palette, Typography as _};
 
 /// Longest tile label a recipe derives from typed text.
 const LABEL_CHARS: usize = 24;
@@ -97,6 +99,40 @@ impl Recipes {
             task: None,
             _subs: subs,
         }
+    }
+
+    /// Refresh every recipe input placeholder after a live language switch.
+    pub(super) fn localize_placeholders(&self, window: &mut Window, cx: &mut App) {
+        localize_placeholder(
+            &self.terminal,
+            tr!("switcher_designer.recipe_terminal_hint"),
+            window,
+            cx,
+        );
+        localize_placeholder(
+            &self.url,
+            tr!("switcher_designer.recipe_url_hint"),
+            window,
+            cx,
+        );
+        localize_placeholder(
+            &self.shortcut_search,
+            tr!("switcher_designer.recipe_shortcut_hint"),
+            window,
+            cx,
+        );
+        localize_placeholder(
+            &self.chord_app_search,
+            tr!("switcher_designer.recipe_chord_app_hint"),
+            window,
+            cx,
+        );
+        localize_placeholder(
+            &self.chord,
+            tr!("switcher_designer.recipe_chord_hint"),
+            window,
+            cx,
+        );
     }
 }
 
@@ -175,6 +211,7 @@ impl SwitcherDesignerView {
 }
 
 /// The Recipes section of the Actions tab.
+#[expect(clippy::too_many_lines, reason = "one flat form, read top to bottom")]
 pub(super) fn section(
     view: &SwitcherDesignerView,
     pal: Palette,
@@ -189,96 +226,131 @@ pub(super) fn section(
         .chord_app
         .as_ref()
         .is_some_and(|(id, name)| chord_content(id, name, &chord_text).is_some());
+
     let mut column = v_flex()
-        .gap_2()
-        .pt_4()
+        .gap_3()
+        .pt_3()
+        .border_t_1()
+        .border_color(pal.border)
         .child(super::sidebar::heading(
             pal,
             tr!("switcher_designer.recipes").to_string().into(),
         ))
-        .child(label(pal, tr!("switcher_designer.recipe_terminal")))
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(label(pal, tr!("switcher_designer.recipe_terminal")))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(control_input(&view.recipes.terminal)),
+                        )
+                        .child(
+                            control_button("add-recipe-terminal")
+                                .outline()
+                                .disabled(!terminal_ok)
+                                .label(tr!("switcher_designer.add").to_string())
+                                .on_click(cx.listener(|this, _, _, cx| this.add_terminal(cx))),
+                        ),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(label(pal, tr!("switcher_designer.recipe_url")))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(control_input(&view.recipes.url)),
+                        )
+                        .child(
+                            control_button("add-recipe-url")
+                                .outline()
+                                .disabled(!url_ok)
+                                .label(tr!("switcher_designer.add").to_string())
+                                .on_click(cx.listener(|this, _, _, cx| this.add_url(cx))),
+                        ),
+                ),
+        );
+
+    let mut chord_block = v_flex()
+        .gap_1p5()
+        .child(chord_app_picker(view, pal, cx))
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().flex_1().child(control_input(&view.recipes.terminal)))
                 .child(
-                    control_button("add-recipe-terminal")
-                        .small()
-                        .disabled(!terminal_ok)
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(control_input(&view.recipes.chord)),
+                )
+                .child(
+                    control_button("add-recipe-chord")
+                        .outline()
+                        .disabled(!chord_ok)
                         .label(tr!("switcher_designer.add").to_string())
-                        .on_click(cx.listener(|this, _, _, cx| this.add_terminal(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.add_chord(cx))),
                 ),
         );
-    if cfg!(target_os = "macos") {
-        column = column.child(shortcuts_row(view, pal, cx));
-    }
-    column = column.child(chord_app_picker(view, pal, cx));
-    column = column.child(
-        h_flex()
-            .gap_2()
-            .items_center()
-            .child(div().flex_1().child(control_input(&view.recipes.chord)))
-            .child(
-                control_button("add-recipe-chord")
-                    .small()
-                    .disabled(!chord_ok)
-                    .label(tr!("switcher_designer.add").to_string())
-                    .on_click(cx.listener(|this, _, _, cx| this.add_chord(cx))),
-            ),
-    );
     if !chord_blank && chord_text.parse::<KeyCombo>().is_err() {
-        column = column.child(
+        chord_block = chord_block.child(
             div()
-                .text_size(px(12.0))
-                .text_color(pal.text_muted)
+                .text_caption()
+                .text_color(pal.text_danger)
                 .child(tr!("switcher_designer.recipe_chord_invalid").to_string()),
         );
     }
-    column
-        .child(label(pal, tr!("switcher_designer.recipe_url")))
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(div().flex_1().child(control_input(&view.recipes.url)))
-                .child(
-                    control_button("add-recipe-url")
-                        .small()
-                        .disabled(!url_ok)
-                        .label(tr!("switcher_designer.add").to_string())
-                        .on_click(cx.listener(|this, _, _, cx| this.add_url(cx))),
-                ),
-        )
-        .into_any_element()
+    column = column.child(chord_block);
+
+    if cfg!(target_os = "macos") {
+        column = column
+            .child(super::window_layout::section(view, pal, cx))
+            .child(layout_capture_row(view, pal, cx))
+            .child(shortcuts_row(view, pal, cx));
+    }
+
+    column.into_any_element()
 }
 
 fn label(pal: Palette, text: gpui::SharedString) -> impl gpui::IntoElement {
-    div()
-        .text_size(px(12.0))
-        .text_color(pal.text_muted)
-        .child(text)
+    div().text_caption().text_color(pal.text_muted).child(text)
 }
 
-/// The chord row's app picker: the chosen app, or a search over the installed apps.
+/// The chord row's app picker: the chosen app chip, or a compact search over
+/// the installed apps.
 fn chord_app_picker(
     view: &SwitcherDesignerView,
     pal: Palette,
     cx: &mut Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let mut column = v_flex()
-        .gap_1()
+        .gap_1p5()
         .child(label(pal, tr!("switcher_designer.recipe_chord")));
     if let Some((_, name)) = &view.recipes.chord_app {
         return column
             .child(
-                control_button("recipe-chord-app-clear")
-                    .small()
-                    .label(name.clone())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.recipes.chord_app = None;
-                        cx.notify();
-                    })),
+                h_flex().child(
+                    control_button("recipe-chord-app-clear")
+                        .outline()
+                        .icon(lucide("action-icons/x.svg"))
+                        .label(name.clone())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.recipes.chord_app = None;
+                            cx.notify();
+                        })),
+                ),
             )
             .into_any_element();
     }
@@ -293,30 +365,67 @@ fn chord_app_picker(
         .collect();
     if shown.is_empty() {
         column = column.child(label(pal, tr!("switcher_designer.recipe_chord_pick")));
-    }
-    for (index, (id, name)) in shown.into_iter().enumerate() {
-        column = column.child(
-            control_button(ElementId::Name(format!("recipe-chord-app-{index}").into()))
-                .small()
-                .ghost()
-                .label(name.clone())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.recipes.chord_app = Some((id.clone(), name.clone()));
-                    cx.notify();
-                })),
-        );
+    } else {
+        let mut list = v_flex()
+            .gap_0p5()
+            .p_1()
+            .rounded(pal.control_radius)
+            .border_1()
+            .border_color(pal.border)
+            .bg(pal.page);
+        for (index, (id, name)) in shown.into_iter().enumerate() {
+            list = list.child(
+                Button::new(ElementId::Name(format!("recipe-chord-app-{index}").into()))
+                    .small()
+                    .ghost()
+                    .w_full()
+                    .label(name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.recipes.chord_app = Some((id.clone(), name.clone()));
+                        cx.notify();
+                    })),
+            );
+        }
+        column = column.child(list);
     }
     column.into_any_element()
 }
 
-/// The Apple Shortcut row: a search box over the matching names.
+/// A button per open app that saves its windows as a tile.
+fn layout_capture_row(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let mut apps = h_flex().gap_1p5().flex_wrap();
+    for (id, name) in super::capture::open_apps(&view.sources) {
+        let text = name.clone();
+        apps = apps.child(
+            control_button(ElementId::Name(format!("capture-{id}").into()))
+                .outline()
+                .label(text)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.capture_layout(id.clone(), name.clone(), cx);
+                })),
+        );
+    }
+    v_flex()
+        .gap_1p5()
+        .child(label(pal, tr!("switcher_designer.layout_capture_app")))
+        .child(label(pal, tr!("switcher_designer.layout_capture_hint")))
+        .child(apps)
+        .into_any_element()
+}
+
+/// The Apple Shortcut row: a search box over a bounded scrollable list so
+/// dozens of shortcuts never hijack the sidebar.
 fn shortcuts_row(
     view: &SwitcherDesignerView,
     pal: Palette,
     cx: &mut Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let mut column = v_flex()
-        .gap_1()
+        .gap_1p5()
         .child(label(pal, tr!("switcher_designer.recipe_shortcut")))
         .child(control_input(&view.recipes.shortcut_search));
     match &view.recipes.shortcuts {
@@ -332,19 +441,32 @@ fn shortcuts_row(
                 .collect();
             if shown.is_empty() {
                 column = column.child(label(pal, tr!("switcher_designer.recipe_no_shortcuts")));
-            }
-            for (index, name) in shown.into_iter().enumerate() {
-                let picked = name.clone();
+            } else {
+                let mut list = v_flex().gap_0p5().p_1();
+                for (index, name) in shown.into_iter().enumerate() {
+                    let picked = name.clone();
+                    list = list.child(
+                        Button::new(ElementId::Name(format!("recipe-shortcut-{index}").into()))
+                            .small()
+                            .ghost()
+                            .w_full()
+                            .label(name.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(content) = shortcut_content(&picked) {
+                                    this.place_picked(content, cx);
+                                }
+                            })),
+                    );
+                }
                 column = column.child(
-                    control_button(ElementId::Name(format!("recipe-shortcut-{index}").into()))
-                        .small()
-                        .ghost()
-                        .label(name.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(content) = shortcut_content(&picked) {
-                                this.place_picked(content, cx);
-                            }
-                        })),
+                    div()
+                        .max_h(px(164.0))
+                        .rounded(pal.control_radius)
+                        .border_1()
+                        .border_color(pal.border)
+                        .bg(pal.page)
+                        .overflow_y_scrollbar()
+                        .child(list),
                 );
             }
         }

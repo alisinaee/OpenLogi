@@ -196,6 +196,15 @@ fn dispatch_generic_linux_native(action: &Action, native: NativeAction) {
         NativeAction::LaunchpadShow => {
             gnome_key_or_skip(action, &[KeyCode::KEY_LEFTMETA], KeyCode::KEY_A);
         }
+        // KRunner's default shortcut on KDE. GNOME's search is the Activities
+        // overview, which its overlay key opens ready for typing.
+        NativeAction::Spotlight => {
+            if is_kde() {
+                press_key(&[alt], KeyCode::KEY_SPACE);
+            } else {
+                gnome_key_or_skip(action, &[], KeyCode::KEY_LEFTMETA);
+            }
+        }
         // Ctrl+Alt+←/→ is the default in GNOME and KDE; on KDE, drive KWin's
         // D-Bus API directly and fall back to the key combo elsewhere.
         NativeAction::PreviousDesktop => {
@@ -224,7 +233,10 @@ fn dispatch_generic_linux_native(action: &Action, native: NativeAction) {
 
 fn dispatch_hyprland_native(action: &Action, native: NativeAction) {
     match native {
-        NativeAction::MissionControl | NativeAction::AppExpose | NativeAction::ShowDesktop => {
+        NativeAction::MissionControl
+        | NativeAction::AppExpose
+        | NativeAction::ShowDesktop
+        | NativeAction::Spotlight => {
             skip_unsupported_native(action);
         }
         NativeAction::LaunchpadShow | NativeAction::PreviousDesktop | NativeAction::NextDesktop => {

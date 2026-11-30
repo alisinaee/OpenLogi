@@ -36,7 +36,7 @@ use openlogi_ipc::{FoundDevice, PairingFailure, PairingPhase};
 use crate::app::menu::{CloseWindow, DIALOG_KEY_CONTEXT, Dismiss, Minimize, Zoom};
 use crate::services::ipc::{CancelPairing, Command, PairDevice, StartPairing};
 use crate::state::{AppState, StateEvent};
-use crate::ui::components::{control_button, truncated};
+use crate::ui::components::control_button;
 use crate::ui::theme::{self, Palette, Typography as _};
 use crate::windows::{self, AuxWindow};
 
@@ -215,7 +215,7 @@ pub struct AddDeviceView {
 }
 
 impl AddDeviceView {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let state_obs = cx.observe_global::<PairingUi>(|_, cx| cx.notify());
@@ -330,7 +330,6 @@ impl Render for AddDeviceView {
         let target = selected.as_ref().and_then(receiver_selector);
 
         v_flex()
-            .debug_selector(|| "add-device-window".into())
             .size_full()
             .bg(pal.page)
             .text_color(pal.text_primary)
@@ -496,7 +495,7 @@ fn choice_row(id: impl Into<ElementId>, label: SharedString, pal: Palette) -> Ba
         .cursor_pointer()
         .hover(|s| s.bg(pal.control_hover))
         .focus_visible(move |s| s.focus_ring(pal))
-        .child(truncated(label).flex_1().text_body())
+        .child(div().flex_1().min_w_0().truncate().text_body().child(label))
         .child(
             Icon::new(IconName::ChevronRight)
                 .size_4()

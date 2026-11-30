@@ -14,11 +14,6 @@ use super::gesture::GestureDirection;
 /// action fires, unless the binding sets its own [`HoldThreshold`].
 pub const LONG_PRESS_THRESHOLD: Duration = Duration::from_millis(500);
 
-/// How close together the left and right buttons must go down to count as a
-/// chord. The first button always passes through, so this window is the only
-/// wait a chord adds, and none is added to a click.
-pub const CHORD_WINDOW: Duration = Duration::from_millis(150);
-
 /// A long press's own hold time in milliseconds: the single owner of the
 /// accepted range. Deserializing a value outside
 /// [`MIN_MS`](Self::MIN_MS)`..=`[`MAX_MS`](Self::MAX_MS) fails, so a runtime

@@ -54,7 +54,7 @@ pub(super) fn action_library(
         .flex_1()
         .min_w(px(280.0))
         .max_w(px(320.0))
-        .h_full()
+        .h(px(420.0))
         .overflow_hidden()
         .rounded(pal.card_radius)
         .border_1()

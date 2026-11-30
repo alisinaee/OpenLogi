@@ -102,15 +102,6 @@ pub enum ConfigError {
         /// The `app:<alias>` profile key.
         key: String,
     },
-    /// `[generic_mouse]` names a button or binding a generic mouse cannot carry.
-    #[error("config at {path}: invalid [generic_mouse]: {source}")]
-    InvalidGenericMouse {
-        /// The config file containing the table.
-        path: PathBuf,
-        /// Why the table was rejected.
-        #[source]
-        source: crate::config::GenericMouseError,
-    },
 }
 
 /// A loaded config file plus the exact source revision it came from.
@@ -356,13 +347,6 @@ fn parse_config(path: &Path, source: &str) -> Result<(Config, u32), ConfigError>
             key: key.to_string(),
         });
     }
-    config
-        .generic_mouse
-        .validate()
-        .map_err(|source| ConfigError::InvalidGenericMouse {
-            path: path.to_path_buf(),
-            source,
-        })?;
     config.schema_version = SCHEMA_VERSION;
     Ok((config, header.schema_version))
 }

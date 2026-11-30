@@ -15,7 +15,7 @@ use openlogi_ipc::{AgentStatus, SecureInput};
 
 use crate::app::menu::open_config_folder;
 use crate::state::AppState;
-use crate::ui::theme::{self, ContentWidth, Palette, Typography as _};
+use crate::ui::theme::{self, ContentWidth, FOOTER_H, Palette, Typography as _};
 
 /// Centered spinner over a muted one-line caption — the quiet "still working"
 /// body shared by the pre-connection frame and the scanning state, so the two
@@ -230,7 +230,7 @@ impl Attention {
 pub(super) fn attention_footer(attention: Attention, cx: &App) -> impl IntoElement {
     let pal = theme::palette(cx);
     h_flex()
-        .h(theme::footer_h())
+        .h(px(FOOTER_H))
         .flex_shrink_0()
         .w_full()
         .px_5()

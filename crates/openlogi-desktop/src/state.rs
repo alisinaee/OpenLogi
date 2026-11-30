@@ -80,6 +80,7 @@ mod bindings;
 pub(crate) use bindings::AppOverrides;
 pub use bindings::BindingLayer;
 mod camera;
+mod clipboard;
 mod config;
 mod device_key;
 mod device_session;
@@ -92,7 +93,6 @@ mod events;
 mod flow;
 mod fn_lock;
 mod force_sensing;
-mod generic_input;
 mod inventory;
 mod light;
 mod lighting;
@@ -109,6 +109,7 @@ mod sidetone;
 mod smartshift;
 mod switcher_pages;
 mod switcher_profiles;
+mod workspaces;
 
 #[cfg(test)]
 pub(crate) mod tests;

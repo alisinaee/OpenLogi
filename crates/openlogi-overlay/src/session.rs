@@ -4,7 +4,7 @@
 
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 use anyhow::{Context as _, Result};
@@ -13,12 +13,22 @@ use succession::{Allegiance, Compat, Record, Role, Run, Tenancy, Tenant};
 use tokio::sync::mpsc;
 use tracing::warn;
 
+use crate::ipc::OverlayCommand;
 use crate::platform;
 use crate::ring::RingView;
 
 pub(crate) struct ClickAwaySession {
     session_id: AtomicU64,
     windows: AtomicUsize,
+    interactive_switcher: AtomicBool,
+    clipboard: AtomicBool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ClickAwayAction {
+    ring_session: Option<u64>,
+    switcher: bool,
+    clipboard: bool,
 }
 
 /// Publication guard tied to one window of a ring.
@@ -37,7 +47,19 @@ impl ClickAwaySession {
         Self {
             session_id: AtomicU64::new(0),
             windows: AtomicUsize::new(0),
+            interactive_switcher: AtomicBool::new(false),
+            clipboard: AtomicBool::new(false),
         }
+    }
+
+    /// Record whether an interactive click-mode app switcher is currently open.
+    pub(crate) fn set_interactive_switcher(&self, active: bool) {
+        self.interactive_switcher.store(active, Ordering::Release);
+    }
+
+    /// Record whether the clipboard panel is open.
+    pub(crate) fn set_clipboard(&self, open: bool) {
+        self.clipboard.store(open, Ordering::Release);
     }
 
     /// Publish `session_id` until the last guard opened for this ring is dropped.
@@ -63,6 +85,20 @@ impl ClickAwaySession {
             0 => None,
             session_id => Some(session_id),
         }
+    }
+
+    /// What is open at click time, or `None` when neither a ring nor an
+    /// interactive switcher is showing.
+    #[must_use]
+    fn observe_click_away(&self) -> Option<ClickAwayAction> {
+        let ring_session = self.observe();
+        let switcher = self.interactive_switcher.load(Ordering::Acquire);
+        let clipboard = self.clipboard.load(Ordering::Acquire);
+        (ring_session.is_some() || switcher || clipboard).then_some(ClickAwayAction {
+            ring_session,
+            switcher,
+            clipboard,
+        })
     }
 }
 
@@ -96,16 +132,21 @@ pub(crate) const fn click_away_targets(observed: u64, open: u64) -> bool {
 /// snapshots the showing session onto a channel; teardown runs on the GPUI
 /// side, and only that session is cancelled so a queued click cannot close a
 /// ring that opened afterward.
-pub(crate) fn spawn_click_away_dismissal(cx: &mut gpui::App, live: Arc<ClickAwaySession>) {
+pub(crate) fn spawn_click_away_dismissal(
+    cx: &mut gpui::App,
+    live: Arc<ClickAwaySession>,
+    commands: mpsc::UnboundedSender<OverlayCommand>,
+) {
     let (clicks_tx, mut clicks) = mpsc::unbounded_channel();
+    let monitor_live = Arc::clone(&live);
     let monitor = platform::watch_clicks_outside(move || {
-        if let Some(session_id) = live.observe() {
-            let _ = clicks_tx.send(session_id);
+        if let Some(action) = monitor_live.observe_click_away() {
+            let _ = clicks_tx.send(action);
         }
     });
     if monitor.is_none() && cfg!(target_os = "macos") {
         warn!(
-            "could not install the click-away monitor; the ring will not dismiss on outside clicks"
+            "could not install the click-away monitor; the overlay will not dismiss on outside clicks"
         );
     }
     cx.spawn(async move |cx| {
@@ -113,8 +154,20 @@ pub(crate) fn spawn_click_away_dismissal(cx: &mut gpui::App, live: Arc<ClickAway
         let _monitor = monitor;
         #[cfg(not(target_os = "macos"))]
         drop_unused_click_away_monitor(monitor);
-        while let Some(session_id) = clicks.recv().await {
-            cx.update(|cx| dismiss_click_away(cx, session_id));
+        while let Some(action) = clicks.recv().await {
+            cx.update(|cx| {
+                if let Some(session_id) = action.ring_session {
+                    dismiss_click_away(cx, session_id);
+                }
+                if action.clipboard {
+                    crate::clipboard::dismiss(cx);
+                    live.set_clipboard(crate::clipboard::is_open(cx));
+                }
+                if action.switcher {
+                    crate::app_switcher::dismiss_interactive(cx, &commands);
+                    live.set_interactive_switcher(crate::app_switcher::has_interactive(cx));
+                }
+            });
         }
     })
     .detach();
@@ -292,5 +345,44 @@ mod tests {
             None,
             "every window has dropped, so no ring is showing"
         );
+    }
+
+    #[test]
+    fn interactive_switcher_is_observed_for_click_away_independently_of_rings() {
+        let live = Arc::new(ClickAwaySession::new());
+        assert_eq!(live.observe_click_away(), None);
+
+        live.set_interactive_switcher(true);
+        assert_eq!(
+            live.observe_click_away(),
+            Some(ClickAwayAction {
+                ring_session: None,
+                switcher: true,
+                clipboard: false,
+            })
+        );
+
+        let ring = live.showing(9);
+        assert_eq!(
+            live.observe_click_away(),
+            Some(ClickAwayAction {
+                ring_session: Some(9),
+                switcher: true,
+                clipboard: false,
+            })
+        );
+
+        live.set_interactive_switcher(false);
+        assert_eq!(
+            live.observe_click_away(),
+            Some(ClickAwayAction {
+                ring_session: Some(9),
+                switcher: false,
+                clipboard: false,
+            })
+        );
+
+        drop(ring);
+        assert_eq!(live.observe_click_away(), None);
     }
 }

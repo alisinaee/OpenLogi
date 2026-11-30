@@ -1,0 +1,25 @@
+[package]
+name = "openlogi-workspaces-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Pure, host-free, wasm32-portable data models and planning engines for OpenLogi native Workspaces."
+publish = false
+
+[dependencies]
+openlogi-core = { path = "../openlogi-core", version = "0.8.20", default-features = false }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+bincode = "1.3"
+toml = { workspace = true }
+
+[lints]
+workspace = true

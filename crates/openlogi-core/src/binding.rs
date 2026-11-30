@@ -22,7 +22,6 @@ mod gaming;
 mod gesture;
 mod key_combo;
 pub mod recipe;
-mod source;
 mod swipe;
 mod value;
 
@@ -51,12 +50,11 @@ pub use gaming::{
 };
 pub use gesture::GestureDirection;
 pub use key_combo::{KeyCombo, KeyComboParseError, KeyboardUsage, KeyboardUsageError};
-pub use source::{SourceClass, SourceFacts, UnattributedPolicy, classify_source};
 pub use swipe::{
     GESTURE_HOLD_FOR_SWIPE, GESTURE_REARM_PAUSE, GESTURE_REPEAT_DISTANCE, GESTURE_SWIPE_DEADZONE,
     GESTURE_SWIPE_THRESHOLD, SwipeAccumulator, detect_swipe,
 };
 pub use value::{
-    Binding, CHORD_WINDOW, HeldWheel, HoldThreshold, LONG_PRESS_THRESHOLD, LongPressBinding,
-    PerAppBinding, WheelHoldBinding,
+    Binding, HeldWheel, HoldThreshold, LONG_PRESS_THRESHOLD, LongPressBinding, PerAppBinding,
+    WheelHoldBinding,
 };

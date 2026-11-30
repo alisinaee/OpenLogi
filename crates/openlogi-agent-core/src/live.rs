@@ -6,11 +6,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use openlogi_core::binding::APP_SWITCHER_HOLD_LIMIT;
-use openlogi_core::switcher_layout::{CanvasView, Reading, Widget};
+use openlogi_core::switcher_layout::{CanvasView, Freshness, Reading, Widget};
 
 use crate::observable::ObservableState;
 
-mod media;
+mod ai_usage;
+pub(crate) mod control;
+pub(crate) mod media;
+pub(crate) mod network;
 mod script;
 mod system;
 
@@ -106,35 +109,58 @@ pub(crate) fn start_sampler(
     }
 }
 
+/// Sample the keyboard input source immediately and store it on the live board.
+pub(crate) fn refresh_keyboard_layout(observable: &ObservableState) {
+    let reading = system::keyboard_layout();
+    observable
+        .live()
+        .store(Widget::KeyboardLayout, reading, Instant::now());
+}
+
 fn run_sampler(observable: &Arc<ObservableState>, showing: u64, repost: &dyn Fn(u64)) {
+    let state = system::SamplerState::new(Arc::clone(observable));
+    run_sampler_loop(observable, showing, repost, state);
+}
+
+fn run_sampler_loop(
+    observable: &Arc<ObservableState>,
+    showing: u64,
+    repost: &dyn Fn(u64),
+    mut state: system::SamplerState,
+) {
     let started = Instant::now();
-    let mut state = system::SamplerState::new(Arc::clone(observable));
     loop {
-        std::thread::sleep(TICK);
-        let wanted = observable
+        let shown = observable
             .shown_canvas()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .filter(|shown| shown.showing == showing)
-            .map(|shown| shown.view.widgets());
-        let Some(wanted) = wanted.filter(|wanted| !wanted.is_empty()) else {
+            .map(|shown| (shown.view.widgets(), shown.view.interactive));
+        // A page without widgets keeps the sampler: the next page may have some.
+        let Some((wanted, interactive)) = shown else {
             return;
         };
-        if started.elapsed() >= APP_SWITCHER_HOLD_LIMIT {
+        if !interactive && started.elapsed() >= APP_SWITCHER_HOLD_LIMIT {
             // The notice itself ended by now; do not post it again.
             observable.end_showing(showing);
             return;
         }
         let now = Instant::now();
-        let due = observable.live().due(&wanted, now);
+        let mut due = observable.live().due(&wanted, now);
+        // The ones that run a command come last, and each reading is posted as
+        // it is taken, so a slow command never holds up the clock.
+        due.sort_by_key(Widget::is_slow);
         for widget in &due {
             let reading = system::sample(widget, &mut state);
-            observable.live().store(widget.clone(), reading, now);
+            if reading.freshness != Freshness::Waiting {
+                observable.live().store(widget.clone(), reading, now);
+                repost(showing);
+            }
         }
-        if !due.is_empty() {
-            repost(showing);
-        }
+        // Readings taken in the background arrive between passes.
+        repost(showing);
+        std::thread::sleep(TICK);
     }
 }
 
@@ -197,5 +223,66 @@ mod tests {
         board.store(Widget::Cpu, fresh(), t0);
         assert_eq!(board.readings().len(), 1);
         assert!(board.readings().contains_key(&Widget::Cpu));
+    }
+
+    #[test]
+    fn sampler_samples_immediately_without_waiting_a_full_tick() {
+        use openlogi_core::switcher_layout::{
+            Rect, RowKind, SwitcherLayout, SwitcherSources, ViewEntry, ViewRow, ViewTile,
+            WidgetView,
+        };
+
+        let observable = Arc::new(ObservableState::new("test".to_owned()));
+        let mut view = SwitcherLayout::default_layout().view(&SwitcherSources::default());
+        view.rows = vec![ViewRow {
+            id: 10,
+            kind: RowKind::List,
+            name: "Clock".to_owned(),
+            title: None,
+            body: Rect::default(),
+            tiles: vec![ViewTile {
+                rect: Rect::default(),
+                entry: ViewEntry::Widget(WidgetView {
+                    widget: Widget::Clock(ClockStyle::H24),
+                    reading: Reading::default(),
+                }),
+                tint: None,
+            }],
+            clipboard: None,
+        }];
+        *observable
+            .shown_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Shown { view, showing: 1 });
+
+        let state = system::SamplerState::new(Arc::clone(&observable));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = {
+            let observable = Arc::clone(&observable);
+            std::thread::spawn(move || {
+                run_sampler_loop(
+                    &observable,
+                    1,
+                    &move |showing| {
+                        let _ = tx.send(showing);
+                    },
+                    state,
+                );
+            })
+        };
+        let reposted = rx
+            .recv_timeout(Duration::from_millis(150))
+            .expect("first sample should run immediately before TICK");
+        assert_eq!(reposted, 1);
+        assert_eq!(
+            observable
+                .live()
+                .readings()
+                .get(&Widget::Clock(ClockStyle::H24))
+                .map(|r| r.freshness),
+            Some(Freshness::Fresh)
+        );
+        observable.end_showing(1);
+        let _ = handle.join();
     }
 }

@@ -33,8 +33,9 @@ use tarpc::client::{self, RpcError};
 use tarpc::context::{self, Context};
 
 use crate::{
-    AgentClient, BacklightObservation, ClientKind, Generation, LockKeyObservation,
-    NoticeObservation, OBSERVE_HOLD, Observation, PROTOCOL_VERSION, RingObservation, transport,
+    AgentClient, BacklightObservation, ClientKind, ClipboardObservation, Generation,
+    LockKeyObservation, NoticeObservation, OBSERVE_HOLD, Observation, PROTOCOL_VERSION,
+    RingObservation, transport,
 };
 
 /// Why a client could not be established.
@@ -227,6 +228,12 @@ impl Stamped for NoticeObservation {
     }
 }
 
+impl Stamped for ClipboardObservation {
+    fn generation(&self) -> Generation {
+        self.generation
+    }
+}
+
 impl Stamped for LockKeyObservation {
     fn generation(&self) -> Generation {
         self.generation
@@ -290,38 +297,6 @@ pub(crate) fn observe_context() -> Context {
 /// An observe call in flight. Boxed because it is stored across the turns of
 /// a client's loop; it owns a clone of the client.
 type InFlight<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
-
-/// How long a client waits before redialling an observe channel that broke.
-///
-/// The first retry waits [`Self::INITIAL`]; each consecutive failure doubles
-/// the wait up to [`Self::CAP`]. A channel that answers resets the schedule.
-/// Without it, an agent that accepts the connection but breaks every observe
-/// call is redialled in a tight loop: the overlay once wrote 42 MB of log that
-/// way in an afternoon.
-#[derive(Debug, Clone, Default)]
-pub struct RedialBackoff {
-    failures: u32,
-}
-
-impl RedialBackoff {
-    /// The wait after the first failure.
-    pub const INITIAL: Duration = Duration::from_millis(250);
-    /// The longest wait between two redials.
-    pub const CAP: Duration = Duration::from_secs(5);
-
-    /// Record a failed channel and return how long to wait before redialling.
-    pub fn next_delay(&mut self) -> Duration {
-        // 250 ms << 5 is already past the cap, so the shift stops there.
-        let doublings = self.failures.min(5);
-        self.failures = self.failures.saturating_add(1);
-        Self::INITIAL.saturating_mul(1 << doublings).min(Self::CAP)
-    }
-
-    /// A channel answered: the next failure starts the schedule again.
-    pub fn reset(&mut self) {
-        self.failures = 0;
-    }
-}
 
 /// One connection observing the agent: the client, what that connection has
 /// seen, and the one observe call it keeps in flight.
@@ -389,6 +364,17 @@ impl Observer<LockKeyObservation> {
         Self::new(client, |client, since| {
             let client = client.clone();
             Box::pin(async move { client.observe_lock_keys(observe_context(), since).await })
+        })
+    }
+}
+
+impl Observer<ClipboardObservation> {
+    /// Observe the clipboard panel over `client`.
+    #[must_use]
+    pub fn clipboard(client: AgentClient) -> Self {
+        Self::new(client, |client, since| {
+            let client = client.clone();
+            Box::pin(async move { client.observe_clipboard(observe_context(), since).await })
         })
     }
 }

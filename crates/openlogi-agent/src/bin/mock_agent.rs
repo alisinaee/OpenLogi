@@ -58,6 +58,10 @@ use openlogi_agent_core::lock_keys::LockKeyIndicator;
 use openlogi_agent_core::notices::{LowBatteryWatch, NoticeBoard};
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::binding::ActionRingSlot;
+use openlogi_core::clipboard::{
+    ClearScope, ClipId, ClipSearchMode, ClipboardError, ClipboardPage, ClipboardPreviewData,
+    ClipboardRuntimeStatus, MaccyImportError, PasteOutcome, PasteboardPermission,
+};
 use openlogi_core::config::{AppSettings, Config, Lighting};
 use openlogi_core::device::{
     BatteryInfo, BatteryLevel, BatteryStatus, Capabilities, DeviceInventory, DeviceKind, LockKey,
@@ -71,6 +75,7 @@ use openlogi_hid::{
     ForceSensingInfo, LightCommand, OnboardState, PasskeyMethod, PointerSpeed, ReceiverSelector,
     ReportRate, ReportRateInfo, ScrollWheelMode, SidetoneLevel, SmartShiftStatus, WriteError,
 };
+use openlogi_ipc::ClipboardObservation;
 use openlogi_ipc::transport;
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, Agent, AgentSnapshot, AgentStatus,
@@ -78,7 +83,7 @@ use openlogi_ipc::{
     FlowPairingCommandError, ForegroundApps, FoundDevice, Generation, Identity, InventoryHealth,
     LockKeyChange, LockKeyObservation, MonitorEvent, NoticeKind, NoticeObservation, OBSERVE_HOLD,
     Observation, PROTOCOL_VERSION, PairingCommandError, PairingFailure, PairingPhase,
-    PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict,
+    PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict, SwitcherClipboardAction,
 };
 use succession::Compat;
 use tarpc::context::Context;
@@ -934,6 +939,8 @@ struct MockAgent {
     /// Where the console and the demo read the user's settings: the config
     /// file, as the agent reads it. Tests set their own.
     settings: fn() -> AppSettings,
+    /// Real native Workspaces runtime backed by the active XDG data directory.
+    workspaces: Arc<openlogi_agent_core::workspaces::WorkspaceRuntime>,
 }
 
 impl MockAgent {
@@ -951,6 +958,7 @@ impl MockAgent {
             backlight: BacklightOverlayManager::default(),
             disconnects: Arc::new(disconnects),
             settings: app_settings,
+            workspaces: Arc::new(openlogi_agent_core::workspaces::WorkspaceRuntime::new()),
         }
     }
 
@@ -1087,7 +1095,311 @@ impl Agent for MockAgent {
 
     async fn switcher_page(self, _: Context, _page: u8) {}
 
-    async fn switcher_preview(self, _: Context, _page: u32) {}
+    async fn observe_clipboard(self, _: Context, since: Generation) -> ClipboardObservation {
+        if since != 0 {
+            tokio::time::sleep(OBSERVE_HOLD).await;
+        }
+        ClipboardObservation {
+            generation: 1,
+            panel: None,
+            language: None,
+        }
+    }
+
+    async fn clipboard_status(self, _: Context) -> ClipboardRuntimeStatus {
+        ClipboardRuntimeStatus::default()
+    }
+
+    async fn clipboard_search(
+        self,
+        _: Context,
+        _query: String,
+        _mode: Option<ClipSearchMode>,
+        _offset: u32,
+        _limit: u32,
+    ) -> ClipboardPage {
+        ClipboardPage::default()
+    }
+
+    async fn clipboard_preview(self, _: Context, _id: ClipId) -> Option<ClipboardPreviewData> {
+        None
+    }
+
+    async fn clipboard_choose(
+        self,
+        _: Context,
+        _id: ClipId,
+        _plain: Option<bool>,
+    ) -> Result<(), ClipboardError> {
+        Err(ClipboardError::Disabled)
+    }
+
+    async fn clipboard_paste(
+        self,
+        _: Context,
+        _id: ClipId,
+        _plain: Option<bool>,
+    ) -> Result<PasteOutcome, ClipboardError> {
+        Err(ClipboardError::Disabled)
+    }
+
+    async fn clipboard_pin(
+        self,
+        _: Context,
+        _id: ClipId,
+        _pinned: Option<bool>,
+    ) -> Option<Option<char>> {
+        None
+    }
+
+    async fn clipboard_rename(self, _: Context, _id: ClipId, _title: Option<String>) -> bool {
+        false
+    }
+
+    async fn clipboard_delete(self, _: Context, _id: ClipId) -> bool {
+        false
+    }
+
+    async fn clipboard_clear(self, _: Context, _scope: ClearScope) -> u32 {
+        0
+    }
+
+    async fn clipboard_set_paused(self, _: Context, _paused: bool) {}
+
+    async fn clipboard_set_ignore_next(self, _: Context, _ignore: bool) {}
+
+    async fn clipboard_ignore_app_of(self, _: Context, _id: ClipId) -> Option<String> {
+        None
+    }
+
+    async fn clipboard_toggle_panel(self, _: Context) {}
+
+    async fn clipboard_close(self, _: Context, _origin: Option<(i32, i32)>) {}
+
+    async fn clipboard_refresh_permission(self, _: Context) -> PasteboardPermission {
+        PasteboardPermission::Unsupported
+    }
+
+    async fn clipboard_import_maccy(
+        self,
+        _: Context,
+        _: Option<std::path::PathBuf>,
+    ) -> Result<u32, MaccyImportError> {
+        Err(MaccyImportError::NotFound)
+    }
+
+    async fn switcher_clipboard_action(
+        self,
+        _: Context,
+        _action: SwitcherClipboardAction,
+    ) -> Result<(), ClipboardError> {
+        Ok(())
+    }
+
+    async fn observe_workspaces(
+        self,
+        _: Context,
+        since: Generation,
+    ) -> openlogi_ipc::WorkspaceObservation {
+        self.workspaces.observe(since).await
+    }
+
+    async fn switcher_workspace_action(
+        self,
+        _: Context,
+        action: openlogi_ipc::SwitcherWorkspaceAction,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        match action {
+            openlogi_ipc::SwitcherWorkspaceAction::RunProfile { id } => {
+                let _ = self
+                    .workspaces
+                    .profile_run(
+                        id,
+                        openlogi_workspaces_core::restore::RestoreScope::whole(),
+                        false,
+                    )
+                    .await?;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::CaptureCurrent => {
+                let _ = self
+                    .workspaces
+                    .profile_capture("Captured Workspace".to_owned(), &[])?;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::OpenWorkspaces => Ok(()),
+            openlogi_ipc::SwitcherWorkspaceAction::CaptureActiveApp => {
+                let _ = self.workspaces.capture_active_app()?;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::OpenAppOnDisplay {
+                app_id,
+                display_uuid,
+                full_screen,
+            } => self
+                .workspaces
+                .open_app_on_display(&app_id, &display_uuid, full_screen),
+        }
+    }
+
+    async fn workspace_status(
+        self,
+        _: Context,
+    ) -> Box<openlogi_workspaces_core::wire::WorkspaceSnapshot> {
+        Box::new(self.workspaces.snapshot())
+    }
+
+    async fn workspace_spaces(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::model::DisplaySpaces>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.spaces()
+    }
+
+    async fn workspace_windows_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::restore::LiveWindow>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.windows_list()
+    }
+
+    async fn workspace_profiles_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::profile::WorkspaceProfileSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.profiles_list()
+    }
+
+    async fn workspace_profile_get(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.profile_get(id).map(Box::new)
+    }
+
+    async fn workspace_profile_save(
+        self,
+        _: Context,
+        profile: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.profile_save(&profile)
+    }
+
+    async fn workspace_profile_delete(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.profile_delete(id)
+    }
+
+    async fn workspace_profile_restore_deleted(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.profile_restore_deleted(id).map(Box::new)
+    }
+
+    async fn workspace_profile_capture(
+        self,
+        _: Context,
+        name: String,
+        selectors: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces
+            .profile_capture(name, &selectors)
+            .map(Box::new)
+    }
+
+    async fn workspace_profile_plan(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+    ) -> Result<
+        Box<openlogi_workspaces_core::restore::RestorePlan>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.profile_plan(id, &scope).map(Box::new)
+    }
+
+    async fn workspace_profile_run(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+        dry_run: bool,
+    ) -> Result<
+        Box<openlogi_workspaces_core::restore::RestoreReport>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces
+            .profile_run(id, scope, dry_run)
+            .await
+            .map(Box::new)
+    }
+
+    async fn workspace_profile_cancel_run(self, _: Context) -> bool {
+        self.workspaces.cancel_run()
+    }
+
+    async fn workspace_profile_verify(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        Box<openlogi_workspaces_core::wire::WorkspaceCompareReport>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.profile_verify(id).map(Box::new)
+    }
+
+    async fn workspace_profile_export(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<String, openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.profile_export(id)
+    }
+
+    async fn workspace_profile_import(
+        self,
+        _: Context,
+        json: String,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.profile_import(&json).map(Box::new)
+    }
+
+    async fn workspace_import_legacy(
+        self,
+        _: Context,
+        dir: Option<std::path::PathBuf>,
+    ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.import_legacy(dir)
+    }
 
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {
         let mut state = self.state.lock().await;

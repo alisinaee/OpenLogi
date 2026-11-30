@@ -7,7 +7,6 @@ use super::{
 };
 use crate::app::menu::open_config_folder;
 use crate::ui::theme::Typography as _;
-use crate::ui::components::truncated;
 
 /// The About page: a hero card with the build identity and outbound links, the
 /// on-disk config location, and a trademark disclaimer.
@@ -184,9 +183,11 @@ fn about_config(cx: &App) -> gpui::Div {
                         .child(openlogi_core::paths::CONFIG_FILE),
                 )
                 .child(
-                    truncated(path)
+                    div()
                         .text_caption()
-                        .text_color(pal.text_muted),
+                        .text_color(pal.text_muted)
+                        .truncate()
+                        .child(path),
                 ),
         )
         .child(

@@ -233,7 +233,7 @@ impl Render for ModePicker {
                 .child(
                     div()
                         .w_full()
-                        .h(theme::control_h())
+                        .h(px(theme::CONTROL_H))
                         .child(select),
                 )
         };

@@ -98,12 +98,15 @@ fn fill_adds_1x1_slots_only_in_free_cells() {
                 h: 1,
                 content: TileContent::Slot,
                 locked: false,
-                look: TileLook::default(),
+                tint: None,
             }],
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
-            when_empty: WhenEmpty::Hide,
+            clipboard_rows: DEFAULT_CLIPBOARD_ROWS,
+            clipboard_mode: ClipboardSectionMode::List,
+            clipboard_pinned_only: false,
+            clipboard_show_contents: false,
         }],
         ..SwitcherLayout::default_layout()
     };
@@ -129,7 +132,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             h: 1,
             content: TileContent::Slot,
             locked: false,
-            look: TileLook::default(),
+            tint: None,
         },
         Tile {
             col: 0,
@@ -138,7 +141,7 @@ fn automatic_entries_fill_slots_in_line_then_col_order() {
             h: 1,
             content: TileContent::Slot,
             locked: false,
-            look: TileLook::default(),
+            tint: None,
         },
     ];
     let view = layout.view(&sources_with_windows(&["com.a", "com.b", "com.c"]));
@@ -374,47 +377,6 @@ fn toml_round_trip_keeps_the_layout() {
 }
 
 #[test]
-fn when_empty_keep_survives_a_toml_round_trip_and_hide_is_not_written() {
-    let mut layout = SwitcherLayout::default_layout();
-    let mut kept = Row::list(700, "Kept".to_owned());
-    kept.when_empty = WhenEmpty::Keep;
-    layout.rows.push(kept);
-    let text = toml::to_string(&layout).expect("serialize");
-    let back: SwitcherLayout = toml::from_str(&text).expect("parse");
-    assert_eq!(back, layout);
-    assert_eq!(
-        text.matches("when_empty").count(),
-        1,
-        "only the Keep row writes its setting: {text}"
-    );
-}
-
-#[test]
-fn a_tile_look_is_stored_only_when_set_and_survives_a_round_trip() {
-    let mut layout = SwitcherLayout::default_layout();
-    layout.place(2, (0, 0), (2, 1), app("com.a")).expect("fits");
-    let plain = toml::to_string(&layout).expect("serialize");
-    assert!(!plain.contains("look"), "an inheriting tile writes no look: {plain}");
-
-    let look = TileLook {
-        tint: Some(Accent::Custom(Rgb { r: 12, g: 200, b: 99 })),
-        style: Some(TileStyle::Outlined),
-    };
-    layout.set_tile_look(2, 0, look).expect("the tile exists");
-    let text = toml::to_string(&layout).expect("serialize");
-    let back: SwitcherLayout = toml::from_str(&text).expect("parse");
-    assert_eq!(back.rows[1].tiles[0].look, look);
-    assert_eq!(back, layout);
-}
-
-#[test]
-fn set_tile_look_refuses_a_tile_that_is_not_there() {
-    let mut layout = SwitcherLayout::default_layout();
-    assert!(layout.set_tile_look(2, 99, TileLook::default()).is_err());
-    assert!(layout.set_tile_look(999, 0, TileLook::default()).is_err());
-}
-
-#[test]
 fn a_row_cannot_shrink_below_its_lowest_tile() {
     let mut layout = SwitcherLayout::default_layout();
     layout.set_row_height(2, 3).expect("fits");
@@ -521,7 +483,7 @@ fn moving_a_tile_onto_another_pushes_it_aside() {
         (1, 0),
         "the displaced tile slides right"
     );
-    assert!(layout.validate().is_ok());
+    layout.validate().unwrap();
 }
 
 #[test]
@@ -644,14 +606,18 @@ fn set_row_when_rejects_a_non_list_row() {
 
 #[test]
 fn the_overlay_view_hides_context_rows_but_the_designer_shows_them() {
-    // Rows kept on screen even when empty, so the count is the rows' own.
     let mut layout = context_layout();
-    for row in &mut layout.rows {
-        row.when_empty = WhenEmpty::Keep;
-    }
-    let sources = SwitcherSources::default();
+    layout
+        .place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
+    layout
+        .place(5, (0, 0), (1, 1), app("com.arc.tool"))
+        .expect("fits");
+    let mut sources = SwitcherSources::sample();
     assert_eq!(layout.view(&sources).rows.len(), 4);
     assert_eq!(layout.view_for_designer(&sources).rows.len(), 5);
+    sources.frontmost = Some("company.thebrowser.Browser".to_owned());
+    assert_eq!(layout.view(&sources).rows.len(), 5);
 }
 
 #[test]
@@ -694,27 +660,25 @@ fn a_widget_tile_shows_its_reading_or_waits() {
     let layout = clock_layout();
     let mut sources = SwitcherSources::default();
     let view = layout.view(&sources);
-    let waiting = view
+    let row = view
         .rows
         .iter()
-        .flat_map(|row| &row.tiles)
-        .find_map(|tile| match &tile.entry {
-            ViewEntry::Widget(widget) => Some(widget),
-            _ => None,
-        })
-        .expect("a widget tile");
+        .find(|row| row.id == 2)
+        .expect("pinned row");
+    let ViewEntry::Widget(waiting) = &row.tiles[1].entry else {
+        panic!("a widget tile");
+    };
     assert_eq!(waiting.reading.freshness, Freshness::Waiting);
     sources.readings.insert(Widget::Cpu, fresh("37%"));
     let view = layout.view(&sources);
-    let shown = view
+    let row = view
         .rows
         .iter()
-        .flat_map(|row| &row.tiles)
-        .find_map(|tile| match &tile.entry {
-            ViewEntry::Widget(widget) if widget.widget == Widget::Cpu => Some(widget),
-            _ => None,
-        })
-        .expect("the CPU widget tile");
+        .find(|row| row.id == 2)
+        .expect("pinned row");
+    let ViewEntry::Widget(shown) = &row.tiles[1].entry else {
+        panic!("a widget tile");
+    };
     assert_eq!(shown.reading.primary, "37%");
 }
 
@@ -759,7 +723,7 @@ fn widgets_belong_in_list_rows_only() {
         h: 1,
         content: TileContent::Widget(Widget::Cpu),
         locked: false,
-        look: TileLook::default(),
+        tint: None,
     });
     assert_eq!(layout.validate(), Err(LayoutError::ItemInAutomaticRow));
 }
@@ -780,7 +744,7 @@ fn a_script_widget_needs_a_command_and_a_sane_interval() {
                 on_choose: String::new(),
             })),
             locked: false,
-            look: TileLook::default(),
+            tint: None,
         });
         layout.validate()
     };
@@ -1022,13 +986,17 @@ fn the_pointer_reaches_a_tab_and_opens_on_one() {
     let mut reached = false;
     for _ in 0..40 {
         selection.motion(0, -24);
-        if selection.selected_tab() == Some(0) {
+        if selection.selected_tab().is_some() {
             reached = true;
             break;
         }
     }
     assert!(reached, "moving up must end on a tab");
     assert_eq!(selection.view().cursor, None);
+    for _ in 0..40 {
+        selection.motion(-24, 0);
+    }
+    assert_eq!(selection.selected_tab(), Some(0));
     for _ in 0..40 {
         selection.motion(24, 0);
     }
@@ -1096,8 +1064,48 @@ fn no_fill_row(tiles: Vec<Tile>, align: RowAlign) -> Row {
         locked: false,
         windows: WindowsMode::PerApp,
         align,
-        when_empty: WhenEmpty::Hide,
+        clipboard_rows: DEFAULT_CLIPBOARD_ROWS,
+        clipboard_mode: ClipboardSectionMode::List,
+        clipboard_pinned_only: false,
+        clipboard_show_contents: false,
     }
+}
+
+#[test]
+fn clipboard_section_supports_list_and_grid_with_ten_rows() {
+    let mut layout = SwitcherLayout::default_layout();
+    let row_id = layout
+        .add_row(RowKind::Clipboard)
+        .expect("add clipboard row");
+    layout.set_clipboard_rows(row_id, 10).expect("set 10 rows");
+    layout
+        .set_clipboard_mode(row_id, ClipboardSectionMode::List)
+        .expect("set list");
+    let list_geom = layout.geometry(RowFilter::Enabled);
+    let list_body = list_geom
+        .rows
+        .iter()
+        .find(|r| r.id == row_id)
+        .expect("row")
+        .body;
+    // Ten rows, then the footer with the item range and Show more.
+    assert_eq!(
+        list_body.h,
+        10 * CLIPBOARD_LIST_ROW_H + 10 * CLIPBOARD_LIST_GAP + CLIPBOARD_FOOTER_H
+    );
+
+    layout
+        .set_clipboard_mode(row_id, ClipboardSectionMode::Grid)
+        .expect("set grid");
+    let grid_geom = layout.geometry(RowFilter::Enabled);
+    let grid_body = grid_geom
+        .rows
+        .iter()
+        .find(|r| r.id == row_id)
+        .expect("row")
+        .body;
+    assert!(grid_body.h < list_body.h);
+    layout.validate().unwrap();
 }
 
 fn wide_tile(col: u8, w: u8) -> Tile {
@@ -1108,7 +1116,7 @@ fn wide_tile(col: u8, w: u8) -> Tile {
         h: 1,
         content: TileContent::App("a".to_owned()),
         locked: false,
-        look: TileLook::default(),
+        tint: None,
     }
 }
 
@@ -1153,77 +1161,503 @@ fn density_sets_the_padding_of_the_rows() {
         layout.density = density;
         let geometry = layout.geometry(RowFilter::Enabled);
         let pad = Metrics::of(density).pad;
-        assert_eq!(geometry.rows[0].body.x, pad, "{density:?}: body starts at the pad");
-        assert!(geometry.w >= 2 * pad, "{density:?}: the pad surrounds the body");
+        assert_eq!(
+            geometry.rows[0].body.x, pad,
+            "{density:?}: body starts at the pad"
+        );
+        assert!(
+            geometry.w >= 2 * pad,
+            "{density:?}: the pad surrounds the body"
+        );
     }
     assert!(Metrics::of(Density::Compact).pad < Metrics::of(Density::Regular).pad);
     assert!(Metrics::of(Density::Roomy).pad > Metrics::of(Density::Regular).pad);
 }
 
-fn names_of(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| (*name).to_owned()).collect()
-}
-
-fn numbered(n: usize) -> String {
-    format!("Page {n}")
-}
-
-#[test]
-fn a_template_page_name_shows_its_one_based_tab_number() {
-    let shown = page_display_names(&names_of(&["", "A", "Page {number}"]), "Main", numbered);
-    assert_eq!(shown, ["Main", "A", "Page 3"]);
-    assert!(is_template_name("Page {number}"));
-    assert!(is_template_name("Page %{number}"));
-    assert!(!is_template_name("Page 2"));
+/// Two layouts that differ in width and height, so each axis of the shared size
+/// comes from a different one of them.
+fn wide_and_tall() -> (SwitcherLayout, SwitcherLayout) {
+    let wide = SwitcherLayout {
+        columns: 14,
+        ..SwitcherLayout::default_layout()
+    };
+    let mut tall = SwitcherLayout::default_layout();
+    tall.rows[0].height = 4;
+    (wide, tall)
 }
 
 #[test]
-fn a_template_name_skips_a_number_a_later_page_already_has() {
-    // The fifth tab would be "Page 5", but the sixth page keeps that name.
-    let names = names_of(&["", "A", "B", "C", "Page {number}", "Page 5"]);
-    let shown = page_display_names(&names, "Main", numbered);
-    assert_eq!(shown, ["Main", "A", "B", "C", "Page 6", "Page 5"]);
+fn shared_size_is_the_per_axis_maximum() {
+    let (wide, tall) = wide_and_tall();
+    let wide_geometry = wide.geometry_paged(RowFilter::All, 2);
+    let tall_geometry = tall.geometry_paged(RowFilter::All, 2);
+    assert!(wide_geometry.w > tall_geometry.w);
+    assert!(tall_geometry.h > wide_geometry.h);
+    let size = shared_size([&wide, &tall], RowFilter::All, 2);
+    assert_eq!(
+        size,
+        CardSize {
+            w: wide_geometry.w,
+            h: tall_geometry.h,
+        }
+    );
 }
 
 #[test]
-fn a_template_name_skips_a_number_an_earlier_page_already_shows() {
-    let names = names_of(&["", "Page 3", "Page {number}"]);
-    let shown = page_display_names(&names, "Main", numbered);
-    assert_eq!(shown, ["Main", "Page 3", "Page 4"]);
+fn an_expanded_geometry_is_centred_on_both_axes() {
+    let layout = SwitcherLayout::default_layout();
+    let before = layout.geometry_paged(RowFilter::All, 2);
+    let size = CardSize {
+        w: before.w + 40,
+        h: before.h + 30,
+    };
+    let mut after = before.clone();
+    after.expand_to(size);
+    assert_eq!((after.w, after.h), (size.w, size.h));
+    let (dx, dy) = (20, 15);
+    for (new, old) in after.rows.iter().zip(&before.rows) {
+        assert_eq!(new.body.x, old.body.x + dx);
+        assert_eq!(new.body.y, old.body.y + dy);
+        assert_eq!(
+            new.title.map(|r| (r.x, r.y)),
+            old.title.map(|r| (r.x + dx, r.y + dy))
+        );
+        for (new_tile, old_tile) in new.tiles.iter().zip(&old.tiles) {
+            assert_eq!(new_tile.x, old_tile.x + dx);
+            assert_eq!(new_tile.y, old_tile.y + dy);
+        }
+    }
+    let pad = Metrics::of(Density::Regular).pad;
+    assert_eq!(after.tabs.len(), 2);
+    assert_eq!(after.tabs[0].x, pad);
+    assert_eq!(after.tabs[0].y, before.tabs[0].y);
+    assert!(after.tabs[1].x + after.tabs[1].w <= after.w - pad);
 }
 
 #[test]
-fn two_identical_names_get_the_second_one_a_suffix() {
-    let names = names_of(&["", "Work copy", "Work copy"]);
-    let shown = page_display_names(&names, "Main", numbered);
-    assert_eq!(shown, ["Main", "Work copy", "Work copy 2"]);
+fn expanded_pages_share_their_size_and_tabs() {
+    let (wide, tall) = wide_and_tall();
+    let names = vec![String::new(), "Two".to_owned()];
+    let size = shared_size([&wide, &tall], RowFilter::Enabled, 2);
+    let mut first = wide.view_page(&SwitcherSources::default(), &names, 0);
+    let mut second = tall.view_page(&SwitcherSources::default(), &names, 1);
+    first.expand_to(size);
+    second.expand_to(size);
+    assert_eq!((first.w, first.h), (second.w, second.h));
+    assert_eq!(first.tabs, second.tabs);
 }
 
 #[test]
-fn three_identical_names_get_two_and_three() {
-    let names = names_of(&["", "Work copy", "Work copy", "Work copy"]);
-    let shown = page_display_names(&names, "Main", numbered);
-    assert_eq!(shown, ["Main", "Work copy", "Work copy 2", "Work copy 3"]);
+fn expanding_to_a_smaller_size_changes_nothing() {
+    let layout = SwitcherLayout::default_layout();
+    let before = layout.geometry_paged(RowFilter::All, 3);
+    let mut geometry = before.clone();
+    geometry.expand_to(CardSize {
+        w: before.w - 1,
+        h: 0,
+    });
+    assert_eq!(geometry, before);
+
+    let names = vec![String::new(), "a".to_owned(), "b".to_owned()];
+    let view = layout.view_page(&SwitcherSources::default(), &names, 0);
+    let mut expanded = view.clone();
+    expanded.expand_to(CardSize { w: 1, h: 1 });
+    assert_eq!(expanded, view);
 }
 
 #[test]
-fn a_suffix_skips_a_name_a_later_page_keeps() {
-    let names = names_of(&["", "Work", "Work", "Work 2"]);
-    let shown = page_display_names(&names, "Main", numbered);
-    assert_eq!(shown, ["Main", "Work", "Work 3", "Work 2"]);
+fn the_view_and_the_geometry_agree_once_expanded() {
+    let (mut wide, mut tall) = wide_and_tall();
+    wide.place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
+    tall.place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
+    let mut sources = SwitcherSources::sample();
+    sources.rows.most_used.push(crate::switcher_rows::RowApp {
+        app: ForegroundApp::unnamed("com.apple.Preview".to_owned()),
+        open: false,
+    });
+    let names = vec![String::new(), "Two".to_owned()];
+    let size = shared_size([&wide, &tall], RowFilter::Enabled, 2);
+    let mut geometry = wide.geometry_paged(RowFilter::Enabled, 2);
+    geometry.expand_to(size);
+    let mut view = wide.view_page(&sources, &names, 0);
+    view.expand_to(size);
+
+    assert_eq!((view.w, view.h), (geometry.w, geometry.h));
+    assert_eq!(view.tabs, geometry.tabs);
+    assert_eq!(view.rows.len(), geometry.rows.len());
+    for (row, rows) in view.rows.iter().zip(&geometry.rows) {
+        assert_eq!(row.title, rows.title);
+        assert_eq!(row.body, rows.body);
+        for tile in &row.tiles {
+            assert!(rows.tiles.contains(&tile.rect));
+        }
+    }
 }
 
 #[test]
-fn names_repeat_ignoring_case() {
-    let names = names_of(&["", "work", "Work"]);
-    let shown = page_display_names(&names, "Main", numbered);
-    assert_eq!(shown, ["Main", "work", "Work 2"]);
+fn overlay_view_drops_empty_rows_while_designer_keeps_them() {
+    let mut layout = SwitcherLayout::default_layout();
+    assert!(layout.view(&SwitcherSources::default()).rows.is_empty());
+    assert_eq!(
+        layout
+            .view_for_designer(&SwitcherSources::default())
+            .rows
+            .len(),
+        4
+    );
+    layout
+        .place(2, (0, 0), (1, 1), app("com.pinned"))
+        .expect("fits");
+    let view = layout.view(&sources_with_windows(&["com.a"]));
+    let ids: Vec<u16> = view.rows.iter().map(|row| row.id).collect();
+    assert_eq!(ids, vec![1, 2]);
 }
 
 #[test]
-fn an_empty_first_name_shows_the_main_title_and_real_names_stay() {
-    let names = names_of(&["", "Work"]);
-    assert_eq!(page_display_names(&names, "Main", numbered), ["Main", "Work"]);
-    assert_eq!(page_display_names(&names, "", numbered), ["", "Work"]);
-    assert!(page_display_names(&[], "Main", numbered).is_empty());
+fn filled_automatic_row_centres_fewer_tiles_in_overlay_only() {
+    let mut layout = SwitcherLayout::default_layout();
+    let src = sources_with_windows(&["com.a", "com.b", "com.c"]);
+    let overlay = layout.view(&src);
+    let row = &overlay.rows[0];
+    assert_eq!(row.tiles.len(), 3);
+    let left_gap = row.tiles[0].rect.x - row.body.x;
+    let right_edge = row.tiles[2].rect.x + row.tiles[2].rect.w;
+    let right_gap = (row.body.x + row.body.w) - right_edge;
+    assert_eq!(left_gap, right_gap);
+    assert!(left_gap > 0);
+
+    let designer = layout.view_for_designer(&src);
+    assert_eq!(designer.rows[0].tiles[0].rect.x, designer.rows[0].body.x);
+
+    layout
+        .set_row_align(1, RowAlign::Start)
+        .expect("windows row accepts align");
+    let left_aligned = layout.view(&src);
+    assert_eq!(
+        left_aligned.rows[0].tiles[0].rect.x,
+        left_aligned.rows[0].body.x
+    );
+}
+
+#[test]
+fn view_entry_selectability_and_selection_skip_readonly_widgets() {
+    use crate::binding::{Action, ActionRingEntry, RingAction, StepPx};
+
+    let widget_entry = |widget: Widget| {
+        ViewEntry::Widget(WidgetView {
+            widget,
+            reading: Reading::default(),
+        })
+    };
+    assert!(ViewEntry::Window(window(1, "com.a")).is_selectable());
+    assert!(
+        ViewEntry::App(crate::switcher_rows::RowApp {
+            app: ForegroundApp::unnamed("com.a".to_owned()),
+            open: false,
+        })
+        .is_selectable()
+    );
+    let ring_action = RingAction::new(Action::LeftClick).expect("valid ring action");
+    assert!(ViewEntry::Action(ActionRingEntry::new(ring_action)).is_selectable());
+    assert!(widget_entry(Widget::NowPlaying).is_selectable());
+    assert!(widget_entry(Widget::KeyboardLayout).is_selectable());
+    assert!(
+        widget_entry(Widget::Script(ScriptWidget {
+            command: "echo hi".to_owned(),
+            every_s: 5,
+            title: "t".to_owned(),
+            on_choose: "open -a Terminal".to_owned(),
+        }))
+        .is_selectable()
+    );
+    assert!(
+        !widget_entry(Widget::Script(ScriptWidget {
+            command: "echo hi".to_owned(),
+            every_s: 5,
+            title: "t".to_owned(),
+            on_choose: String::new(),
+        }))
+        .is_selectable()
+    );
+    assert!(!widget_entry(Widget::Clock(ClockStyle::H24)).is_selectable());
+    assert!(!widget_entry(Widget::Cpu).is_selectable());
+    assert!(!ViewEntry::EmptySlot.is_selectable());
+
+    let mut layout = clock_layout();
+    layout
+        .place(2, (4, 0), (1, 1), app("com.target"))
+        .expect("fits");
+    let view = layout.view(&SwitcherSources::default());
+    let mut selection = CanvasSelection::open_from(view, StartOn::First);
+    assert!(matches!(
+        selection.selection(),
+        Some(ViewEntry::App(row_app)) if row_app.app.id == "com.target"
+    ));
+    // Move left onto the Clock/Cpu widgets; selection must stay on the selectable app.
+    assert!(!selection.motion_with_step(-48, 0, StepPx::DEFAULT));
+    assert!(matches!(
+        selection.selection(),
+        Some(ViewEntry::App(row_app)) if row_app.app.id == "com.target"
+    ));
+
+    // When a view holds only read-only widgets, selection falls back to one of them.
+    let readonly_view = clock_layout().view(&SwitcherSources::default());
+    let fallback = CanvasSelection::open_from(readonly_view, StartOn::First);
+    assert!(matches!(fallback.selection(), Some(ViewEntry::Widget(_))));
+}
+
+#[test]
+fn motion_with_step_scales_travel_by_step_px() {
+    use crate::binding::StepPx;
+
+    let layout = SwitcherLayout::default_layout();
+    let view = layout.view(&sources_with_windows(&["com.a", "com.b"]));
+
+    let mut slow = CanvasSelection::open(view.clone());
+    let doubled = StepPx::try_from(240).expect("in range");
+    assert!(
+        !slow.motion_with_step(14, 0, doubled),
+        "14 counts is not enough to cross to tile two at doubled step"
+    );
+    assert!(
+        slow.motion_with_step(14, 0, doubled),
+        "another 14 counts (28 total) crosses to tile two"
+    );
+    assert_eq!(
+        slow.selection(),
+        Some(&ViewEntry::Window(window(2, "com.b")))
+    );
+
+    let mut fast = CanvasSelection::open(view);
+    let halved = StepPx::try_from(60).expect("in range");
+    assert!(
+        fast.motion_with_step(7, 0, halved),
+        "7 counts crosses to tile two at halved step"
+    );
+    assert_eq!(
+        fast.selection(),
+        Some(&ViewEntry::Window(window(2, "com.b")))
+    );
+}
+
+#[test]
+fn edit_methods_set_row_windows_align_full_scale_and_start_on() {
+    let mut layout = SwitcherLayout::default_layout();
+    layout
+        .set_row_windows(1, WindowsMode::PerWindow)
+        .expect("windows row");
+    assert_eq!(layout.rows[0].windows, WindowsMode::PerWindow);
+    let before = layout.clone();
+    assert_eq!(
+        layout.set_row_windows(3, WindowsMode::PerWindow),
+        Err(LayoutError::NotAutomatic)
+    );
+    assert_eq!(
+        layout.set_row_windows(2, WindowsMode::PerWindow),
+        Err(LayoutError::NotAutomatic)
+    );
+    assert_eq!(
+        layout.set_row_windows(99, WindowsMode::PerWindow),
+        Err(LayoutError::UnknownRow)
+    );
+    assert_eq!(layout, before);
+
+    layout
+        .set_row_align(3, RowAlign::Start)
+        .expect("automatic row");
+    assert_eq!(layout.rows[2].align, RowAlign::Start);
+    assert_eq!(
+        layout.set_row_align(2, RowAlign::Start),
+        Err(LayoutError::NotAutomatic)
+    );
+
+    layout.set_full_scale(FullScale::Fill).expect("always fits");
+    assert_eq!(layout.full_scale, FullScale::Fill);
+    layout.set_start_on(StartOn::First).expect("always fits");
+    assert_eq!(layout.start, StartOn::First);
+}
+
+#[test]
+fn moving_a_tile_along_a_line_closes_its_gap_and_across_lines_swaps() {
+    let mut layout = SwitcherLayout::default_layout();
+    let list = layout.add_row(RowKind::List).expect("room for a list");
+    let app = |id: &str| TileContent::App(id.to_owned());
+    for (cell, id) in [((0, 0), "a"), ((1, 0), "b"), ((2, 0), "c"), ((0, 1), "d")] {
+        layout.set_row_height(list, 2).expect("two lines");
+        layout.place(list, cell, (1, 1), app(id)).expect("fits");
+    }
+    let at = |layout: &SwitcherLayout, id: &str| {
+        layout
+            .rows
+            .iter()
+            .flat_map(|row| &row.tiles)
+            .find(|tile| tile.content == app(id))
+            .map(|tile| (tile.col, tile.line))
+    };
+    layout.move_tile(list, 0, list, (2, 0)).expect("a moves");
+    assert_eq!(at(&layout, "b"), Some((0, 0)));
+    assert_eq!(at(&layout, "c"), Some((1, 0)));
+    assert_eq!(at(&layout, "a"), Some((2, 0)));
+    // `a` is last now, `d` sits before it.
+    layout.move_tile(list, 3, list, (0, 1)).expect("a moves");
+    assert_eq!(at(&layout, "a"), Some((0, 1)));
+    assert_eq!(at(&layout, "d"), Some((2, 0)));
+}
+
+#[test]
+fn overlay_view_retains_clipboard_section_even_when_empty_or_disabled() {
+    let mut layout = SwitcherLayout::default_layout();
+    let clip_id = layout
+        .add_row(RowKind::Clipboard)
+        .expect("room for clipboard row");
+    let view = layout.view(&SwitcherSources::default());
+    let row = view
+        .rows
+        .iter()
+        .find(|row| row.id == clip_id)
+        .expect("overlay view must retain enabled Clipboard row");
+    assert_eq!(row.kind, RowKind::Clipboard);
+    assert!(row.clipboard.is_some());
+}
+
+fn clip(id: u64) -> crate::clipboard::ClipSummary {
+    crate::clipboard::ClipSummary {
+        id,
+        kind: crate::clipboard::ClipKind::Text,
+        preview: format!("item {id}"),
+        direction: crate::clipboard::TextDirection::default(),
+        source_app_id: None,
+        source_app_name: None,
+        first_copied_ms: 0,
+        last_copied_ms: 0,
+        copy_count: 1,
+        byte_size: 6,
+        pin_key: None,
+        custom_title: None,
+        image_size: None,
+        file_count: 0,
+        swatch: None,
+        thumbnail_path: None,
+        preview_matches: Vec::new(),
+        title_matches: Vec::new(),
+    }
+}
+
+#[test]
+fn a_clipboard_section_carries_the_whole_history_to_scroll_through() {
+    let mut layout = SwitcherLayout::default_layout();
+    let id = layout.add_row(RowKind::Clipboard).expect("room");
+    layout.set_clipboard_rows(id, 3).expect("rows");
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=40).map(clip).collect();
+    sources.clipboard.total_items = 40;
+    let view = layout.view(&sources);
+    let clip = view
+        .rows
+        .iter()
+        .find(|row| row.id == id)
+        .and_then(|row| row.clipboard.as_ref())
+        .expect("clipboard section");
+    // Three show at once, all forty are there for the scroll.
+    assert_eq!((clip.max_items, clip.items.len(), clip.offset), (3, 40, 0));
+}
+
+#[test]
+fn the_clipboard_page_puts_every_pin_above_the_rest_of_the_history() {
+    let mut first = SwitcherLayout::default_layout();
+    first.columns = 7;
+    let page = SwitcherLayout::clipboard_page(&first, 9);
+    assert_eq!(page.columns, 7);
+    let rows: Vec<_> = page
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.id,
+                row.kind,
+                row.clipboard_rows,
+                row.clipboard_pinned_only,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (CLIPBOARD_PAGE_PINNED_ROW, RowKind::Clipboard, 9, true),
+            (
+                CLIPBOARD_PAGE_HISTORY_ROW,
+                RowKind::Clipboard,
+                MAX_CLIPBOARD_ROWS,
+                false
+            ),
+        ]
+    );
+    // Never stored, so the one-section-per-kind rule of saved layouts does
+    // not apply: this page has two Clipboard sections on purpose.
+    // Nothing pinned: no empty Pinned section.
+    let bare = SwitcherLayout::clipboard_page(&first, 0);
+    assert_eq!(bare.rows.len(), 1);
+    assert_eq!(bare.rows[0].id, CLIPBOARD_PAGE_HISTORY_ROW);
+}
+
+#[test]
+fn the_clipboard_page_fills_a_taller_card_and_history_skips_the_pins() {
+    let first = SwitcherLayout::default_layout();
+    let page = SwitcherLayout::clipboard_page(&first, 2);
+    let names = vec![String::new(), String::new()];
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=30)
+        .map(|id| crate::clipboard::ClipSummary {
+            pin_key: (id <= 2).then_some(if id == 1 { 'a' } else { 'b' }),
+            ..clip(id)
+        })
+        .collect();
+    let mut view = page.view_page(&sources, &names, 1);
+    let before: Vec<_> = view.rows.iter().map(|row| (row.title, row.body)).collect();
+    let tall = CardSize {
+        w: view.w,
+        h: view.h + 400,
+    };
+    view.finish_clipboard_page(tall);
+    let pad = view.tabs[0].y;
+    let (pins, history) = (&view.rows[0], &view.rows[1]);
+    // Both keep their place at the top; History runs to the bottom edge.
+    assert_eq!((pins.title, pins.body), before[0]);
+    assert_eq!(history.body.y, before[1].1.y);
+    assert_eq!(history.body.y + history.body.h + pad, view.h);
+    let pinned: Vec<u64> = pins
+        .clipboard
+        .as_ref()
+        .expect("pins")
+        .items
+        .iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(pinned, vec![1, 2]);
+    let history_items = &history.clipboard.as_ref().expect("history").items;
+    assert_eq!(history_items.len(), 28);
+    assert!(history_items.iter().all(|item| item.pin_key.is_none()));
+}
+
+#[test]
+fn the_clipboard_page_takes_a_shorter_card_without_growing_it() {
+    let first = SwitcherLayout::default_layout();
+    let page = SwitcherLayout::clipboard_page(&first, 0);
+    let names = vec![String::new(), String::new()];
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=50).map(clip).collect();
+    let mut view = page.view_page(&sources, &names, 1);
+    let short = CardSize {
+        w: view.w,
+        h: view.h - 120,
+    };
+    view.finish_clipboard_page(short);
+    assert_eq!(view.h, short.h);
+    let history = &view.rows[0];
+    assert_eq!(history.body.y + history.body.h + view.tabs[0].y, short.h);
 }

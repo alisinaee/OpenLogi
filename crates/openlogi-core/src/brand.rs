@@ -184,6 +184,42 @@ impl Helper {
     }
 }
 
+/// OpenLogi's own app bundle, as the app the user knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnApp {
+    /// Its bundle identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The bundle's path.
+    pub bundle: std::path::PathBuf,
+}
+
+/// The OpenLogi app `executable` belongs to: the outermost bundle around it, so a
+/// helper inside the app names the app. `None` for a bare binary.
+#[must_use]
+pub fn own_app(executable: &Path) -> Option<OwnApp> {
+    let bundle = executable
+        .ancestors()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "app"))
+        .last()?;
+    // Only a dev bundle nests the helpers under their dev names.
+    let dev = bundle.join(Helper::Agent.dev_bundle_dir()).is_dir();
+    Some(OwnApp {
+        id: if dev {
+            dev_id(APP_ID)
+        } else {
+            APP_ID.to_owned()
+        },
+        name: if dev {
+            dev_name(APP_NAME)
+        } else {
+            APP_NAME.to_owned()
+        },
+        bundle: bundle.to_path_buf(),
+    })
+}
+
 /// The `.app` root of a packaged helper binary — `…/Foo.app/Contents/MacOS/foo`
 /// gives `…/Foo.app` — and `None` for a bare binary such as a cargo build
 /// output.
@@ -271,7 +307,7 @@ pub fn release_tag_url(version: &str) -> String {
 /// The agent builds URLs with [`DeeplinkCommand::to_url`]; the GUI reads them
 /// with [`DeeplinkCommand::parse_url`]. The command names are defined once, in
 /// [`DeeplinkCommand::as_name`], so the two sides cannot disagree.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeeplinkCommand {
     /// Show / foreground the main window.
     Show,
@@ -284,6 +320,33 @@ pub enum DeeplinkCommand {
     CheckForUpdates,
     /// Quit the GUI.
     Quit,
+    /// Focus the main window on the native Workspaces tab.
+    OpenWorkspaces,
+    /// Focus the main window on the Switcher tab.
+    OpenSwitcher,
+    /// Focus the main window on the Clipboard tab.
+    OpenClipboard,
+    /// Run a saved workspace profile (optionally scoped to monitor, desktop, or app).
+    RunWorkspace {
+        /// Profile name or UUID.
+        profile: String,
+        /// Optional monitor UUID, name, or index filter.
+        monitor: Option<String>,
+        /// Optional 1-based Desktop number filter.
+        desktop: Option<u32>,
+        /// Optional app bundle ID or name filter.
+        app: Option<String>,
+    },
+    /// Capture the live desktop into a workspace profile (opens prompt when `name` is `None`).
+    CaptureWorkspace {
+        /// Optional profile name; when omitted the UI opens the Capture sheet.
+        name: Option<String>,
+    },
+    /// Focus the Workspaces tab and select a specific profile by ID.
+    OpenWorkspaceProfile {
+        /// Profile UUID or name.
+        id: String,
+    },
 }
 
 impl DeeplinkCommand {
@@ -292,23 +355,71 @@ impl DeeplinkCommand {
 
     /// The wire name for this command — the host component of its URL.
     #[must_use]
-    pub const fn as_name(self) -> &'static str {
+    pub fn as_name(&self) -> &'static str {
         match self {
             Self::Show => "show",
             Self::OpenSettings => "open-settings",
             Self::OpenAbout => "open-about",
             Self::CheckForUpdates => "check-for-updates",
             Self::Quit => "quit",
+            Self::OpenWorkspaces
+            | Self::RunWorkspace { .. }
+            | Self::CaptureWorkspace { .. }
+            | Self::OpenWorkspaceProfile { .. } => "workspaces",
+            Self::OpenSwitcher => "switcher",
+            Self::OpenClipboard => "clipboard",
         }
     }
 
-    /// Build the `openlogi://<name>` URL for this command.
+    /// Build the `openlogi://…` URL for this command.
     #[must_use]
-    pub fn to_url(self) -> String {
-        format!("{}://{}", Self::SCHEME, self.as_name())
+    pub fn to_url(&self) -> String {
+        match self {
+            Self::Show
+            | Self::OpenSettings
+            | Self::OpenAbout
+            | Self::CheckForUpdates
+            | Self::Quit
+            | Self::OpenWorkspaces
+            | Self::OpenSwitcher
+            | Self::OpenClipboard => format!("{}://{}", Self::SCHEME, self.as_name()),
+            Self::RunWorkspace {
+                profile,
+                monitor,
+                desktop,
+                app,
+            } => {
+                let mut params = vec![format!("profile={}", percent_encode(profile))];
+                if let Some(monitor) = monitor {
+                    params.push(format!("monitor={}", percent_encode(monitor)));
+                }
+                if let Some(desktop) = desktop {
+                    params.push(format!("desktop={desktop}"));
+                }
+                if let Some(app) = app {
+                    params.push(format!("app={}", percent_encode(app)));
+                }
+                format!("{}://workspaces/run?{}", Self::SCHEME, params.join("&"))
+            }
+            Self::CaptureWorkspace { name } => match name {
+                Some(name) => format!(
+                    "{}://workspaces/capture?name={}",
+                    Self::SCHEME,
+                    percent_encode(name)
+                ),
+                None => format!("{}://workspaces/capture", Self::SCHEME),
+            },
+            Self::OpenWorkspaceProfile { id } => {
+                format!(
+                    "{}://workspaces/profile/{}",
+                    Self::SCHEME,
+                    percent_encode(id)
+                )
+            }
+        }
     }
 
-    /// Parse a command from its wire name (the part after `openlogi://`).
+    /// Parse a simple host-only command from its wire name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -317,19 +428,108 @@ impl DeeplinkCommand {
             "open-about" => Some(Self::OpenAbout),
             "check-for-updates" => Some(Self::CheckForUpdates),
             "quit" => Some(Self::Quit),
+            "workspaces" => Some(Self::OpenWorkspaces),
+            "switcher" => Some(Self::OpenSwitcher),
+            "clipboard" => Some(Self::OpenClipboard),
             _ => None,
         }
     }
 
-    /// Parse a full `openlogi://…` URL. The command lives in the URL's host
-    /// component, so any trailing path or query (`openlogi://show/`,
-    /// `openlogi://show?x=1`) is ignored. Returns `None` for a foreign scheme
-    /// or an unknown command.
+    /// Parse a full `openlogi://…` URL. Returns `None` for a foreign scheme or
+    /// an unknown command.
     #[must_use]
     pub fn parse_url(url: &str) -> Option<Self> {
         let rest = url.strip_prefix(Self::SCHEME)?.strip_prefix("://")?;
-        let name = rest.split(['/', '?']).next().unwrap_or(rest);
-        Self::from_name(name)
+        let (path_part, query_part) = match rest.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (rest, None),
+        };
+        let mut segments = path_part.split('/').filter(|s| !s.is_empty());
+        let host = segments.next()?;
+        if host == "workspaces" {
+            return match segments.next() {
+                None => Some(Self::OpenWorkspaces),
+                Some("run") => {
+                    let query = parse_query(query_part.unwrap_or(""));
+                    let profile = query.get("profile")?.clone();
+                    if profile.is_empty() {
+                        return None;
+                    }
+                    let desktop = query.get("desktop").and_then(|v| v.parse::<u32>().ok());
+                    Some(Self::RunWorkspace {
+                        profile,
+                        monitor: query.get("monitor").cloned().filter(|s| !s.is_empty()),
+                        desktop,
+                        app: query.get("app").cloned().filter(|s| !s.is_empty()),
+                    })
+                }
+                Some("capture") => {
+                    let query = parse_query(query_part.unwrap_or(""));
+                    Some(Self::CaptureWorkspace {
+                        name: query.get("name").cloned().filter(|s| !s.is_empty()),
+                    })
+                }
+                Some("profile") => {
+                    let id = percent_decode(segments.next()?);
+                    (!id.is_empty()).then_some(Self::OpenWorkspaceProfile { id })
+                }
+                _ => None,
+            };
+        }
+        Self::from_name(host)
+    }
+}
+
+fn parse_query(query: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for pair in query.split('&') {
+        if let Some((key, val)) = pair.split_once('=')
+            && !key.is_empty()
+        {
+            out.insert(percent_decode(key), percent_decode(val));
+        }
+    }
+    out
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -351,8 +551,47 @@ mod tests {
     ];
 
     #[test]
+    fn a_helper_names_the_app_around_it() {
+        let app = super::own_app(std::path::Path::new(
+            "/A/OpenLogi.app/Contents/Library/LoginItems/OpenLogi Agent.app/Contents/MacOS/x",
+        ))
+        .expect("a bundle");
+        assert_eq!(app.bundle, std::path::Path::new("/A/OpenLogi.app"));
+        assert_eq!(app.id, super::APP_ID);
+        assert_eq!(
+            super::own_app(std::path::Path::new("/target/debug/x")),
+            None
+        );
+    }
+
+    #[test]
     fn url_round_trips() {
         for cmd in ALL {
+            assert_eq!(DeeplinkCommand::parse_url(&cmd.to_url()), Some(cmd));
+        }
+    }
+
+    #[test]
+    fn workspace_switcher_clipboard_deeplinks_round_trip() {
+        let cases = [
+            DeeplinkCommand::OpenWorkspaces,
+            DeeplinkCommand::OpenSwitcher,
+            DeeplinkCommand::OpenClipboard,
+            DeeplinkCommand::RunWorkspace {
+                profile: "Work Setup".into(),
+                monitor: Some("Main".into()),
+                desktop: Some(2),
+                app: Some("Safari".into()),
+            },
+            DeeplinkCommand::CaptureWorkspace {
+                name: Some("Home Desk".into()),
+            },
+            DeeplinkCommand::CaptureWorkspace { name: None },
+            DeeplinkCommand::OpenWorkspaceProfile {
+                id: "01234567-89ab-cdef-0123-456789abcdef".into(),
+            },
+        ];
+        for cmd in cases {
             assert_eq!(DeeplinkCommand::parse_url(&cmd.to_url()), Some(cmd));
         }
     }

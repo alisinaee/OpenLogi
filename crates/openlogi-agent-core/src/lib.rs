@@ -14,6 +14,7 @@ pub mod action_ring;
 pub mod app_usage;
 pub mod backlight_overlay;
 pub mod capture_plan;
+pub mod clipboard;
 mod dpi;
 pub mod event_monitor;
 pub mod flow;
@@ -28,6 +29,7 @@ pub mod receiver_access;
 pub mod runtime;
 pub mod switcher;
 pub mod watchers;
+pub mod workspaces;
 
 pub use dpi::{DpiCycleState, DpiCycles};
 pub use pointer_speed::PointerSpeeds;

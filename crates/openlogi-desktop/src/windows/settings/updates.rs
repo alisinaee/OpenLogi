@@ -9,7 +9,6 @@ use super::{
 use crate::platform::installation::{HomebrewCask, Installation, InstallationSource, LinuxPackage};
 use crate::ui::theme::FocusRingStyle as _;
 use crate::ui::theme::Typography as _;
-use crate::ui::components::truncated;
 use gpui_base::Link;
 use gpui_component::ActiveTheme as _;
 use openlogi_core::update_feed::UpdateChannel;
@@ -181,9 +180,11 @@ fn update_hero(updater: &Entity<Updater>, cx: &mut App) -> gpui::Div {
                                 .children(pill.map(|tag| tag.small().rounded_full())),
                         )
                         .child(
-                            truncated(message.unwrap_or_else(|| channel_label(channel)))
+                            div()
                                 .text_caption()
-                                .text_color(pal.text_muted),
+                                .text_color(pal.text_muted)
+                                .truncate()
+                                .child(message.unwrap_or_else(|| channel_label(channel))),
                         ),
                 ),
         )
@@ -280,7 +281,7 @@ fn release_link(cx: &App) -> Link {
         .active(move |style| style.bg(pal.control))
         .focus_visible(move |style| style.focus_ring(pal))
         .debug_selector(|| "update-source-link".into())
-        .child(div().underline().child(tr!("updates.github_releases")))
+        .child(div().underline().child("GitHub Releases"))
         .child(gpui_component::Icon::new(IconName::ExternalLink).size_3p5())
 }
 

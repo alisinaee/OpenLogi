@@ -14,6 +14,7 @@ test-support = ["dep:futures-lite"]
 
 [dependencies]
 openlogi-core = { path = "../openlogi-core", version = "0.8.20" }
+openlogi-workspaces-core = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tarpc = { workspace = true }
@@ -21,6 +22,7 @@ tokio = { workspace = true }
 interprocess = { workspace = true }
 succession = { version = "0.2", features = ["serde"] }
 futures-lite = { workspace = true, optional = true }
+uuid = { workspace = true }
 
 [lints]
 workspace = true

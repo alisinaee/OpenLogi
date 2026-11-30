@@ -3,22 +3,22 @@
 //! Installs the platform hook lazily, reads atomically published button maps,
 //! and converts callback-thread mouse/key input into the shared action runtime.
 
-mod chord;
 mod diverted;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::mpsc;
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use openlogi_core::binding::{
-    Action, Binding, ButtonId, GestureDirection, SourceClass, SwipeAccumulator, UnattributedPolicy,
-    classify_source, default_binding,
+    Action, Binding, ButtonId, GestureDirection, SwipeAccumulator, default_binding,
 };
-use openlogi_core::config::{KeyTrigger, MouseChord};
-use openlogi_hook::{EventDevice, EventDisposition, Hook, HookEvent, KeyEvent, MouseEvent};
+use openlogi_core::config::KeyTrigger;
+use openlogi_hook::{
+    EventDevice, EventDisposition, Hook, HookEvent, KeyEvent, MouseEvent, source_is_remappable,
+};
 use tracing::{debug, info, warn};
 
 use super::button::PressControl;
@@ -29,7 +29,6 @@ use super::{
 };
 use crate::event_monitor::SharedEventMonitor;
 use crate::flow::FlowInput;
-use chord::{ChordStep, ChordTracker};
 pub(crate) use diverted::DivertedButtons;
 
 /// The button maps and HID++ capture observations the OS-hook callback reads,
@@ -59,14 +58,6 @@ pub struct HookMaps {
     /// Devices with a G-Shift button held, set by HID++ capture. Survives map
     /// rebuilds like `diverted_buttons`.
     pub(crate) shift_held: BTreeSet<String>,
-    /// The generic-mouse switch. `false` means no non-Logitech source is ever
-    /// remapped, whatever `generic_bindings` holds.
-    pub(crate) generic_enabled: bool,
-    /// Generic-mouse bindings for the application in front, already resolved
-    /// with its per-application overlay. Empty when the switch is off.
-    pub(crate) generic_bindings: BTreeMap<ButtonId, Binding>,
-    /// Generic-mouse chords in effect. Empty when the switch is off.
-    pub(crate) generic_chords: BTreeMap<MouseChord, Action>,
 }
 
 impl HookMaps {
@@ -230,13 +221,10 @@ thread_local! {
     /// Presses dropped as echoes of a HID++-diverted control. Their release
     /// is dropped too, even if the capture session ends in between.
     static ECHOED_PRESSES: RefCell<HashSet<ButtonId>> = RefCell::new(HashSet::new());
-    /// Pending first button of a left+right chord, and the swallowed second.
-    static CHORD: RefCell<ChordTracker> = RefCell::new(ChordTracker::default());
-    /// Matched keys whose key-down was suppressed, mapped to whether the action
-    /// is held (owns a lifecycle that its key-up must end). Repeated key-downs
-    /// are auto-repeat, so they neither refire nor pass through; the first
-    /// matching key-up releases the entry and is suppressed too.
-    static HELD_KEYS: RefCell<HashMap<u16, bool>> = RefCell::new(HashMap::new());
+    /// Function keys whose held action owns an accepted lifecycle. Repeated
+    /// key-down events are auto-repeat, not replacement presses; their first
+    /// matching key-up ends the lifecycle.
+    static HELD_KEYS: RefCell<HashSet<u16>> = RefCell::new(HashSet::new());
 }
 
 /// Whether a button event's physical source may be remapped/suppressed.
@@ -247,20 +235,12 @@ thread_local! {
 /// of weakening this policy. Linux/Windows restrict hook attachment upstream,
 /// so an unavailable source remains eligible there.
 fn button_source_may_remap(device: Option<&EventDevice>) -> bool {
-    button_source_class(device) == SourceClass::Logitech
-}
-
-/// The binding set a button event's source uses. The core owner decides; this
-/// only supplies the platform's policy for an unattributed event.
-fn button_source_class(device: Option<&EventDevice>) -> SourceClass {
-    // Linux/Windows restrict which devices the hook attaches to upstream.
-    // macOS uses one global tap, so an unattributed event must fail closed.
-    let policy = if cfg!(target_os = "macos") {
-        UnattributedPolicy::FailClosed
-    } else {
-        UnattributedPolicy::Legacy
-    };
-    classify_source(device.map(EventDevice::source_facts), policy)
+    match device {
+        Some(d) => source_is_remappable(Some(d)),
+        // Linux/Windows restrict which devices the hook attaches to upstream.
+        // macOS uses one global tap, so an unattributed event must fail closed.
+        None => !cfg!(target_os = "macos"),
+    }
 }
 
 /// Whether a wheel event may be replaced by host-side smooth output.
@@ -306,108 +286,6 @@ fn try_queue_action(
     }
 }
 
-/// What a button press reads from the shared maps. Taken under a `try_read`
-/// and returned by value, so the guard is gone before any queueing.
-struct PressLookup {
-    generic_enabled: bool,
-    binding: Option<Binding>,
-    is_gesture: bool,
-    pointer: Option<PointerPress>,
-    diverted: bool,
-}
-
-/// Reads the press lookup for `id` from the maps. Fails open when the maps are
-/// busy: a blocking read on the tap thread freezes every pointer event while a
-/// config rebuild holds the write lock.
-fn read_press_lookup(
-    id: ButtonId,
-    class: SourceClass,
-    device: Option<&EventDevice>,
-    hooks: &SharedHookMaps,
-) -> PressLookup {
-    let unavailable = PressLookup {
-        generic_enabled: false,
-        binding: None,
-        is_gesture: false,
-        pointer: None,
-        diverted: false,
-    };
-    hooks.try_read().map_or(unavailable, |maps| {
-        let generic_enabled = maps.generic_enabled;
-        // An unidentified Logitech source (no selected device) uses the generic
-        // bindings when the switch is on; a selected device keeps its own
-        // bindings exactly as before.
-        let use_generic = class == SourceClass::Generic
-            || (class == SourceClass::Logitech
-                && maps.selected_device.is_none()
-                && generic_enabled);
-        if use_generic {
-            return PressLookup {
-                generic_enabled,
-                binding: maps.generic_bindings.get(&id).cloned(),
-                is_gesture: false,
-                pointer: None,
-                diverted: false,
-            };
-        }
-        let (binding, is_gesture) = maps.press_binding(id);
-        PressLookup {
-            generic_enabled,
-            binding,
-            is_gesture,
-            pointer: maps.pointer_press(id),
-            diverted: device.is_some_and(|source| maps.diverted_buttons.owns(source, id)),
-        }
-    })
-}
-
-/// Left + right chord. Owns the primary buttons: returns `None` for any other
-/// button, which goes to [`handle_button`]. The first button always passes
-/// through; only a second button that completes a chord is swallowed.
-fn handle_chord(
-    id: ButtonId,
-    pressed: bool,
-    device: Option<&EventDevice>,
-    hooks: &SharedHookMaps,
-    dispatcher: &ActionDispatcher,
-    capture_safari_pid: impl FnOnce() -> Option<i32>,
-) -> Option<EventDisposition> {
-    if !matches!(id, ButtonId::LeftClick | ButtonId::RightClick) {
-        return None;
-    }
-    if !pressed {
-        let swallowed = CHORD.with_borrow_mut(|chord| chord.release(id));
-        if swallowed {
-            dispatcher.try_hook_button_up(id);
-            return Some(EventDisposition::Suppress);
-        }
-        return Some(EventDisposition::PassThrough);
-    }
-    let class = button_source_class(device);
-    if class == SourceClass::Untouchable {
-        return Some(EventDisposition::PassThrough);
-    }
-    let action = hooks
-        .try_read()
-        .ok()
-        .and_then(|maps| maps.generic_chords.get(&MouseChord::LeftRight).cloned());
-    let step = CHORD.with_borrow_mut(|chord| chord.press(id, Instant::now(), action.is_some()));
-    let (ChordStep::Complete(second), Some(action)) = (step, action) else {
-        return Some(EventDisposition::PassThrough);
-    };
-    let target = ActionDispatchTarget::for_pointer(None, capture_safari_pid);
-    if dispatcher
-        .try_hook_button_down(second, Some(&Binding::Single(action)), target)
-        .is_some()
-    {
-        CHORD.with_borrow_mut(|chord| chord.swallow(second));
-        Some(EventDisposition::Suppress)
-    } else {
-        // Rejected input fails open: the second button reaches the desktop.
-        Some(EventDisposition::PassThrough)
-    }
-}
-
 /// Remap path for Middle/Back/Forward. Must stay lock-light and non-blocking.
 fn handle_button(
     id: ButtonId,
@@ -418,26 +296,21 @@ fn handle_button(
     capture_safari_pid: impl FnOnce() -> Option<i32>,
 ) -> EventDisposition {
     // Primary L/R always pass through (suppressing them would brick the mouse).
-    if !id.is_os_hook_button() {
+    if !id.is_os_hook_button() || !button_source_may_remap(device) {
         return EventDisposition::PassThrough;
     }
-    let class = button_source_class(device);
-    if class == SourceClass::Untouchable {
-        return EventDisposition::PassThrough;
-    }
-    let generic_source = class == SourceClass::Generic;
-    let PressLookup {
-        generic_enabled,
-        binding,
-        is_gesture,
-        pointer,
-        diverted,
-    } = read_press_lookup(id, class, device, hooks);
-    // A generic source is remapped only while its switch is on. A release is
-    // not gated here: it follows its press through `SUPPRESSED_PRESSES`.
-    if generic_source && pressed && !generic_enabled {
-        return EventDisposition::PassThrough;
-    }
+    // `try_read` only: a blocking read on the tap thread freezes every pointer
+    // event while a config rebuild holds the write lock. Fail open if unavailable.
+    let (binding, is_gesture, pointer, diverted) =
+        hooks.try_read().map_or((None, false, None, false), |maps| {
+            let (binding, is_gesture) = maps.press_binding(id);
+            (
+                binding,
+                is_gesture,
+                maps.pointer_press(id),
+                device.is_some_and(|source| maps.diverted_buttons.owns(source, id)),
+            )
+        });
     let echoed = ECHOED_PRESSES.with_borrow_mut(|echoes| {
         if pressed {
             echoed_press(id, diverted, echoes)
@@ -613,17 +486,15 @@ fn handle_key(
         modifiers,
     } = event;
     if !pressed {
-        return HELD_KEYS.with_borrow_mut(|keys| match keys.remove(&keycode) {
-            Some(held) => {
-                if held {
-                    dispatcher.try_hook_key_up(keycode);
-                }
-                EventDisposition::Suppress
+        return HELD_KEYS.with_borrow_mut(|keys| {
+            if keys.remove(&keycode) {
+                queued_event_disposition(dispatcher.try_hook_key_up(keycode))
+            } else {
+                EventDisposition::PassThrough
             }
-            None => EventDisposition::PassThrough,
         });
     }
-    if HELD_KEYS.with_borrow(|keys| keys.contains_key(&keycode)) {
+    if HELD_KEYS.with_borrow(|keys| keys.contains(&keycode)) {
         return EventDisposition::Suppress;
     }
     let trigger = KeyTrigger { keycode, modifiers };
@@ -636,17 +507,17 @@ fn handle_key(
     };
 
     let action_target = capture_target();
-    let held = action.is_held();
-    let queued = if held {
-        dispatcher.try_hook_key_down(keycode, &action, action_target)
+    let queued = if action.is_held() {
+        let queued = dispatcher.try_hook_key_down(keycode, &action, action_target);
+        if queued {
+            HELD_KEYS.with_borrow_mut(|keys| {
+                keys.insert(keycode);
+            });
+        }
+        queued
     } else {
         try_queue_action(action_tx, action, action_target, PressControl::Key(keycode))
     };
-    if queued {
-        HELD_KEYS.with_borrow_mut(|keys| {
-            keys.insert(keycode, held);
-        });
-    }
     queued_event_disposition(queued)
 }
 
@@ -681,32 +552,21 @@ pub fn start(
                     id,
                     pressed,
                     device,
-                } => handle_chord(
+                } => handle_button(
                     id,
                     pressed,
                     device.as_ref(),
                     &hooks,
                     &dispatcher,
                     openlogi_hook::frontmost_safari_pid,
-                )
-                .unwrap_or_else(|| {
-                    handle_button(
-                        id,
-                        pressed,
-                        device.as_ref(),
-                        &hooks,
-                        &dispatcher,
-                        openlogi_hook::frontmost_safari_pid,
-                    )
-                }),
+                ),
                 MouseEvent::Moved { delta_x, delta_y } => {
                     flow.moved();
                     handle_moved(delta_x, delta_y, &hooks, &dispatcher)
                 }
                 MouseEvent::CaptureInterrupted => {
                     HOLD.with_borrow_mut(HoldState::cancel);
-                    CHORD.with_borrow_mut(ChordTracker::cancel);
-                    HELD_KEYS.with_borrow_mut(HashMap::clear);
+                    HELD_KEYS.with_borrow_mut(HashSet::clear);
                     dispatcher.cancel_hook_thread_buttons();
                     scroll.cancel_hooks();
                     EventDisposition::PassThrough

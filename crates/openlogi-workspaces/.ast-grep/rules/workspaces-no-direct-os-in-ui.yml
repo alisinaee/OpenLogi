@@ -1,0 +1,9 @@
+id: workspaces-no-direct-os-in-ui
+language: Rust
+severity: error
+message: "UI crates (openlogi-desktop, openlogi-overlay) must stay pure IPC clients; never reference openlogi_workspaces directly."
+files:
+  - "crates/openlogi-desktop/**/*.rs"
+  - "crates/openlogi-overlay/**/*.rs"
+rule:
+  regex: "openlogi_workspaces\\b"

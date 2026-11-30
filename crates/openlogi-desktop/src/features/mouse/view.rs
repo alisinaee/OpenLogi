@@ -42,9 +42,6 @@ use crate::ui::theme::{self, ACCENT_BLUE};
 const SIDE_GAP: f32 = 24.;
 /// The narrowest a label card gets, however short its values.
 const LABEL_MIN_W: f32 = 156.;
-/// The narrowest room that holds one label card beside the model at its
-/// narrowest content width.
-const LABEL_ROOM_MIN_W: f32 = LABEL_MIN_W + SIDE_GAP + MODEL_MIN_CONTENT_W;
 /// Below this content width the labels all go on the left: two columns of
 /// cards would squeeze the render.
 const TWO_SIDED_LABEL_MIN_W: f32 = 700.;
@@ -99,21 +96,6 @@ const MODEL_HORIZONTAL_RESERVE: f32 =
     crate::ui::theme::DETAIL_RAIL_W + super::inspector::INSPECTOR_W + 48.;
 /// Floor for the model's available width on a narrow window.
 const MODEL_MIN_CONTENT_W: f32 = 200.;
-/// Narrowest canvas that still shares a row with the inspector.
-const SIDE_BY_SIDE_CANVAS_MIN_W: f32 = 600.;
-/// Under this window width the inspector moves under the canvas, so neither is
-/// cut at the window edge (the Buttons tab, V6–V8 and V20).
-pub(super) const SIDE_BY_SIDE_MIN_W: f32 = crate::ui::theme::DETAIL_RAIL_W
-    + super::inspector::INSPECTOR_W
-    + SIDE_BY_SIDE_CANVAS_MIN_W;
-/// The height of an inspector stacked under the canvas.
-const STACKED_INSPECTOR_H: f32 = 360.;
-
-/// Whether the inspector sits under the canvas at a window `viewport_w` wide.
-#[must_use]
-pub(super) fn inspector_stacks(viewport_w: f32) -> bool {
-    viewport_w < SIDE_BY_SIDE_MIN_W
-}
 
 struct MouseWorkspaceData<'a> {
     asset: Option<&'a ResolvedAsset>,
@@ -457,6 +439,7 @@ impl MouseModelView {
             asset,
             layout,
             size(f32::from(room.width), f32::from(room.height)),
+            f32::from(viewport.width),
             thumbwheel,
             values,
         )
@@ -722,8 +705,7 @@ impl Render for MouseModelView {
             self.action_picker_context(&view),
             cx,
         );
-        let stacked = inspector_stacks(f32::from(window.viewport_size().width));
-        workspace_layout(canvas, profile_status, inspector, &self.focus_handle, view, stacked)
+        workspace_layout(canvas, profile_status, inspector, &self.focus_handle, view)
     }
 }
 
@@ -760,14 +742,15 @@ fn workspace_layout(
     inspector: impl IntoElement,
     focus_handle: &FocusHandle,
     view: Entity<MouseModelView>,
-    stacked: bool,
 ) -> impl IntoElement {
-    let row = if stacked {
-        v_flex().flex_1().min_h_0().w_full().tab_group()
-    } else {
-        h_flex().flex_1().min_h_0().w_full().items_stretch().tab_group()
-    };
-    row.track_focus(focus_handle).child(
+    h_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_stretch()
+        .tab_group()
+        .track_focus(focus_handle)
+        .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
@@ -797,18 +780,7 @@ fn workspace_layout(
                         ),
                 ),
         )
-        .child(if stacked {
-            div()
-                .w_full()
-                .h(px(STACKED_INSPECTOR_H))
-                .flex_none()
-                .overflow_hidden()
-                .border_t_1()
-                .child(inspector)
-                .into_any_element()
-        } else {
-            inspector.into_any_element()
-        })
+        .child(inspector)
 }
 
 struct ModelLayout {
@@ -835,6 +807,7 @@ fn model_layout(
     asset: Option<&ResolvedAsset>,
     layout: Option<&GamingLayout>,
     room: Size<f32>,
+    viewport_w: f32,
     thumbwheel: bool,
     values: ValueMetrics,
 ) -> ModelLayout {
@@ -842,10 +815,8 @@ fn model_layout(
     // The cards may use the room's whole height, not just the model's: a
     // narrow window shrinks the model by its width and leaves room beside it.
     let room_h = room.height.max(MODEL_MIN_H);
-    // Cards drop only when the room cannot hold one card beside the model at
-    // its narrowest; a narrow window keeps its labels (V20).
-    let has_labels = asset.is_none_or(|asset| asset_has_button_labels(asset, layout))
-        && room.width >= LABEL_ROOM_MIN_W;
+    let has_labels =
+        asset.is_none_or(|asset| asset_has_button_labels(asset, layout)) && viewport_w >= 960.;
     let content_w = room.width.clamp(MODEL_MIN_CONTENT_W, MODEL_CONTENT_MAX_W);
     let (label_distribution, card_w) = label_columns(content_w, values.widest + values.chrome_w);
     let gutter = card_w + SIDE_GAP;
@@ -1226,19 +1197,3 @@ impl RenderOnce for HotspotTrigger {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod inspector_stack_tests {
-    use super::*;
-
-    #[test]
-    fn a_window_under_the_side_by_side_width_stacks_the_inspector() {
-        // The owner's 1080 px window clipped the inspector beside the canvas.
-        assert!(inspector_stacks(1080.0));
-        assert!(inspector_stacks(SIDE_BY_SIDE_MIN_W - 1.0));
-        assert!(!inspector_stacks(SIDE_BY_SIDE_MIN_W));
-        assert!(!inspector_stacks(1440.0));
-        assert!(!inspector_stacks(1200.0), "the 1200 px test window keeps the side by side");
-    }
-}
-

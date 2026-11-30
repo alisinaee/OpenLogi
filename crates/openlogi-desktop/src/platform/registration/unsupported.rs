@@ -15,4 +15,12 @@ pub(super) fn ensure_registered() -> Result<(), String> {
     Ok(())
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Result is the cross-platform contract; this stub cannot fail"
+)]
+pub(super) fn ensure_gui_login_item(_enabled: bool) -> Result<(), String> {
+    Ok(())
+}
+
 pub(super) fn open_login_items_settings() {}

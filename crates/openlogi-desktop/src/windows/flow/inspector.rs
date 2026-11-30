@@ -17,7 +17,6 @@ use openlogi_core::device::DeviceKind;
 use super::{FlowModel, FlowView, PeerModel, channel_segment, edge_label, link_dot, link_label};
 use crate::state::{AppState, FlowDeviceRow, FlowHost};
 use crate::ui::theme::{Palette, SelectableStyle as _, Typography as _};
-use crate::ui::components::truncated;
 
 const EDGES: [openlogi_core::config::FlowEdge; 4] = [
     openlogi_core::config::FlowEdge::Left,
@@ -81,9 +80,11 @@ fn peer_section(
             v_flex()
                 .gap_1()
                 .child(
-                    truncated(name.clone())
+                    div()
                         .text_heading()
-                        .debug_selector(|| "flow-inspector-name".into()),
+                        .truncate()
+                        .debug_selector(|| "flow-inspector-name".into())
+                        .child(name.clone()),
                 )
                 .child(
                     h_flex()
@@ -188,7 +189,10 @@ fn device_row(device: &FlowDeviceRow, host: &FlowHost, pal: Palette, cx: &App) -
                 .flex_1()
                 .min_w_0()
                 .child(
-                    truncated(SharedString::from(device.name.clone())).text_body(),
+                    div()
+                        .text_body()
+                        .truncate()
+                        .child(SharedString::from(device.name.clone())),
                 )
                 .when_some(note, |col, note| col.child(caption(note, pal))),
         )

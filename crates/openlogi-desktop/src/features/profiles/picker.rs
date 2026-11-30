@@ -20,7 +20,7 @@ use super::catalog::{AppCatalogPicker, ApplicationIconState, ProfileIconCache};
 use super::shell::application_mark;
 use super::{AddAppChoices, CatalogPresentation, ProfileChoice, ProfileScopeActions};
 use crate::features::binding_editor::{compact_panel, divider, title};
-use crate::ui::components::{control_button, control_input, MenuRow, truncated};
+use crate::ui::components::{MenuRow, control_button, control_input};
 use crate::ui::theme::{self, Palette, SelectableStyle as _, Typography as _};
 
 const APP_ROW_H: f32 = 44.;
@@ -302,11 +302,13 @@ fn application_row(
                     .child(
                         v_flex()
                             .min_w_0()
-                            .child(truncated(choice.name).text_body())
+                            .child(div().truncate().text_body().child(choice.name))
                             .child(
-                                truncated(choice.app)
+                                div()
+                                    .truncate()
                                     .text_caption()
-                                    .text_color(pal.text_muted),
+                                    .text_color(pal.text_muted)
+                                    .child(choice.app),
                             ),
                     ),
             )

@@ -51,7 +51,7 @@ use crate::features::profiles::profile_name;
 use crate::services::assets::{GlowGeometry, ResolvedAsset};
 use crate::state::{AppState, DeviceKey, DeviceRecord, StateEvent, StateEvents};
 use crate::ui::action::localized_action_label;
-use crate::ui::components::{MenuRow, truncated};
+use crate::ui::components::MenuRow;
 use crate::ui::theme::{self, ACCENT_BLUE, Palette, Typography as _};
 use gpui::{Animation, AnimationExt, ease_out_quint, img};
 
@@ -73,16 +73,10 @@ const PANEL_W: f32 = 320.;
 const INSPECTOR_GAP: f32 = 20.;
 /// What the inspector column takes from the row, selected key or not.
 const INSPECTOR_W: f32 = PANEL_W + INSPECTOR_GAP;
-/// The shortest the inspector column gets, however short the window is, in px.
-const INSPECTOR_MIN_H: f32 = 320.;
-
-/// The inspector column's height in a window `viewport_h` px tall: the window
-/// less the keyboard's chrome. It depends only on the window, so swapping the
-/// overview for a panel never resizes the row; the overview's list scrolls
-/// when a keyboard has more keys than fit.
-fn inspector_height(viewport_h: f32) -> f32 {
-    (viewport_h - KEYS_VERTICAL_RESERVE).max(INSPECTOR_MIN_H)
-}
+/// The inspector column's height, whatever it shows, so swapping the overview
+/// for a panel never resizes the row: tall enough to list a full keyboard's
+/// keys without scrolling, short enough for the main window's minimum height.
+const INSPECTOR_H: f32 = 540.;
 /// How long the config panel takes to fade in when a key is selected.
 const PANEL_ENTER: std::time::Duration = std::time::Duration::from_millis(160);
 /// How far the config panel travels while it fades in: out of the gap beside
@@ -102,9 +96,14 @@ const CALLOUT_BAND_H: f32 = 84.;
 /// padding, footer) — the viewport height minus this and the callout band is
 /// what the render may occupy before it scales down to fit.
 const KEYS_VERTICAL_RESERVE: f32 = 224.;
-/// Horizontal chrome around the Keys tab body: the device rail and the tab's
-/// padding.
-const KEYS_HORIZONTAL_RESERVE: f32 = crate::ui::theme::DETAIL_RAIL_W + 48.;
+/// The tab's horizontal padding around the Keys body.
+const KEYS_HORIZONTAL_PAD: f32 = 48.;
+
+/// Horizontal chrome around the Keys tab body in a window `viewport_w` wide:
+/// the device rail and the tab's padding.
+fn keys_horizontal_reserve(viewport_w: f32) -> f32 {
+    crate::ui::theme::detail_rail_w(gpui::px(viewport_w)) + KEYS_HORIZONTAL_PAD
+}
 /// Floor on the render height so a tiny window still shows a usable model.
 const KEYBOARD_MIN_IMG_H: f32 = 160.;
 /// A callout carries one icon: a key pitch holds no readable name.
@@ -415,12 +414,9 @@ impl Render for FunctionRowView {
         // The inspector column keeps its place either way, so selecting a key
         // never moves the board: it lists every key until one is selected,
         // then holds that key's panel.
-        let inspector_h = inspector_height(viewport_h);
         let inspector = match selected {
-            Some(selected) => {
-                Inspector::Panel(self.config_panel(selected, &slots, &view, inspector_h, cx))
-            }
-            None => Inspector::Overview(key_overview(&slots, hovered, &view, &pal, inspector_h)),
+            Some(selected) => Inspector::Panel(self.config_panel(selected, &slots, &view, cx)),
+            None => Inspector::Overview(key_overview(&slots, hovered, &view, &pal)),
         };
         let page_bar = (keypad || keypad_photo)
             .then(|| keypad_page_bar(self.keypad_page, last_page, &view, &pal));
@@ -430,7 +426,7 @@ impl Render for FunctionRowView {
             .items_center()
             .gap_3()
             .children(page_bar)
-            .child(InspectorRow::new(device, inspector, inspector_h))
+            .child(InspectorRow::new(device, inspector))
     }
 }
 
@@ -480,13 +476,14 @@ fn binding_line(
 /// column always fits beside it in the Keys tab, and shrinks further to keep
 /// the inspector beside it in a narrower window. Below
 /// [`KEYBOARD_MIN_BESIDE_W`] the inspector wraps under the board instead,
-/// which then keeps its full width.
+/// which then takes the whole row, up to its full width.
 fn keyboard_max_width(viewport_w: f32, side_bands_w: f32) -> f32 {
-    let beside = (viewport_w - KEYS_HORIZONTAL_RESERVE - INSPECTOR_W).min(KEYBOARD_W);
+    let room = viewport_w - keys_horizontal_reserve(viewport_w);
+    let beside = (room - INSPECTOR_W).min(KEYBOARD_W);
     let pane_w = if beside >= KEYBOARD_MIN_BESIDE_W {
         beside
     } else {
-        KEYBOARD_W
+        room.min(KEYBOARD_W)
     };
     pane_w - side_bands_w
 }
@@ -648,16 +645,13 @@ enum Inspector {
 struct InspectorRow {
     device: AnyElement,
     inspector: Inspector,
-    /// The column's height, from [`inspector_height`].
-    height: f32,
 }
 
 impl InspectorRow {
-    fn new(device: impl Into<AnyElement>, inspector: Inspector, height: f32) -> Self {
+    fn new(device: impl Into<AnyElement>, inspector: Inspector) -> Self {
         Self {
             device: device.into(),
             inspector,
-            height,
         }
     }
 }
@@ -694,10 +688,9 @@ impl RenderOnce for InspectorRow {
             .child(self.device)
             .child(
                 v_flex()
-                    .debug_selector(|| "key-inspector".into())
                     .flex_none()
                     .w(px(PANEL_W))
-                    .h(px(self.height))
+                    .h(px(INSPECTOR_H))
                     .child(content),
             )
     }
@@ -712,7 +705,6 @@ fn key_overview(
     hovered: Option<usize>,
     view: &Entity<FunctionRowView>,
     pal: &Palette,
-    height: f32,
 ) -> gpui::Div {
     let rows = slots.iter().map(|slot| {
         let idx = slot.idx;
@@ -727,7 +719,14 @@ fn key_overview(
             .debug_selector(move || format!("key-overview-row-{idx}"))
             .selected(hovered == Some(idx))
             .aria_label(slot.summary())
-            .child(truncated(slot.label.clone()).flex_1().text_caption())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_caption()
+                    .child(slot.label.clone()),
+            )
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -742,10 +741,13 @@ fn key_overview(
                             .text_color(binding_color),
                     )
                     .child(
-                        truncated(slot.binding.clone())
+                        div()
+                            .min_w_0()
+                            .truncate()
                             .text_caption()
                             .text_color(binding_color)
-                            .when(slot.bound, |text| text.font_weight(FontWeight::MEDIUM)),
+                            .when(slot.bound, |text| text.font_weight(FontWeight::MEDIUM))
+                            .child(slot.binding.clone()),
                     ),
             )
             .on_hover(move |hovered, _window, cx| {
@@ -764,7 +766,7 @@ fn key_overview(
     compact_panel(*pal)
         .debug_selector(|| "key-overview".into())
         .w(px(PANEL_W))
-        .max_h(px(height))
+        .max_h(px(INSPECTOR_H))
         .child(inspector_title(tr!("device.keys"), pal))
         .child(divider(*pal))
         .child(
@@ -1124,7 +1126,6 @@ impl FunctionRowView {
         selected_idx: usize,
         slots: &[KeySlot],
         view: &Entity<Self>,
-        height: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let pal = theme::palette(cx);
@@ -1225,7 +1226,7 @@ impl FunctionRowView {
 
         compact_panel(pal)
             .w(px(PANEL_W))
-            .max_h(px(height))
+            .max_h(px(INSPECTOR_H))
             .child(title_header(&key_name, app.as_deref(), &pal))
             .child(divider(pal))
             .child(editor_scroll_list("key-panel-scroll", rows))

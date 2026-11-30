@@ -109,7 +109,10 @@ mod tests {
     #[test]
     fn an_unbound_hold_falls_back_to_the_click() {
         let map = BTreeMap::from([(GestureDirection::Click, Action::AppSwitcher)]);
-        assert_eq!(GestureDirection::Hold.bound_in(&map), Some(&Action::AppSwitcher));
+        assert_eq!(
+            GestureDirection::Hold.bound_in(&map),
+            Some(&Action::AppSwitcher)
+        );
         assert_eq!(GestureDirection::Up.bound_in(&map), None);
     }
 
@@ -119,13 +122,22 @@ mod tests {
             (GestureDirection::Click, Action::MissionControl),
             (GestureDirection::Hold, Action::AppSwitcher),
         ]);
-        assert_eq!(GestureDirection::Hold.bound_in(&map), Some(&Action::AppSwitcher));
-        assert_eq!(GestureDirection::Click.bound_in(&map), Some(&Action::MissionControl));
+        assert_eq!(
+            GestureDirection::Hold.bound_in(&map),
+            Some(&Action::AppSwitcher)
+        );
+        assert_eq!(
+            GestureDirection::Click.bound_in(&map),
+            Some(&Action::MissionControl)
+        );
     }
 
     #[test]
     fn hold_is_listed_but_never_seeded() {
         assert!(!GestureDirection::ALL.contains(&GestureDirection::Hold));
-        assert_eq!(GestureDirection::LISTED.last(), Some(&GestureDirection::Hold));
+        assert_eq!(
+            GestureDirection::LISTED.last(),
+            Some(&GestureDirection::Hold)
+        );
     }
 }

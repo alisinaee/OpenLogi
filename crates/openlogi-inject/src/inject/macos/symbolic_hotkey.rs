@@ -10,6 +10,8 @@ use super::{HeldKey, HeldModifiers, KeyPhase, app_services_symbol};
 const SCREENSHOT_TO_FILE: u32 = 28;
 /// "Copy picture of selected area to the clipboard", ⌃⌘⇧4 by default.
 const SELECTED_AREA_TO_CLIPBOARD: u32 = 31;
+/// "Show Spotlight search", ⌘Space by default.
+const SPOTLIGHT: u32 = 64;
 /// "Move left a space", ⌃← by default.
 const SPACE_LEFT: u32 = 79;
 /// "Move right a space", ⌃→ by default.
@@ -38,10 +40,23 @@ pub(super) fn capture_region() {
     post_symbolic_hotkey(SELECTED_AREA_TO_CLIPBOARD);
 }
 
-/// The user's own "Move left/right a space" shortcut.
-pub(super) struct SpaceShortcut {
+/// A system shortcut the user keeps enabled, with the keys they gave it.
+pub(super) struct EnabledShortcut {
     virtual_key: u16,
     flags: CGEventFlags,
+}
+
+/// Open Spotlight with the user's own shortcut.
+///
+/// A disabled shortcut is enabled only while it is posted, as for the
+/// screenshot hotkeys.
+pub(super) fn spotlight() {
+    match enabled_shortcut(SPOTLIGHT) {
+        Some(shortcut) => {
+            shortcut.post();
+        }
+        None => post_symbolic_hotkey(SPOTLIGHT),
+    }
 }
 
 /// The user's own "Move left/right a space" shortcut, or `None` when it is
@@ -51,25 +66,31 @@ pub(super) struct SpaceShortcut {
 /// never enabled — the caller slides through DockSwipe events instead.
 /// Typing the shortcut lets the Dock play the same slide it plays for the
 /// keyboard, which synthesized swipe frames only approximate (#1722, #1972).
-pub(super) fn space_shortcut(direction: Direction) -> Option<SpaceShortcut> {
+pub(super) fn space_shortcut(direction: Direction) -> Option<EnabledShortcut> {
     let hotkey = match direction {
         Direction::Previous => SPACE_LEFT,
         Direction::Next => SPACE_RIGHT,
     };
+    enabled_shortcut(hotkey)
+}
+
+/// The shortcut the user has enabled for `hotkey`, or `None` when it is
+/// disabled or cannot be read.
+fn enabled_shortcut(hotkey: u32) -> Option<EnabledShortcut> {
     let cgs = cgs_hotkey_api()?;
     // SAFETY: resolved AppServices symbol called with its expected signature.
     if !unsafe { (cgs.is_enabled)(hotkey) } {
-        tracing::debug!(hotkey, "Space shortcut disabled");
+        tracing::debug!(hotkey, "system shortcut disabled");
         return None;
     }
     let (virtual_key, modifiers) = hotkey_value(cgs, hotkey)?;
-    Some(SpaceShortcut {
+    Some(EnabledShortcut {
         virtual_key,
         flags: CGEventFlags::from_bits_truncate(u64::from(modifiers)),
     })
 }
 
-impl SpaceShortcut {
+impl EnabledShortcut {
     /// Type the shortcut around whatever modifiers held chords keep down.
     ///
     /// The events are built and posted under the held-chord lock, so a
@@ -86,11 +107,11 @@ impl SpaceShortcut {
     pub(super) fn post(&self) -> bool {
         super::super::with_held_modifiers(|held| {
             if super::held_key_down(self.virtual_key) {
-                tracing::debug!("a held chord owns the Space shortcut's key");
+                tracing::debug!("a held chord owns the shortcut's key");
                 return false;
             }
             let Some(edges) = keystroke(self.virtual_key, self.flags, held) else {
-                tracing::warn!("could not build the Space shortcut's key events");
+                tracing::warn!("could not build the system shortcut's key events");
                 return false;
             };
             for edge in edges {

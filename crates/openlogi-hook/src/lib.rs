@@ -102,20 +102,6 @@ impl EventDevice {
             n.contains("logitech") || n.starts_with("logi ")
         })
     }
-
-    /// The facts [`openlogi_core::binding::classify_source`] decides from: the
-    /// hook's single conversion, so no caller rebuilds them.
-    #[must_use]
-    pub fn source_facts(&self) -> openlogi_core::binding::SourceFacts {
-        openlogi_core::binding::SourceFacts {
-            vendor_id: self.vendor_id,
-            logitech_name: self.product_name.as_deref().is_some_and(|n| {
-                let n = n.to_ascii_lowercase();
-                n.contains("logitech") || n.starts_with("logi ")
-            }),
-            trackpad_like: self.is_trackpad_like(),
-        }
-    }
 }
 
 /// Whether the capture layer is currently inverting the vertical wheel.
@@ -251,12 +237,11 @@ impl Delivery {
 /// through so a wedged remap policy can never brick the system pointer.
 #[must_use]
 pub fn source_is_remappable(device: Option<&EventDevice>) -> bool {
-    device.is_some_and(|d| {
-        openlogi_core::binding::classify_source(
-            Some(d.source_facts()),
-            openlogi_core::binding::UnattributedPolicy::Legacy,
-        ) == openlogi_core::binding::SourceClass::Logitech
-    })
+    match device {
+        Some(d) if d.is_trackpad_like() => false,
+        Some(d) => d.is_logitech(),
+        None => false,
+    }
 }
 
 /// A keyboard event observed by the hook.

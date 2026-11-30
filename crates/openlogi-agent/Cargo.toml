@@ -29,6 +29,7 @@ openlogi-fixture = { workspace = true }
 openlogi-hid = { path = "../openlogi-hid" }
 openlogi-hook = { path = "../openlogi-hook" }
 openlogi-ipc = { path = "../openlogi-ipc" }
+openlogi-workspaces-core = { workspace = true }
 serde_json.workspace = true
 tarpc = { workspace = true }
 interprocess = { workspace = true }
@@ -41,6 +42,7 @@ sysinfo = { version = "0.38.4", default-features = false, features = ["system"] 
 opener = { workspace = true }
 succession = { version = "0.2", features = ["supervision", "eviction"] }
 tracing-appender = "0.2.5"
+uuid = { workspace = true }
 
 # Held at the version Cargo.lock already has for gpui's own build-dependency;
 # bumping it independently would move the pinned gpui rev.

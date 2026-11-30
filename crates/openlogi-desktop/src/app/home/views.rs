@@ -20,13 +20,12 @@ use openlogi_core::device::DeviceKind;
 
 use super::{
     AppView, connection_summary, connection_view, custom_model_subtitle, device_card, device_image,
-    device_menu, device_menu_button, device_name, device_ring, keyboard_glow, kind_badge,
+    device_menu, device_menu_button, device_ring, keyboard_glow, kind_badge,
 };
 use crate::state::{AppState, DeviceRecord};
 use crate::ui::battery::{BatteryIndicator, battery_charging_no_reading, value_label};
 use crate::ui::carousel::Carousel;
 use crate::ui::theme::{self, ContentWidth, Palette, SelectableStyle as _, Typography as _};
-use crate::ui::components::truncated;
 
 pub(super) fn device_view_switcher(
     current: DeviceViewMode,
@@ -111,29 +110,11 @@ pub(in crate::app) fn device_gallery(window: &Window, cx: &mut Context<AppView>)
     let mode = AppState::try_read(cx).map_or(DeviceViewMode::Grid, |state| {
         state.app_settings().device_view_mode
     });
-    let gallery = match mode {
+    match mode {
         DeviceViewMode::Grid => device_grid(window, cx).into_any_element(),
         DeviceViewMode::List => device_list(cx).into_any_element(),
         DeviceViewMode::Carousel => device_carousel(cx).into_any_element(),
-    };
-    // The "Any mouse" entry sits below the real devices, never among them. The
-    // wrapper must be a flex column: the gallery's `flex_1` sizes against it,
-    // and a plain block here left the gallery with no height of its own. The
-    // entry keeps its fixed height (`flex_none`) and the gallery takes the rest.
-    v_flex()
-        .flex_1()
-        .w_full()
-        .min_h_0()
-        .child(gallery)
-        .child(
-            div()
-                .flex_none()
-                .w_full()
-                .px(GALLERY_PAD)
-                .pb_3()
-                .child(crate::features::generic_input::view::entry(cx)),
-        )
-        .into_any_element()
+    }
 }
 
 /// Connected devices first, preserving AppState's deterministic route order
@@ -369,14 +350,21 @@ fn device_list_row(
                         .min_w_0()
                         .items_center()
                         .gap_2()
-                        .child(device_name(record.record_key(), record.display_name.clone()))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_subheading()
+                                .child(record.display_name.clone()),
+                        )
                         .child(kind_badge(record.kind, pal)),
                 )
                 .when_some(custom_model_subtitle(record), |column, model| {
                     column.child(
-                        truncated(model)
+                        div()
+                            .truncate()
                             .text_caption()
-                            .text_color(pal.text_muted),
+                            .text_color(pal.text_muted)
+                            .child(model),
                     )
                 })
                 .child(connection_view(

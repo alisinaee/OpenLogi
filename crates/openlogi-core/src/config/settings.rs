@@ -11,6 +11,7 @@ use nutype::nutype;
 use serde::{Deserialize, Serialize};
 
 use crate::binding::ButtonId;
+use crate::clipboard::ClipboardSettings;
 use crate::color::Rgb;
 use crate::device::ChangedOnLight;
 use crate::hid::{SmartShiftAutoDisengage, SmartShiftThreshold, TunableTorque};
@@ -19,6 +20,7 @@ use crate::switcher_layout::{
 };
 use crate::switcher_rows::SwitcherRowRules;
 use crate::update_feed::UpdateChannel;
+use crate::workspaces::WorkspaceSettings;
 
 /// Light/dark appearance preference. `System` follows the OS appearance (the
 /// historical behaviour); `Light` / `Dark` force a mode regardless of the OS.
@@ -380,6 +382,12 @@ pub struct AppSettings {
     /// macOS reads it.
     #[serde(default, skip_serializing_if = "DesktopSwitcherSize::is_default")]
     pub desktop_switcher_size: DesktopSwitcherSize,
+    /// Clipboard history manager settings. **Off by default.**
+    #[serde(default, skip_serializing_if = "ClipboardSettings::is_default")]
+    pub clipboard: ClipboardSettings,
+    /// Native workspaces and window management settings.
+    #[serde(default, skip_serializing_if = "WorkspaceSettings::is_default")]
+    pub workspaces: WorkspaceSettings,
 }
 
 const fn default_smooth_wheel_duration_ms() -> u16 {
@@ -732,6 +740,8 @@ impl Default for AppSettings {
             app_switcher_pages: Vec::new(),
             app_switcher_profiles: Vec::new(),
             app_switcher_appearance: SwitcherAppearance::default(),
+            clipboard: ClipboardSettings::default(),
+            workspaces: WorkspaceSettings::default(),
         }
     }
 }

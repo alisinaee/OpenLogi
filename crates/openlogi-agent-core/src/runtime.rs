@@ -82,6 +82,22 @@ pub enum ActionRequest {
         /// Which way.
         turn: PageTurn,
     },
+    /// Open or close the clipboard panel ([`Action::ClipboardHistory`]).
+    ToggleClipboardPanel,
+    /// Restore a saved Workspace profile ([`Action::RunWorkspaceProfile`]).
+    RunWorkspaceProfile(uuid::Uuid),
+    /// Capture live windows into a new Workspace profile ([`Action::CaptureWorkspace`]).
+    CaptureWorkspace,
+    /// Snap the frontmost window into a zone ([`Action::SnapWindowToZone`]).
+    SnapWindowToZone(u16),
+    /// Cycle the frontmost window's size ([`Action::CycleWindowSize`]).
+    CycleWindowSize(openlogi_core::workspaces::WindowSizeDirection),
+    /// Move the frontmost window to an adjacent display ([`Action::MoveWindowToDisplay`]).
+    MoveWindowToDisplay(openlogi_core::workspaces::DisplayDirection),
+    /// Switch directly to a 1-based virtual workspace ([`Action::SwitchVirtualWorkspace`]).
+    SwitchVirtualWorkspace(u32),
+    /// Step forward or backward through virtual workspaces (`+1` or `-1`).
+    StepVirtualWorkspace(i32),
 }
 
 /// Application identity captured with a physical press and retained through
@@ -192,6 +208,17 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
             device_key,
             turn: PageTurn::Next,
         }),
+        Action::ClipboardHistory => Some(ActionRequest::ToggleClipboardPanel),
+        Action::RunWorkspaceProfile(id) => Some(ActionRequest::RunWorkspaceProfile(*id)),
+        Action::CaptureWorkspace => Some(ActionRequest::CaptureWorkspace),
+        Action::SnapWindowToZone { zone_index, .. } => {
+            Some(ActionRequest::SnapWindowToZone(*zone_index))
+        }
+        Action::CycleWindowSize(dir) => Some(ActionRequest::CycleWindowSize(*dir)),
+        Action::MoveWindowToDisplay(dir) => Some(ActionRequest::MoveWindowToDisplay(*dir)),
+        Action::SwitchVirtualWorkspace(idx) => Some(ActionRequest::SwitchVirtualWorkspace(*idx)),
+        Action::NextVirtualWorkspace => Some(ActionRequest::StepVirtualWorkspace(1)),
+        Action::PrevVirtualWorkspace => Some(ActionRequest::StepVirtualWorkspace(-1)),
         _ => None,
     }
 }
@@ -693,7 +720,7 @@ impl ButtonEventHandler {
             match params.interaction() {
                 openlogi_core::binding::SwitcherInteraction::Click => self.switchers.pin(),
                 openlogi_core::binding::SwitcherInteraction::Move => {
-                    self.switchers.start(press.token());
+                    self.switchers.start(press.token(), params.step());
                 }
             }
             return;

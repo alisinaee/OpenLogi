@@ -41,10 +41,8 @@ crate's own load-bearing behavior.
   queue bound actions off-thread, wrap the user callback in `catch_unwind`, and keep
   the stuck-callback watchdog that force-exits the agent if the budget is exceeded.
   An active HID-level tap serialises every pointer event; a hang freezes clicks
-  machine-wide. Suppress only the sources `SourceClass` allows: Logitech always,
-  other real mice only when `generic_mouse.enabled`; never trackpads or Apple
-  pointing devices. `openlogi_core::binding::classify_source` owns that decision;
-  `source_is_remappable` is its Logitech-only answer for the Logitech path.
+  machine-wide. Only suppress events from remappable Logitech sources
+  (`source_is_remappable`) — never the built-in trackpad.
 - A macOS tap stop request is not proof of teardown. Keep the independent lifecycle
   watchdog armed until the tap thread reports the tap destroyed (and, for an explicit
   stop, the thread exited). The watchdog must not call the Accessibility trust API —

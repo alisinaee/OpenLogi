@@ -17,7 +17,6 @@ mod device;
 mod file;
 mod flow;
 mod function_key;
-mod generic;
 mod gestures;
 mod identity;
 mod key_trigger;
@@ -34,7 +33,9 @@ mod wheel_hold;
 #[cfg(feature = "fs")]
 mod tests;
 
-pub use device::{DeviceConfig, DeviceIdentity, DisableKey, LinkConfig, LinkOverrides};
+pub use device::{
+    AppDeviceSettings, DeviceConfig, DeviceIdentity, DisableKey, LinkConfig, LinkOverrides,
+};
 #[cfg(all(test, feature = "fs", unix))]
 use file::resolve_symlinks;
 #[cfg(feature = "fs")]
@@ -46,7 +47,6 @@ pub use flow::{
     FlowPeer, FlowPeerName, FlowPublicKey, SELF_CHANNEL,
 };
 pub use function_key::FunctionKey;
-pub use generic::{GenericMouseConfig, GenericMouseError, MouseChord};
 pub use identity::canonical_device_key;
 pub use key_trigger::{KeyModifiers, KeyTrigger, KeyboardConfig, ParseTriggerError};
 pub use revision::ConfigRevision;
@@ -63,6 +63,7 @@ use crate::app::AppAliases;
 use crate::binding::Action;
 #[cfg(all(test, feature = "fs"))]
 use crate::binding::{Binding, ButtonId, GestureDirection};
+pub use crate::clipboard::ClipboardSettings;
 /// The schema version the current build produces. Bumped whenever the
 /// persisted shape or enum vocabulary changes; readers inspect this value
 /// before consuming the rest of the file.
@@ -186,11 +187,6 @@ pub struct Config {
     /// profiles and resolved by [`Config::app_vertical_scroll_sensitivity`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub app_wheel_speed: BTreeMap<String, settings::VerticalScrollSensitivity>,
-    /// Bindings for pointing devices OpenLogi cannot identify. Off by default;
-    /// see [`GenericMouseConfig`]. Appended last so the TOML key order of the
-    /// older fields is unchanged.
-    #[serde(default, skip_serializing_if = "GenericMouseConfig::is_default")]
-    pub generic_mouse: GenericMouseConfig,
 }
 
 impl Default for Config {
@@ -205,7 +201,6 @@ impl Default for Config {
             keyboard: KeyboardConfig::default(),
             apps: AppAliases::default(),
             app_wheel_speed: BTreeMap::new(),
-            generic_mouse: GenericMouseConfig::default(),
         }
     }
 }

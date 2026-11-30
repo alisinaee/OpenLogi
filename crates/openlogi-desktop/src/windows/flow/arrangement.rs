@@ -21,7 +21,6 @@ use openlogi_core::config::{FlowEdge, FlowPeerName};
 use super::{FlowModel, FlowView, PeerModel, link_dot, link_label};
 use crate::state::{AppState, FlowHost};
 use crate::ui::theme::{self, Palette, Typography as _};
-use crate::ui::components::truncated;
 
 const TILE_W: f32 = 136.;
 const SCREEN_W: f32 = 120.;
@@ -63,9 +62,11 @@ impl Render for DraggedPeer {
             .opacity(0.85)
             .shadow_md()
             .child(
-                truncated(SharedString::from(self.name.to_string()))
+                div()
                     .px_2()
-                    .text_caption(),
+                    .text_caption()
+                    .truncate()
+                    .child(SharedString::from(self.name.to_string())),
             )
     }
 }
@@ -287,10 +288,12 @@ fn this_tile(selected: bool, pal: Palette, cx: &Context<FlowView>) -> BaseButton
         // bottom edge goes.
         .child(
             screen(pal, true, selected, false).child(
-                truncated(tr!("flow.this_computer"))
+                div()
                     .px_2()
+                    .truncate()
                     .text_caption()
-                    .text_color(theme::accent()),
+                    .text_color(theme::accent())
+                    .child(tr!("flow.this_computer")),
             ),
         )
 }
@@ -322,9 +325,11 @@ fn peer_tile(
         .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
         .child(screen(pal, false, is_selected, quiet).child(monitor_icon(pal)))
         .child(
-            truncated(name)
+            div()
                 .max_w(px(TILE_W))
-                .text_caption(),
+                .truncate()
+                .text_caption()
+                .child(name),
         )
         .child(
             h_flex()
@@ -370,7 +375,7 @@ fn tray_chip(
         .selected(is_selected)
         .on_click(cx.listener(move |this, _, _, cx| this.select(host.clone(), cx)))
         .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-        .h(theme::control_h())
+        .h(px(theme::CONTROL_H))
         .px_3()
         .flex()
         .items_center()
@@ -394,7 +399,7 @@ fn tray_chip(
                 .size_3p5()
                 .text_color(pal.text_muted),
         )
-        .child(truncated(name))
+        .child(div().min_w_0().truncate().child(name))
         .child(
             div()
                 .flex_none()

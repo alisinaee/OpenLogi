@@ -31,10 +31,6 @@ mod platform;
 mod runtime;
 mod services;
 mod state;
-#[cfg(test)]
-mod screen_matrix;
-#[cfg(test)]
-mod test_support;
 mod ui;
 mod windows;
 

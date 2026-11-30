@@ -3,7 +3,7 @@
 //! through.
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -32,8 +32,24 @@ pub(super) fn sample(script: &ScriptWidget) -> Reading {
 /// [`OUTPUT_CAP`] bytes of stdout, lossily decoded. `None` on a failed start,
 /// a timeout (the command is killed) or a non-zero exit. stderr is dropped.
 pub(super) fn run_limited(program: &str, args: &[&str]) -> Option<String> {
-    let mut child = Command::new(program)
+    run_for(program, args, &[], RUN_LIMIT, OUTPUT_CAP)
+}
+
+/// [`run_limited`] with its own environment additions, time limit and output cap.
+pub(super) fn run_for(
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    limit: Duration,
+    cap: usize,
+) -> Option<String> {
+    let mut command = Command::new(program);
+    // A group of its own, so a timeout ends what the command started too.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .args(args)
+        .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -46,20 +62,18 @@ pub(super) fn run_limited(program: &str, args: &[&str]) -> Option<String> {
         .name("openlogi-switcher-script".to_owned())
         .spawn(move || {
             let mut kept = Vec::new();
-            let _ = (&mut stdout).take(OUTPUT_CAP as u64).read_to_end(&mut kept);
+            let _ = (&mut stdout).take(cap as u64).read_to_end(&mut kept);
             // Hand the head over now, then drain the rest so the command is
             // never blocked on a full pipe.
             let _ = sender.send(kept);
             let _ = std::io::copy(&mut stdout, &mut std::io::sink());
         });
     if reader.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+        end(&mut child);
         return None;
     }
-    let Ok(Some(status)) = child.wait_timeout(RUN_LIMIT) else {
-        let _ = child.kill();
-        let _ = child.wait();
+    let Ok(Some(status)) = child.wait_timeout(limit) else {
+        end(&mut child);
         return None;
     };
     if !status.success() {
@@ -67,6 +81,18 @@ pub(super) fn run_limited(program: &str, args: &[&str]) -> Option<String> {
     }
     let bytes = receiver.recv_timeout(READER_GRACE).ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Kill `child` and everything in its process group, and reap it.
+fn end(child: &mut Child) {
+    // The child is not reaped yet, so its id still names its own group.
+    #[cfg(unix)]
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{}", child.id())])
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// The reading `output` makes: line 1 is the value, line 2 the detail. A
@@ -84,6 +110,7 @@ pub(super) fn parse_output(output: &str) -> Reading {
         secondary: cut(second, SECONDARY_CHARS),
         percent: percent_of(first),
         freshness: Freshness::Fresh,
+        ..Reading::default()
     }
 }
 
@@ -111,6 +138,7 @@ mod tests {
             secondary: secondary.to_owned(),
             percent,
             freshness: Freshness::Fresh,
+            ..Reading::default()
         }
     }
 
@@ -160,6 +188,19 @@ mod tests {
         let output = run_limited("/bin/sh", &["-c", "head -c 200000 /dev/zero | tr '\\0' a"])
             .expect("a command that writes a lot still finishes");
         assert_eq!(output.len(), OUTPUT_CAP);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_ends_what_the_command_started() {
+        // The shell waits for its own child, which would write the file later.
+        let file = std::env::temp_dir().join(format!("openlogi-orphan-{}", std::process::id()));
+        let line = format!("(sleep 5; touch '{}') & wait", file.display());
+        assert_eq!(run_limited("/bin/sh", &["-c", &line]), None);
+        std::thread::sleep(Duration::from_secs(4));
+        let survived = file.exists();
+        let _ = std::fs::remove_file(&file);
+        assert!(!survived, "the background child outlived the timeout");
     }
 
     #[test]

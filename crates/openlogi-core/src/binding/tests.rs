@@ -429,6 +429,15 @@ fn persisted_action_variant_names_are_stable() {
                 .parse()
                 .unwrap_or_else(|error| panic!("valid shortcut failed: {error}")),
         ),
+        Action::RunWorkspaceProfile(uuid::Uuid::nil()),
+        Action::SnapWindowToZone {
+            layout_id: uuid::Uuid::nil(),
+            zone_index: 0,
+        },
+        Action::CycleWindowSize(crate::workspaces::WindowSizeDirection::Left),
+        Action::MoveWindowToDisplay(crate::workspaces::DisplayDirection::Next),
+        Action::SwitchVirtualWorkspace(1),
+        Action::MoveWindowToVirtualWorkspace(1),
     ]);
     let mut actual: Vec<String> = actions.into_iter().map(persisted_name).collect();
     actual.sort();
@@ -438,11 +447,13 @@ fn persisted_action_variant_names_are_stable() {
         "BrowserBack",
         "BrowserForward",
         "CaptureRegion",
+        "CaptureWorkspace",
         "CloseTab",
         "Copy",
         "CustomShortcut",
         "Cut",
         "CycleDpiPresets",
+        "CycleWindowSize",
         "DpiShift",
         "Find",
         "HorizontalScrollLeft",
@@ -455,6 +466,8 @@ fn persisted_action_variant_names_are_stable() {
         "MissionControl",
         "MouseBack",
         "MouseForward",
+        "MoveWindowToDisplay",
+        "MoveWindowToVirtualWorkspace",
         "MuteVolume",
         "NewTab",
         "NextDesktop",
@@ -462,12 +475,15 @@ fn persisted_action_variant_names_are_stable() {
         "NextKeypadPage",
         "NextTab",
         "NextTrack",
+        "NextVirtualWorkspace",
         "None",
         "OpenApplication",
+        "OpenSpotlight",
         "Paste",
         "PlayPause",
         "PrevTab",
         "PrevTrack",
+        "PrevVirtualWorkspace",
         "PreviousDesktop",
         "PreviousDpiPreset",
         "PreviousKeypadPage",
@@ -477,6 +493,7 @@ fn persisted_action_variant_names_are_stable() {
         "RightClick",
         "RunAppleScript",
         "RunShellCommand",
+        "RunWorkspaceProfile",
         "Save",
         "Screenshot",
         "ScrollDown",
@@ -484,8 +501,11 @@ fn persisted_action_variant_names_are_stable() {
         "SelectAll",
         "SetDpiPreset",
         "ShowActionsRing",
+        "ClipboardHistory",
         "ShowDesktop",
         "Sleep",
+        "SnapWindowToZone",
+        "SwitchVirtualWorkspace",
         "TapKeyHoldingModifiers",
         "TogglePrecisionMode",
         "ToggleSmartShift",
@@ -582,6 +602,7 @@ fn category_navigation_variants() {
     assert_eq!(Action::NextDesktop.category(), Category::Navigation);
     assert_eq!(Action::ShowDesktop.category(), Category::Navigation);
     assert_eq!(Action::LaunchpadShow.category(), Category::Navigation);
+    assert_eq!(Action::OpenSpotlight.category(), Category::Navigation);
 }
 
 #[test]
@@ -752,6 +773,7 @@ fn power_user_and_device_side_actions_lower_to_the_expected_bucket() {
         Action::SetDpiPreset(2),
         Action::ToggleSmartShift,
         Action::ShowActionsRing,
+        Action::ClipboardHistory,
     ] {
         assert_matches!(action.effect(), Effect::AgentSide);
     }

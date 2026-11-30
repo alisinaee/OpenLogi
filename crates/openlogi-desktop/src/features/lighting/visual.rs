@@ -31,12 +31,7 @@ pub(crate) fn gallery(
 ) -> gpui::Div {
     visual_container()
         .when_some(asset, |container, asset| {
-            container.child(
-                div()
-                    .w(px(210.))
-                    .h(px(180.))
-                    .child(product_image(asset, view.online)),
-            )
+            container.child(product_image(asset, 210., 180., view.online))
         })
         .when(asset.is_none(), |container| {
             container.child(generated_visual(210., 180., view, settings, pal))
@@ -52,36 +47,36 @@ pub(crate) fn detail(
 ) -> gpui::Div {
     visual_container()
         .flex_1()
-        .min_w_0()
-        .aspect_ratio(HERO_ASPECT)
+        .min_w(px(400.))
+        .h(px(520.))
         .rounded(pal.card_radius)
         .border_1()
         .border_color(pal.border)
         .bg(pal.panel)
         .overflow_hidden()
         .when_some(asset, |container, asset| {
-            container.child(product_image(asset, view.online))
+            container.child(product_image(asset, 536., 460., view.online))
         })
         .when(asset.is_none(), |container| {
             container.child(generated_visual(536., 460., view, settings, pal))
         })
 }
 
-/// Width over height of the hero slot (the generated visual's authored box).
-const HERO_ASPECT: f32 = 536. / 460.;
-
-/// Product artwork filling its parent box. The image keeps its aspect ratio
-/// inside the box, so the slot's size alone decides how big it draws.
-fn product_image(asset: &ResolvedAsset, online: bool) -> gpui::Div {
+fn product_image(asset: &ResolvedAsset, width: f32, height: f32, online: bool) -> gpui::Div {
     let image_opacity = if online { 1. } else { 0.5 };
     div()
         .relative()
         .flex()
         .items_center()
         .justify_center()
-        .size_full()
+        .w(px(width))
+        .max_w_full()
+        .h(px(height))
         .overflow_hidden()
         .opacity(image_opacity)
+        // `size_full` lets transparent product artwork escape this slot when
+        // its intrinsic aspect ratio differs from the slot. Keep the source
+        // aspect ratio while bounding both dimensions to the slot.
         .child(img(asset.image_path.clone()).max_w_full().max_h_full())
 }
 

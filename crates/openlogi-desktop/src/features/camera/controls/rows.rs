@@ -1,7 +1,7 @@
 //! The rows the camera controls panel renders: the profile chips, one slider or chip row per control, and the reset button.
 
 use crate::state::AppState;
-use crate::ui::components::{ProfileTab, truncated};
+use crate::ui::components::ProfileTab;
 use crate::ui::theme::FocusRingStyle as _;
 use crate::ui::theme::{self, ACCENT_BLUE, Palette, Typography as _};
 use gpui::{
@@ -14,14 +14,6 @@ use gpui_component::{IconName, Selectable as _, h_flex, slider::Slider};
 use openlogi_camera::CameraControl;
 
 use super::{BUILTIN_PROFILES, CameraControlsPanel, ControlSlider};
-
-/// Narrowest a control's label column gets before it cuts its text; wider
-/// labels take the room the slider leaves.
-const LABEL_MIN_W: f32 = 96.;
-/// Narrowest the value column gets; the value grows with its digits.
-const VALUE_MIN_W: f32 = 36.;
-/// Width of the Auto column, kept so sliders line up across rows.
-const AUTO_MIN_W: f32 = 46.;
 
 /// Indices of the lens (camera-terminal) or image (processing-unit) sliders,
 /// preserving [`CameraControl::ALL`] order.
@@ -133,14 +125,18 @@ pub(super) fn control_row(
             },
         ))
         .child(
-            truncated(slider.label.clone())
-                .min_w(px(LABEL_MIN_W))
+            div()
+                .w(px(96.))
+                .flex_shrink_0()
+                .truncate()
                 .text_body()
-                .text_color(pal.text_muted),
+                .text_color(pal.text_muted)
+                .child(slider.label.clone()),
         )
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 // Dimmed while auto owns the value, but still draggable —
                 // grabbing the slider takes the control over to manual.
                 .when(dimmed, |s| s.opacity(0.55))
@@ -148,7 +144,7 @@ pub(super) fn control_row(
         )
         .child(
             BaseButton::new(("camera-control-value", ix))
-                .min_w(px(VALUE_MIN_W))
+                .w(px(36.))
                 .flex_shrink_0()
                 .justify_end()
                 .text_body()
@@ -166,11 +162,7 @@ pub(super) fn control_row(
 
     // Every row carries the trailing Auto column — empty for controls without
     // an auto mode — so the sliders and values align across the whole panel.
-    let mut auto_cell = div()
-        .min_w(px(AUTO_MIN_W))
-        .flex_shrink_0()
-        .flex()
-        .justify_end();
+    let mut auto_cell = div().w(px(46.)).flex_shrink_0().flex().justify_end();
     if let Some(on) = auto_on
         && let Some(toggle) = slider.control.auto_toggle()
         && let Some(auto_ix) = panel.autos.iter().position(|a| a.toggle == toggle)
@@ -296,10 +288,13 @@ fn choice_row(
         .gap_3()
         .items_center()
         .child(
-            truncated(slider.label.clone())
-                .min_w(px(LABEL_MIN_W))
+            div()
+                .w(px(96.))
+                .flex_shrink_0()
+                .truncate()
                 .text_body()
-                .text_color(pal.text_muted),
+                .text_color(pal.text_muted)
+                .child(slider.label.clone()),
         )
         .child(chips)
 }
@@ -322,10 +317,13 @@ fn binary_control_row(
         .gap_3()
         .items_center()
         .child(
-            truncated(slider.label.clone())
-                .min_w(px(LABEL_MIN_W))
+            div()
+                .w(px(96.))
+                .flex_shrink_0()
+                .truncate()
                 .text_body()
-                .text_color(pal.text_muted),
+                .text_color(pal.text_muted)
+                .child(slider.label.clone()),
         )
         .child(div().flex_1())
         .child(

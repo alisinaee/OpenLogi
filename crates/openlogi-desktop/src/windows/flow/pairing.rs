@@ -32,7 +32,7 @@ use openlogi_ipc::{
 
 use super::FlowView;
 use crate::state::{AppState, FlowHost, FlowPairingRefusal};
-use crate::ui::components::{control_input, localize_placeholder, truncated};
+use crate::ui::components::{control_input, localize_placeholder};
 use crate::ui::theme::{self, Palette, Typography as _};
 
 /// What the dialog keeps while it is open: the user's own choices.
@@ -449,7 +449,7 @@ fn nearby_row(
                 .flex_1()
                 .min_w_0()
                 .items_start()
-                .child(truncated(name).text_body())
+                .child(div().text_body().truncate().child(name))
                 .when_some(detail, |col, detail| col.child(caption(detail, pal))),
         )
         .when(chosen, |row| {

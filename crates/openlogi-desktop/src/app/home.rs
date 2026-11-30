@@ -34,7 +34,7 @@ use openlogi_ipc::PairingFailure;
 use super::AppView;
 use super::status::{loading_body, notice_body};
 use super::widgets::{
-    HeaderLabels, add_device_button, connection_summary, connectivity_dot, flow_button, kind_label,
+    add_device_button, connection_summary, connectivity_dot, flow_button, kind_label,
     receiver_slot_label, settings_button,
 };
 use crate::features::lighting::visual as light_visual;
@@ -42,23 +42,14 @@ use crate::services::assets::GlowGeometry;
 use crate::services::ipc::UnpairFailure;
 use crate::state::{AppState, Attachment, DeviceRecord, ObservedConnection};
 use crate::ui::battery::{BatteryIndicator, glance_hint};
-use crate::ui::components::{control_input, save_cancel_footer, truncated, truncated_with_id};
-use crate::ui::theme::{self, ContentWidth, Palette, Typography as _};
+use crate::ui::components::{control_input, save_cancel_footer};
+use crate::ui::theme::{self, ContentWidth, HEADER_H, Palette, Typography as _};
 use crate::windows::add_device::pairing_failure_text;
-
-/// Window width under which the Home header keeps only icons on its buttons
-/// (plan 5.3). The title beside them gives way first.
-const HEADER_LABELS_MIN_W: gpui::Pixels = px(900.);
 
 /// Home (gallery) top bar: title/count, the persisted layout switcher, Settings,
 /// and Add Device.
-pub(super) fn home_header(window: &Window, cx: &mut Context<AppView>) -> impl IntoElement {
+pub(super) fn home_header(cx: &mut Context<AppView>) -> impl IntoElement {
     let pal = theme::palette(cx);
-    let labels = if window.viewport_size().width < HEADER_LABELS_MIN_W {
-        HeaderLabels::IconOnly
-    } else {
-        HeaderLabels::Shown
-    };
     let device_count = AppState::try_read(cx).map_or(0, |state| state.devices().len());
     let current_mode = AppState::try_read(cx).map_or(DeviceViewMode::Grid, |state| {
         state.app_settings().device_view_mode
@@ -70,8 +61,7 @@ pub(super) fn home_header(window: &Window, cx: &mut Context<AppView>) -> impl In
         tr!("device.device_count_plural", count => device_count)
     };
     h_flex()
-        .debug_selector(|| "home-header".into())
-        .h(theme::header_h())
+        .h(px(HEADER_H))
         .w_full()
         .px_5()
         .gap_3()
@@ -92,10 +82,9 @@ pub(super) fn home_header(window: &Window, cx: &mut Context<AppView>) -> impl In
                 ),
         )
         .child(views::device_view_switcher(current_mode, view))
-        // Header buttons keep their width; the title beside them gives way.
-        .child(div().flex_none().child(flow_button(labels)))
-        .child(div().flex_none().child(settings_button(labels)))
-        .child(div().flex_none().child(add_device_button(labels)))
+        .child(flow_button())
+        .child(settings_button())
+        .child(add_device_button())
 }
 
 /// Opacity the lighting colour is painted at over the device image, in both the
@@ -252,15 +241,20 @@ fn device_card(
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        device_name(record.record_key(), record.display_name.clone()),
+                                        div()
+                                            .truncate()
+                                            .text_subheading()
+                                            .child(record.display_name.clone()),
                                     )
                                     .child(kind_badge(record.kind, pal)),
                             )
                             .when_some(custom_model_subtitle(record), |column, model| {
                                 column.child(
-                                    truncated(model)
+                                    div()
+                                        .truncate()
                                         .text_caption()
-                                        .text_color(pal.text_muted),
+                                        .text_color(pal.text_muted)
+                                        .child(model),
                                 )
                             }),
                     )
@@ -454,21 +448,14 @@ pub(super) fn device_menu(
 /// on right-click.
 pub(super) fn device_menu_button(record: &DeviceRecord, pal: Palette) -> impl IntoElement {
     let label = tr!("device.more_actions_for", name => record.display_name.clone());
-    div()
-        .id((ElementId::from("device-menu-slot"), record.record_key()))
-        .debug_selector(|| "device-menu-button".into())
-        // The card opens its device on click; the menu button must not reach it.
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(
-            Button::new((ElementId::from("device-menu"), record.record_key()))
-                .ghost()
-                .small()
-                .text_color(pal.text_muted)
-                .icon(IconName::Ellipsis)
-                .accessibility_label(label.clone())
-                .tooltip(label)
-                .dropdown_menu_with_anchor(Anchor::TopRight, device_menu(record)),
-        )
+    Button::new((ElementId::from("device-menu"), record.record_key()))
+        .ghost()
+        .small()
+        .text_color(pal.text_muted)
+        .icon(IconName::Ellipsis)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .dropdown_menu_with_anchor(Anchor::TopRight, device_menu(record))
 }
 
 /// Confirm before forgetting a device: the record, its custom name, and its
@@ -628,7 +615,7 @@ fn connection_view(
         })
         .child("·")
         .child(transport_icon(record, saved_transport, pal).size_3())
-        .child(truncated(connection_summary(record)))
+        .child(div().min_w_0().truncate().child(connection_summary(record)))
 }
 
 /// The device photo, scaled to fit its container (object-fit contain), or a
@@ -821,11 +808,6 @@ pub(super) fn device_empty_state(cx: &App) -> Div {
                 .on_click(|_, _, cx| crate::windows::add_device::open(cx)),
         )
         .child(
-            Button::new("empty-any-mouse")
-                .label(tr!("generic_input.empty_button"))
-                .on_click(|_, _, cx| crate::windows::generic_input::open(cx)),
-        )
-        .child(
             div()
                 .mt_1()
                 .max_w(ContentWidth::Narrow.rems())
@@ -834,10 +816,4 @@ pub(super) fn device_empty_state(cx: &App) -> Div {
                 .text_color(pal.text_muted)
                 .child(tr!("device.quit_logi_options_hid_access")),
         )
-}
-
-/// A device name that shows its full value in a tooltip when it truncates
-/// (V21, V25).
-pub(super) fn device_name(record_key: String, name: String) -> impl IntoElement {
-    truncated_with_id((ElementId::from("device-name"), record_key), name).text_subheading()
 }

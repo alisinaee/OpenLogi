@@ -349,6 +349,46 @@ fn a_tab_opens_at_its_top_after_another_tab_scrolled(cx: &mut gpui::TestAppConte
     );
 }
 
+/// Nothing on a device page reaches past the window edge at the minimum
+/// width. The page slot once grew to its widest unwrapped line, which put
+/// every toggle of the Switcher tab outside the window.
+#[gpui::test]
+fn detail_pages_fit_the_window_at_every_width(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, px, size};
+
+    use crate::services::i18n::LOCALE_LOCK;
+    use crate::state::tests::direct_inventory;
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    let (_view, cx) = open_device_detail(
+        cx,
+        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
+        openlogi_core::config::Config::ephemeral(),
+    );
+    for width in [720., 899., 900., 1280.] {
+        cx.simulate_resize(size(px(width), px(800.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let item = cx
+            .debug_bounds("detail-navigation-Switcher")
+            .expect("the rail lists the Switcher tab");
+        cx.simulate_click(item.center(), Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for selector in [
+            "detail-content-slot",
+            "detail-tab-body",
+            "mouse-animate-desktop-switch-row-control",
+        ] {
+            let bounds = cx.debug_bounds(selector).expect("the Switcher tab shows");
+            assert!(
+                bounds.right() <= px(width),
+                "{selector} fits a {width} px window: {bounds:?}"
+            );
+        }
+        let rail = cx.debug_bounds("detail-rail").expect("the rail shows");
+        assert_eq!(rail.size.width < px(100.), width < 900.);
+    }
+}
+
 /// "Charging" replaces the bogus percentage only when charging *and* the
 /// reading is still 0% or absent with no level (cold start, no cached
 /// pre-charge value). A non-zero charge, a real 0% while discharging, or a
@@ -2036,276 +2076,4 @@ fn a_gaming_keyboard_gets_no_keys_or_mouse_tabs() {
     assert!(!tabs.contains(&DetailTab::Keys));
     assert!(!tabs.contains(&DetailTab::Buttons) && !tabs.contains(&DetailTab::ActionsRing));
     assert!(tabs.contains(&DetailTab::Lighting));
-}
-
-/// At the 720 px minimum width the Buttons tab keeps its binding labels: the
-/// canvas room holds one card beside the render, so each card stays inside the
-/// room with its value text inside the card (V20).
-#[gpui::test]
-fn the_buttons_tab_keeps_card_labels_at_the_minimum_width(cx: &mut gpui::TestAppContext) {
-    use gpui::{Modifiers, px, size};
-
-    use crate::services::i18n::LOCALE_LOCK;
-    use crate::test_support::assert_inside;
-    use crate::state::tests::direct_inventory;
-
-    let _locale = LOCALE_LOCK.lock().unwrap();
-    let (_view, cx) = open_device_detail(
-        cx,
-        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
-        openlogi_core::config::Config::ephemeral(),
-    );
-    cx.simulate_resize(size(px(720.), px(800.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let buttons = cx
-        .debug_bounds("detail-navigation-Buttons")
-        .expect("the rail lists the Buttons tab");
-    cx.simulate_click(buttons.center(), Modifiers::none());
-    // A second frame lays the cards out against the room the first one measured.
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    let card = "label-card-Button(Forward)";
-    assert_inside(cx, "mouse-canvas-room", &[card]);
-    assert_inside(cx, card, &["label-value-text-Button(Forward)"]);
-}
-
-/// At the 720 px minimum width the Switcher tab keeps each toggle inside its
-/// row and inside the tab body, and the size radios stay inside the tab too
-/// (V18).
-#[gpui::test]
-fn the_switcher_tab_keeps_its_toggles_inside_the_window(cx: &mut gpui::TestAppContext) {
-    use gpui::{Modifiers, px, size};
-
-    use crate::services::i18n::LOCALE_LOCK;
-    use crate::state::tests::direct_inventory;
-    use crate::test_support::assert_inside;
-
-    let _locale = LOCALE_LOCK.lock().unwrap();
-    let (_view, cx) = open_device_detail(
-        cx,
-        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
-        openlogi_core::config::Config::ephemeral(),
-    );
-    cx.simulate_resize(size(px(720.), px(800.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let switcher = cx
-        .debug_bounds("detail-navigation-Switcher")
-        .expect("the rail lists the Switcher tab");
-    cx.simulate_click(switcher.center(), Modifiers::none());
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    for (row, control) in [
-        ("mouse-desktop-switcher-shown-row", "mouse-desktop-switcher-shown-row-control"),
-        ("mouse-desktop-switcher-apps-row", "mouse-desktop-switcher-apps-row-control"),
-        ("mouse-animate-desktop-switch-row", "mouse-animate-desktop-switch-row-control"),
-    ] {
-        assert_inside(cx, "detail-tab-body", &[row]);
-        assert_inside(cx, row, &[control]);
-    }
-    assert_inside(cx, "detail-tab-body", &["mouse-desktop-switcher-sizes"]);
-}
-
-/// Clicking a grid card's "More actions" button opens its menu and stays on the
-/// Home grid. The card itself opens the device, so the button's click must not
-/// reach the card (V4).
-#[gpui::test]
-fn the_grid_card_menu_button_opens_its_menu_and_stays_on_home(cx: &mut gpui::TestAppContext) {
-    use gpui::{AppContext as _, Modifiers, px, size};
-    use gpui_component::Root;
-
-    use super::AppView;
-    use crate::services::{assets::AssetResolver, i18n::LOCALE_LOCK};
-    use crate::state::tests::direct_inventory;
-    use crate::state::{AgentLink, AppState, Sources};
-    use crate::test_support::assert_inside;
-
-    let _locale = LOCALE_LOCK.lock().unwrap();
-    cx.update(gpui_component::init);
-    cx.update(|cx| {
-        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
-        let resolver = AssetResolver::new();
-        let inventories = [direct_inventory([0xa3, 0x93, 0xca, 0x01])];
-        let state = cx.new(|_| {
-            let mut state = AppState::new(Sources {
-                inventories: &inventories,
-                ..Sources::in_memory(
-                    openlogi_core::config::Config::ephemeral(),
-                    &resolver,
-                    commands,
-                )
-            });
-            let _ = state.set_agent_link(AgentLink::Ready(status_with(
-                openlogi_ipc::SecureInput::Off,
-            )));
-            state
-        });
-        AppState::set_global(state, cx);
-    });
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| AppView::new(window, cx));
-        Root::new(view, window, cx)
-    });
-    cx.simulate_resize(size(px(1280.), px(900.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert_inside(cx, "home-grid-card-0", &["device-menu-button"]);
-
-    let button = cx
-        .debug_bounds("device-menu-button")
-        .expect("the card shows its menu button");
-    cx.simulate_click(button.center(), Modifiers::none());
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert!(
-        cx.debug_bounds("home-grid-card-0").is_some(),
-        "the click on the menu button opened the device instead of its menu"
-    );
-}
-
-/// With two devices in the carousel the Next arrow moves the selection to the
-/// second device, and Previous moves it back (V2). Clicking an arrow must
-/// change the selected device, not only draw.
-#[gpui::test]
-fn the_device_carousel_arrows_move_the_selection(cx: &mut gpui::TestAppContext) {
-    use gpui::{AppContext as _, Modifiers, px, size};
-    use gpui_component::Root;
-    use openlogi_core::config::DeviceViewMode;
-
-    use super::AppView;
-    use crate::services::{assets::AssetResolver, i18n::LOCALE_LOCK};
-    use crate::state::tests::direct_inventory;
-    use crate::state::{AgentLink, AppState, Sources};
-
-    let _locale = LOCALE_LOCK.lock().unwrap();
-    cx.update(gpui_component::init);
-    cx.update(|cx| {
-        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
-        let resolver = AssetResolver::new();
-        let inventories = [
-            direct_inventory([0xa3, 0x93, 0xca, 0x01]),
-            direct_inventory([0xa3, 0x93, 0xca, 0x02]),
-        ];
-        let mut config = openlogi_core::config::Config::ephemeral();
-        config.app_settings.device_view_mode = DeviceViewMode::Carousel;
-        let state = cx.new(|_| {
-            let mut state = AppState::new(Sources {
-                inventories: &inventories,
-                ..Sources::in_memory(config, &resolver, commands)
-            });
-            let _ = state.set_agent_link(AgentLink::Ready(status_with(
-                openlogi_ipc::SecureInput::Off,
-            )));
-            state
-        });
-        AppState::set_global(state, cx);
-    });
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| AppView::new(window, cx));
-        Root::new(view, window, cx)
-    });
-    cx.simulate_resize(size(px(1280.), px(900.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    let selected = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, cx| AppState::try_read(cx).and_then(AppState::selected_device_index))
-    };
-    let click_arrow = |cx: &mut gpui::VisualTestContext, arrow: &'static str| {
-        let bounds = cx
-            .debug_bounds(arrow)
-            .unwrap_or_else(|| panic!("the carousel shows its {arrow}"));
-        cx.simulate_click(bounds.center(), Modifiers::none());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    };
-
-    let first = selected(cx);
-    click_arrow(cx, "carousel-next");
-    let after_next = selected(cx);
-    assert_ne!(first, after_next, "Next must select another device");
-    click_arrow(cx, "carousel-previous");
-    assert_eq!(selected(cx), first, "Previous returns to the first device");
-}
-
-/// The Device tab's configuration card keeps its buttons clear of the card's
-/// bottom edge: the Settings and Config folder buttons sit at least the card's
-/// padding above it (V14).
-#[gpui::test]
-fn the_device_configuration_buttons_keep_the_card_padding(cx: &mut gpui::TestAppContext) {
-    use gpui::{Modifiers, px, size};
-
-    use crate::services::i18n::LOCALE_LOCK;
-    use crate::state::tests::direct_inventory;
-
-    let _locale = LOCALE_LOCK.lock().unwrap();
-    let (_view, cx) = open_device_detail(
-        cx,
-        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
-        openlogi_core::config::Config::ephemeral(),
-    );
-    cx.simulate_resize(size(px(1000.), px(640.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let device = cx
-        .debug_bounds("detail-navigation-Device")
-        .expect("the rail lists the Device tab");
-    cx.simulate_click(device.center(), Modifiers::none());
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    let card = cx
-        .debug_bounds("device-configuration-card")
-        .expect("the Device tab shows its configuration card");
-    let actions = cx
-        .debug_bounds("device-configuration-actions")
-        .expect("the card offers its Settings and Config folder buttons");
-    assert!(
-        card.bottom() - actions.bottom() >= px(12.),
-        "the buttons {actions:?} sit on the card bottom {card:?}"
-    );
-}
-
-/// The Actions Ring slot editor takes its height from the window: a taller
-/// window shows more of its icon grid, and the card stays inside the window
-/// (V9, V33).
-#[gpui::test]
-fn the_ring_slot_editor_grows_with_the_window(cx: &mut gpui::TestAppContext) {
-    use gpui::{Modifiers, px, size};
-
-    use crate::services::i18n::LOCALE_LOCK;
-    use crate::state::tests::direct_inventory;
-
-    let _locale = LOCALE_LOCK.lock().unwrap();
-    let (_view, cx) = open_device_detail(
-        cx,
-        direct_inventory([0xa3, 0x93, 0xca, 0xe0]),
-        openlogi_core::config::Config::ephemeral(),
-    );
-    let ring = cx
-        .debug_bounds("detail-navigation-ActionsRing")
-        .expect("the rail lists the Actions Ring tab");
-    cx.simulate_resize(size(px(1280.), px(800.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.simulate_click(ring.center(), Modifiers::none());
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let short = cx
-        .debug_bounds("ring-slot-editor")
-        .expect("the Actions Ring tab shows its slot editor");
-
-    cx.simulate_resize(size(px(1280.), px(1000.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let tall = cx
-        .debug_bounds("ring-slot-editor")
-        .expect("the slot editor is still shown");
-
-    assert!(
-        tall.size.height > short.size.height,
-        "a taller window gives the editor more height: {short:?} vs {tall:?}"
-    );
-    assert!(
-        tall.bottom() <= px(1000.),
-        "the editor {tall:?} runs past the 1000 px window"
-    );
 }

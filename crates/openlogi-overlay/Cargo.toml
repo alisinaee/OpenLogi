@@ -19,6 +19,7 @@ openlogi-core = { path = "../openlogi-core", features = ["logging", "worker"] }
 openlogi-hook = { path = "../openlogi-hook" }
 openlogi-ipc = { path = "../openlogi-ipc" }
 openlogi-ui = { path = "../openlogi-ui" }
+openlogi-workspaces-core = { workspace = true }
 anyhow = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
@@ -46,7 +47,9 @@ core-graphics = { workspace = true }
 objc2 = { workspace = true }
 # NSScreen: the notice sits above the Dock, so it needs each screen's visible frame.
 # NSPanel: a click must not make the ring the key window.
-objc2-app-kit = { workspace = true, features = ["NSApplication", "NSResponder", "NSView", "NSWindow", "NSPanel", "NSEvent", "NSScreen", "block2"] }
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSResponder", "NSView", "NSWindow", "NSPanel", "NSEvent", "NSScreen", "NSUserInterfaceItemIdentification", "block2"] }
+# NSRect/NSString for the glass view's frame and appearance.
+objc2-foundation = { workspace = true }
 # NSEvent global-monitor handlers are ObjC blocks (click-away dismissal).
 block2 = { workspace = true }
 # The NSView behind a GPUI window, to order its NSWindow out and back in.

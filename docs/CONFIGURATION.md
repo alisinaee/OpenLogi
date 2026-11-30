@@ -466,7 +466,8 @@ under a profile. The desktop app does not create aliases; write them here.
 ## Actions
 
 Action names are the serialized Rust variant names, including `Copy`,
-`BrowserBack`, `PlayPause`, `CycleDpiPresets`, and `ShowActionsRing`.
+`BrowserBack`, `PlayPause`, `CycleDpiPresets`, `ShowActionsRing`, and `ClipboardHistory` (opens the clipboard
+history panel, macOS only).
 
 `TogglePrecisionMode` switches a mouse between its saved speed and its
 slowest speed, as in Logi Options+:
@@ -619,3 +620,19 @@ Top = { action = { CustomShortcut = "Cmd+Shift+P" }, icon = "Keyboard", label = 
 ```
 
 `ShowActionsRing` is rejected inside a ring slot to prevent recursive rings.
+
+## Clipboard history
+
+`[app_settings.clipboard]` configures the clipboard history (macOS only). It is
+off until `enabled = true`; while off, nothing is polled, stored or registered.
+History stays on this Mac, encrypted with a key kept in the Keychain.
+
+```toml
+[app_settings.clipboard]
+enabled = true
+max_items = 200          # 1 to 999
+max_age_days = 0         # 0 keeps items forever
+hotkey = "Shift+Cmd+C"
+paste_on_select = false
+ignored_apps = ["com.example.Private"]
+```

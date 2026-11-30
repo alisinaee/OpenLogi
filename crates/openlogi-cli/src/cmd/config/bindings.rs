@@ -1,5 +1,4 @@
-//! `config bindings`: a device's button bindings, global or for one application,
-//! or the generic-mouse bindings for mice OpenLogi does not identify.
+//! `config bindings`: a device's button bindings, global or for one application.
 
 use clap::{Args, Subcommand};
 use openlogi_core::binding::{Action, ButtonId};
@@ -12,15 +11,11 @@ use crate::cmd::api::ApiError;
 /// Which bindings a command addresses.
 #[derive(Debug, Args)]
 pub struct Target {
-    /// Device config key or name; see `config devices`. Omit with `--generic`.
-    #[arg(long, conflicts_with = "generic")]
-    device: Option<String>,
-    /// The generic-mouse bindings, for mice OpenLogi does not identify, instead
-    /// of one device's. Exclusive with `--device`.
+    /// Device config key or name; see `config devices`.
     #[arg(long)]
-    generic: bool,
+    device: String,
     /// Application key (bundle id, `exe:<file>` or `app:<alias>`). Omit for the
-    /// global bindings.
+    /// device's global bindings.
     #[arg(long)]
     app: Option<String>,
 }
@@ -57,65 +52,10 @@ impl Target {
     #[cfg(test)]
     pub(super) fn new(device: &str, app: Option<&str>) -> Self {
         Self {
-            device: Some(device.to_owned()),
-            generic: false,
+            device: device.to_owned(),
             app: app.map(str::to_owned),
         }
     }
-
-    /// The generic-mouse bindings, or its profile for `app`.
-    #[cfg(test)]
-    pub(super) fn generic(app: Option<&str>) -> Self {
-        Self {
-            device: None,
-            generic: true,
-            app: app.map(str::to_owned),
-        }
-    }
-}
-
-/// The bindings table a command writes: one device's, or the generic-mouse one.
-enum Subject {
-    Device(String),
-    Generic,
-}
-
-impl Subject {
-    /// The config path of the table, global or for `app`.
-    fn table(&self, app: Option<&str>) -> Vec<String> {
-        match self {
-            Subject::Device(device) => map_path(device, app),
-            Subject::Generic => match app {
-                Some(app) => vec![
-                    "generic_mouse".to_owned(),
-                    "per_app_bindings".to_owned(),
-                    app.to_owned(),
-                ],
-                None => vec!["generic_mouse".to_owned(), "bindings".to_owned()],
-            },
-        }
-    }
-
-    /// How the subject is named in command output.
-    fn label(&self) -> Value {
-        match self {
-            Subject::Device(device) => device.clone().into(),
-            Subject::Generic => "generic".into(),
-        }
-    }
-}
-
-fn subject(doc: &Value, target: &Target) -> Result<Subject, ApiError> {
-    if target.generic {
-        return Ok(Subject::Generic);
-    }
-    let device = target.device.as_deref().ok_or_else(|| {
-        ApiError::new(
-            "invalid_value",
-            "pass --device <key> to address one device, or --generic",
-        )
-    })?;
-    Ok(Subject::Device(select_device(doc, device)?))
 }
 
 fn map_path(device: &str, app: Option<&str>) -> Vec<String> {
@@ -171,26 +111,26 @@ pub(super) fn run(session: &mut Session, command: BindingsCommand) -> Result<App
 }
 
 fn list(session: &Session, target: &Target) -> Result<Applied, ApiError> {
-    let subject = subject(&session.doc, target)?;
+    let device = select_device(&session.doc, &target.device)?;
     let table = |path: &[String]| {
         doc::get(&session.doc, path)
             .cloned()
             .unwrap_or_else(|| json!({}))
     };
     let mut data = Map::new();
-    data.insert("device".into(), subject.label());
+    data.insert("device".into(), device.clone().into());
     if let Some(app) = &target.app {
         data.insert("app".into(), app.clone().into());
-        data.insert("bindings".into(), table(&subject.table(Some(app.as_str()))));
+        data.insert(
+            "bindings".into(),
+            table(&map_path(&device, Some(app.as_str()))),
+        );
     } else {
-        data.insert("bindings".into(), table(&subject.table(None)));
-        let per_app = match &subject {
-            Subject::Device(device) => {
-                vec!["devices".into(), device.clone(), "per_app_bindings".into()]
-            }
-            Subject::Generic => vec!["generic_mouse".into(), "per_app_bindings".into()],
-        };
-        data.insert("per_app".into(), table(&per_app));
+        data.insert("bindings".into(), table(&map_path(&device, None)));
+        data.insert(
+            "per_app".into(),
+            table(&["devices".into(), device, "per_app_bindings".into()]),
+        );
     }
     Ok(Applied::read(data))
 }
@@ -201,9 +141,9 @@ fn set(
     name: &str,
     value: &str,
 ) -> Result<Applied, ApiError> {
-    let subject = subject(&session.doc, target)?;
+    let device = select_device(&session.doc, &target.device)?;
     let id = button(name)?;
-    let table = subject.table(target.app.as_deref());
+    let table = map_path(&device, target.app.as_deref());
     let mut base = session.doc.clone();
     remove_spellings(&mut base, &table, id);
     let mut path = table;
@@ -220,7 +160,7 @@ fn set(
         })?;
     let stored = doc::get(&edited, &path).cloned().unwrap_or(Value::Null);
     let mut data = Map::new();
-    data.insert("device".into(), subject.label());
+    data.insert("device".into(), device.into());
     data.insert("button".into(), id.config_name().into_owned().into());
     if let Some(app) = &target.app {
         data.insert("app".into(), app.clone().into());
@@ -230,9 +170,9 @@ fn set(
 }
 
 fn clear(session: &mut Session, target: &Target, name: &str) -> Result<Applied, ApiError> {
-    let subject = subject(&session.doc, target)?;
+    let device = select_device(&session.doc, &target.device)?;
     let id = button(name)?;
-    let table = subject.table(target.app.as_deref());
+    let table = map_path(&device, target.app.as_deref());
     let mut edited = session.doc.clone();
     remove_spellings(&mut edited, &table, id);
     // A per-app profile with no buttons left is no profile.
@@ -243,7 +183,7 @@ fn clear(session: &mut Session, target: &Target, name: &str) -> Result<Applied, 
     }
     let config = doc::validate(&edited)?;
     let mut data = Map::new();
-    data.insert("device".into(), subject.label());
+    data.insert("device".into(), device.into());
     data.insert("button".into(), id.config_name().into_owned().into());
     if let Some(app) = &target.app {
         data.insert("app".into(), app.clone().into());

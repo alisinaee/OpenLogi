@@ -14,6 +14,11 @@ use std::time::Duration;
 
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::binding::{ActionRingIcon, ActionRingSlot};
+use openlogi_core::clipboard::{
+    ClearScope, ClipId, ClipSearchMode, ClipboardError, ClipboardPage, ClipboardPanelView,
+    ClipboardPreviewData, ClipboardRuntimeStatus, CopyOnlyReason, MaccyImportError, PasteOutcome,
+    PasteboardPermission,
+};
 use openlogi_core::config::{
     ConfigRevision, DesktopSwitcherSize, FlowPeerName, FlowPublicKey, Lighting,
 };
@@ -220,14 +225,30 @@ pub use succession::Identity;
 ///      `app_switcher_pages` (config file only, not the wire).
 ///      `CanvasView` gains `full_scale`, appended last: how a full-screen card
 ///      is scaled, `Fill` or `Natural`. `CanvasView` gains `appearance`, appended
-///      last: the card's theme, accent, material, corners, tiles and density.
-///      `switcher_preview` is appended after `switcher_page`: open the
-///      click-mode canvas on a page without a mouse button.
-///      Wire fix, same version: `TileLook::{tint, style}`, `ViewTile::look`,
-///      `ScriptWidget::on_choose` and `ActionRingEntry::{icon, label}` were
-///      `skip_serializing_if` fields. bincode always decodes them, so a skipped
-///      default misaligned every later field (`tag for enum is not valid`).
-///      They are now always encoded; TOML still reads absent fields as defaults.
+///      last: the card's theme, accent, material, corners, tiles and density
+///      (`Theme` adds `Aurora`, `Nord`, `Espresso`, `Mist`; `TileStyle` adds `Glass`).
+///      `CanvasView` gains `app_statuses` and `window_scale`, `ViewTile` `tint`,
+///      `Reading` `rows` and `month`, `Appearance` the app-status style and
+///      colours, and `SwitcherSources` `app_statuses` and `names`, each appended last;
+///      `Widget` and `Material` gain variants. `ActionRingEntry` and
+///      `ScriptWidget` always encode every field (bincode fix).
+///      `Agent::observe_clipboard` and the `clipboard_*` methods appended after
+///      `switcher_page`, with [`ClipboardObservation`] — the clipboard history
+///      panel. `Action::ClipboardHistory`, `Action::OpenSpotlight` and
+///      `NoticeKind::ClipboardCopiedOnly` appended last.
+///      `RowKind::Clipboard`, `ClipboardRowData`, `ClipboardViewData`,
+///      [`SwitcherClipboardAction`], and `Agent::switcher_clipboard_action`
+///      appended last. `MaccyImportError::PermissionDenied`, the
+///      `Delete`/`SetView`/`ShowMore` switcher clipboard actions,
+///      `ClipboardViewData::offset` and `CanvasView::clipboard_page`
+///      appended; `clipboard_import_maccy` takes the staged store directory.
+///      Native Workspaces: `Action::{RunWorkspaceProfile, CaptureWorkspace,
+///      SnapWindowToZone, CycleWindowSize, MoveWindowToDisplay,
+///      SwitchVirtualWorkspace, NextVirtualWorkspace, PrevVirtualWorkspace,
+///      MoveWindowToVirtualWorkspace}`, `Widget::Workspace`, `RowKind::Workspaces`,
+///      `WorkspaceRowData`, [`WorkspaceObservation`], [`SwitcherWorkspaceAction`],
+///      `Agent::observe_workspaces`, `switcher_workspace_action`, and
+///      `workspace_*` profile/capture/plan/run/verify/import RPCs appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -886,6 +907,21 @@ pub struct LockKeyObservation {
     pub language: Option<String>,
 }
 
+/// The clipboard history panel, or none while it is closed.
+///
+/// Its own cell, as [`RingObservation`] is. The panel carries previews only,
+/// never the contents of an item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardObservation {
+    /// See [`Generation`]. Pass it back to the next [`Agent::observe_clipboard`].
+    pub generation: Generation,
+    /// The panel to show, or `None` for none — which is also how it closes.
+    pub panel: Option<ClipboardPanelView>,
+    /// Configured UI locale, or `None` to follow the overlay host's system
+    /// locale.
+    pub language: Option<String>,
+}
+
 /// A lock key that a keyboard reported turning on or off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockKeyChange {
@@ -949,6 +985,11 @@ pub enum NoticeKind {
         /// The canvas, its enabled sections, and each cell's entry.
         view: CanvasView,
     },
+    /// A clipboard item was asked to paste, but was only copied.
+    ClipboardCopiedOnly {
+        /// Why nothing was pasted.
+        reason: CopyOnlyReason,
+    },
 }
 
 /// One notice the overlay is showing.
@@ -976,6 +1017,74 @@ pub struct NoticeObservation {
     /// Configured UI locale, or `None` to follow the overlay host's system
     /// locale.
     pub language: Option<String>,
+}
+
+/// An action triggered directly from the App Switcher's Clipboard section.
+///
+/// Append-only: crosses positional bincode IPC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SwitcherClipboardAction {
+    /// Copy `id` onto the system clipboard and close the click-mode switcher.
+    /// `plain` forces plain text; without it the paste-plain setting decides.
+    Copy { id: ClipId, plain: bool },
+    /// Copy `id`, close the click-mode switcher, and paste into the app it opened over.
+    Paste { id: ClipId, plain: bool },
+    /// Toggle pin state on `id` and refresh the open switcher in place.
+    TogglePin { id: ClipId },
+    /// Close the switcher and open the full searchable clipboard panel.
+    OpenPanel,
+    /// Delete `id` from the history and refresh the open switcher in place.
+    Delete { id: ClipId },
+    /// Show the Clipboard section `row` of switcher page `page` as `mode`,
+    /// listing only pinned items when `pinned_only`. Held by the agent until
+    /// it restarts or the saved layout of that row changes; the designer
+    /// keeps the saved default.
+    SetView {
+        page: u8,
+        row: u16,
+        mode: openlogi_core::switcher_layout::ClipboardSectionMode,
+        pinned_only: bool,
+    },
+    /// Show more of the history than the section on page `page` holds: turn
+    /// to the clipboard page, or open the full panel from that page itself.
+    ShowMore { page: u8 },
+}
+
+/// Long-poll snapshot of the native Workspaces subsystem.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceObservation {
+    /// See [`Generation`]. Pass it back to the next [`Agent::observe_workspaces`].
+    pub generation: Generation,
+    /// Current workspace profiles, displays, SkyLight health, and active run.
+    pub snapshot: Box<openlogi_workspaces_core::wire::WorkspaceSnapshot>,
+}
+
+/// An action triggered directly from the App Switcher's Workspaces section.
+///
+/// Append-only: crosses positional bincode IPC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SwitcherWorkspaceAction {
+    /// Restore profile `id` and close the click-mode switcher.
+    RunProfile {
+        /// Saved workspace profile UUID.
+        id: uuid::Uuid,
+    },
+    /// Capture the current desktop into a new profile and close the switcher.
+    CaptureCurrent,
+    /// Open the main app directly to the Workspaces tab.
+    OpenWorkspaces,
+    /// Capture only the frontmost application's windows into a new profile.
+    CaptureActiveApp,
+    /// Launch or focus `app_id`, move its frontmost window to `display_uuid`,
+    /// and optionally enter native full-screen mode.
+    OpenAppOnDisplay {
+        /// Bundle ID or application name.
+        app_id: String,
+        /// Target display UUID.
+        display_uuid: String,
+        /// Whether to enter native full-screen (`AXFullScreen = true`).
+        full_screen: bool,
+    },
 }
 
 /// Why an Actions Ring interaction command was rejected.
@@ -1315,8 +1424,159 @@ pub trait Agent {
     /// the page tab was clicked. Ignored when no canvas is open. Appended
     /// after `switcher_close`.
     async fn switcher_page(page: u8);
-    /// Open the click-mode switcher on page `page` without a mouse button, for
-    /// previewing the canvas from the CLI and the designer. Appended after
-    /// `switcher_page`.
-    async fn switcher_preview(page: u32);
+
+    /// Long-poll the clipboard panel. Answers as soon as it differs from
+    /// generation `since`, or unchanged after [`OBSERVE_HOLD`]. Pass `0` to
+    /// read it at once. This and the methods after it are appended last.
+    async fn observe_clipboard(since: Generation) -> ClipboardObservation;
+    /// What the clipboard history is doing: counts and state, no contents.
+    async fn clipboard_status() -> ClipboardRuntimeStatus;
+    /// Search the history and return one page of previews. `mode` overrides
+    /// the configured search mode.
+    async fn clipboard_search(
+        query: String,
+        mode: Option<ClipSearchMode>,
+        offset: u32,
+        limit: u32,
+    ) -> ClipboardPage;
+    /// The full text or files of one item, for its preview.
+    async fn clipboard_preview(id: ClipId) -> Option<ClipboardPreviewData>;
+    /// Copy an item and close the panel. `plain` overrides whether formatting
+    /// is dropped.
+    async fn clipboard_choose(id: ClipId, plain: Option<bool>) -> Result<(), ClipboardError>;
+    /// Copy an item, close the panel and paste into the app it was opened
+    /// over. Only copies when pasting is unsafe or not allowed.
+    async fn clipboard_paste(
+        id: ClipId,
+        plain: Option<bool>,
+    ) -> Result<PasteOutcome, ClipboardError>;
+    /// Pin or unpin an item; `None` toggles. Answers its pin letter, or the
+    /// outer `None` when there is no such item.
+    async fn clipboard_pin(id: ClipId, pinned: Option<bool>) -> Option<Option<char>>;
+    /// Give an item a title; `None` or blank removes it. Answers whether the
+    /// item exists.
+    async fn clipboard_rename(id: ClipId, title: Option<String>) -> bool;
+    /// Delete one item. Answers whether it existed.
+    async fn clipboard_delete(id: ClipId) -> bool;
+    /// Clear the history and answer how many items went.
+    async fn clipboard_clear(scope: ClearScope) -> u32;
+    /// Pause or resume recording.
+    async fn clipboard_set_paused(paused: bool);
+    /// Skip the next copy, or stop skipping it.
+    async fn clipboard_set_ignore_next(ignore: bool);
+    /// Stop recording copies from the app an item came from, and save that
+    /// choice. Answers the app's id, or `None` when nothing changed.
+    async fn clipboard_ignore_app_of(id: ClipId) -> Option<String>;
+    /// Open the panel over the app in front, or close it.
+    async fn clipboard_toggle_panel();
+    /// Close the panel; `origin` is where it stood, for the next opening.
+    async fn clipboard_close(origin: Option<(i32, i32)>);
+    /// Read the pasteboard permission again.
+    async fn clipboard_refresh_permission() -> PasteboardPermission;
+    /// Import the history of Maccy and answer how many items came in: from
+    /// Maccy's own container, or from `store`, a directory holding a copy of
+    /// its `Storage.sqlite` that a client with access to Maccy's data staged.
+    async fn clipboard_import_maccy(
+        store: Option<std::path::PathBuf>,
+    ) -> Result<u32, MaccyImportError>;
+    /// Run a clipboard action from the App Switcher's Clipboard section.
+    async fn switcher_clipboard_action(
+        action: SwitcherClipboardAction,
+    ) -> Result<(), ClipboardError>;
+
+    /// Long-poll the native Workspaces subsystem. Answers as soon as it differs
+    /// from `since`, or unchanged after [`OBSERVE_HOLD`]. Pass `0` to read at once.
+    async fn observe_workspaces(since: Generation) -> WorkspaceObservation;
+    /// Run a workspace action from the App Switcher's Workspaces section.
+    async fn switcher_workspace_action(
+        action: SwitcherWorkspaceAction,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Snapshot of current Workspace subsystem status (profiles, displays, SkyLight).
+    async fn workspace_status() -> Box<openlogi_workspaces_core::wire::WorkspaceSnapshot>;
+    /// Enumerate live Spaces per display in Mission Control order.
+    async fn workspace_spaces() -> Result<
+        Vec<openlogi_workspaces_core::model::DisplaySpaces>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Enumerate live open windows (AX titles + frames + Spaces).
+    async fn workspace_windows_list() -> Result<
+        Vec<openlogi_workspaces_core::restore::LiveWindow>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// List compact summaries of all saved Workspace profiles.
+    async fn workspace_profiles_list() -> Result<
+        Vec<openlogi_workspaces_core::profile::WorkspaceProfileSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Fetch one full saved Workspace profile by UUID.
+    async fn workspace_profile_get(
+        id: uuid::Uuid,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Save or update a Workspace profile on disk.
+    async fn workspace_profile_save(
+        profile: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Soft-delete a Workspace profile (moves it to trash for undo).
+    async fn workspace_profile_delete(
+        id: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Restore a previously soft-deleted Workspace profile from trash.
+    async fn workspace_profile_restore_deleted(
+        id: uuid::Uuid,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Capture live windows (optionally filtered by `selectors`) as a new profile.
+    async fn workspace_profile_capture(
+        name: String,
+        selectors: Vec<openlogi_workspaces_core::wire::CaptureSelector>,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Build a dry-run restore plan for `id` with `scope`.
+    async fn workspace_profile_plan(
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+    ) -> Result<
+        Box<openlogi_workspaces_core::restore::RestorePlan>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Execute (or dry-run) a Workspace profile restore.
+    async fn workspace_profile_run(
+        id: uuid::Uuid,
+        scope: openlogi_workspaces_core::restore::RestoreScope,
+        dry_run: bool,
+    ) -> Result<
+        Box<openlogi_workspaces_core::restore::RestoreReport>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Request cooperative cancellation of the currently running restore.
+    async fn workspace_profile_cancel_run() -> bool;
+    /// Compare a saved Workspace profile against live desktop state.
+    async fn workspace_profile_verify(
+        id: uuid::Uuid,
+    ) -> Result<
+        Box<openlogi_workspaces_core::wire::WorkspaceCompareReport>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Export a Workspace profile as pretty-printed JSON.
+    async fn workspace_profile_export(
+        id: uuid::Uuid,
+    ) -> Result<String, openlogi_workspaces_core::wire::WorkspaceError>;
+    /// Import a Workspace profile from JSON (native or legacy Windows Manager schema).
+    async fn workspace_profile_import(
+        json: String,
+    ) -> Result<
+        Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+    /// Import profiles from a legacy Windows Manager Application Support directory.
+    async fn workspace_import_legacy(
+        dir: Option<std::path::PathBuf>,
+    ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError>;
 }

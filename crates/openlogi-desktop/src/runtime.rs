@@ -195,7 +195,7 @@ pub(crate) fn spawn(startup: Startup, cx: &mut gpui::App) {
                 // per-key in-flight state makes the exclusion the cache's job.
                 Some(()) = sync_done.recv() => rt.on_sync_finished(cx),
                 Some(cmd) = deeplinks.recv() => {
-                    cx.update(|cx| app::deeplink::dispatch(cmd, cx));
+                    cx.update(|cx| app::deeplink::dispatch(&cmd, cx));
                 }
                 else => break,
             }
@@ -221,10 +221,10 @@ fn ensure_registration_at_startup(cx: &mut gpui::AsyncApp, launch_at_login: bool
         return;
     }
     cx.background_executor()
-        .spawn(async {
-            if let Err(error) = crate::platform::registration::ensure_registered() {
-                tracing::warn!(error, "startup service registration failed");
-            }
+        .spawn(async move {
+            // The GUI app itself opens at login only when this login item is
+            // registered; without it nothing but the agent starts at boot.
+            crate::platform::registration::sync_login_registration(launch_at_login);
         })
         .detach();
 }

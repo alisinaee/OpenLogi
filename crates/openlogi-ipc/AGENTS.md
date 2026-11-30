@@ -29,11 +29,6 @@ tarpc encodes the **method order**, so the wire format is positional:
 
   Two dev builds of one unreleased version can then disagree on the wire without a
   version error; rebuild both.
-- Wire types must not use `skip_serializing_if`, `skip`, `flatten` or `untagged` on
-  any field: bincode decodes every field, so a skipped default misaligns every later
-  byte. Keep skipping on config-only types, which never ride the wire. Every wire type
-  needs a decode round-trip test (`tests/wire_roundtrip.rs`; the goldens also decode
-  and compare), because a golden alone proves only the encoding.
 - The goldens use tokio-serde's `Bincode::default()` = bincode `DefaultOptions`
   (varint, little-endian); the free `bincode::serialize` functions are fixint and do
   NOT produce matching bytes.

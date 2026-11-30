@@ -7,8 +7,6 @@
 //! it. Pure data: no I/O, no GPUI, no platform calls. Coordinates are logical
 //! pixels, origin at the top left.
 
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 
 use crate::binding::ActionRingEntry;
@@ -26,15 +24,19 @@ mod properties;
 mod tests;
 
 pub use appearance::{
-    Accent, Appearance, AppearanceError, Corners, Density, MAX_OPACITY, MIN_OPACITY, Material, Rgb,
-    Theme, TileStyle,
+    Accent, AppStatus, Appearance, AppearanceError, Corners, DEFAULT_OPACITY, Density, MAX_OPACITY,
+    MIN_OPACITY, Material, Rgb, StatusColors, StatusStyle, Theme, TileStyle, TileTint,
 };
 pub use templates::Template;
 pub use view::{
-    COUNTS_PER_TILE, CanvasSelection, CanvasView, Fit, Pick, SwitcherSources, ViewEntry, ViewRow,
-    ViewScope, ViewTile, common_frame, fit, fit_fill,
+    COUNTS_PER_TILE, CanvasSelection, CanvasView, ClipboardRowData, ClipboardViewData, Fit, Pick,
+    SwitcherDisplayItem, SwitcherSources, ViewEntry, ViewRow, ViewScope, ViewTile,
+    WorkspaceRowData, WorkspaceRowItem, centre_shown, centres_shown, fit, fit_fill,
 };
-pub use widget::{ClockStyle, Freshness, Reading, ScriptWidget, Widget, WidgetView};
+pub use widget::{
+    AiTool, ClockStyle, Freshness, MonthGrid, NetworkTarget, Reading, ReadingRow, ScriptWidget,
+    Widget, WidgetView,
+};
 
 /// Fewest columns an overlay may have.
 pub const MIN_COLUMNS: u8 = 4;
@@ -46,6 +48,10 @@ pub const MAX_ROW_HEIGHT: u8 = 6;
 pub const MAX_TILE_SPAN: u8 = 6;
 /// Most rows a layout holds.
 pub const MAX_ROWS: usize = 8;
+/// Default number of clipboard items shown in a [`RowKind::Clipboard`] section.
+pub const DEFAULT_CLIPBOARD_ROWS: u8 = 6;
+/// Maximum number of clipboard items configurable in a [`RowKind::Clipboard`] section.
+pub const MAX_CLIPBOARD_ROWS: u8 = 20;
 /// Most list rows a layout holds. Automatic rows do not count.
 pub const MAX_LISTS: usize = 5;
 /// Most tiles a layout holds across all rows.
@@ -60,7 +66,7 @@ pub const MAX_PROFILES: usize = 12;
 /// Longest a profile's name may be, in characters.
 pub const MAX_PROFILE_NAME_CHARS: usize = 40;
 /// The share of the display's usable area the overlay may use, per axis.
-pub const MAX_USABLE_SHARE: f32 = 0.8;
+pub const MAX_USABLE_SHARE: f32 = 1.0;
 
 /// The spacing a density gives, in logical px. The one owner of the density
 /// numbers; geometry and the card both read them from here.
@@ -101,42 +107,38 @@ impl Metrics {
 pub const TITLE_H: u32 = 18;
 /// Gap between a row's title band and its body, in logical px.
 const TITLE_GAP: u32 = 4;
-/// Height of the band that holds the page tabs, in logical px: a tab as high as
-/// a title band, then the gap to the first row.
-pub const TAB_BAND_H: u32 = TITLE_H + 10;
+/// Height of one page tab inside the overlay card, in logical px.
+pub const TAB_H: u32 = 30;
+/// Height of the band that holds the page tabs, in logical px: one generous
+/// pill tab row plus breathing room above the first row.
+pub const TAB_BAND_H: u32 = TAB_H + 12;
 /// Gap between two page tabs, in logical px.
-const TAB_GAP: u32 = 6;
+const TAB_GAP: u32 = 8;
+/// Minimum custom overlay card width, in logical px.
+pub const MIN_CUSTOM_WIDTH: u32 = 320;
+/// Maximum custom overlay card width, in logical px.
+pub const MAX_CUSTOM_WIDTH: u32 = 2400;
+/// Minimum custom overlay card height, in logical px.
+pub const MIN_CUSTOM_HEIGHT: u32 = 160;
+/// Maximum custom overlay card height, in logical px.
+pub const MAX_CUSTOM_HEIGHT: u32 = 1600;
+/// Lowest overlay window scale, in percent.
+pub const MIN_WINDOW_SCALE: u8 = 60;
+/// Default overlay window scale, in percent.
+pub const DEFAULT_WINDOW_SCALE: u8 = 100;
+/// Highest overlay window scale, in percent.
+pub const MAX_WINDOW_SCALE: u8 = 150;
 
-/// The room a card keeps on every side of its window for its drop shadow, in
-/// logical px. The card is centred in its window, so this is also its inset.
-pub const SHADOW_MARGIN: u32 = 28;
+/// The Close button of a click-mode card without page tabs: its inset from the
+/// top-right corner and its side, in logical px. [`CanvasView::close_rect`] is the
+/// one owner of where it goes.
+const CLOSE_INSET: u32 = 10;
+/// See [`CLOSE_INSET`].
+const CLOSE_SIZE: u32 = 26;
 
-/// The Close button of a click-mode card: its inset from the top-right corner
-/// and its side, in logical px. The one owner of its geometry.
-pub const CLOSE_INSET: u32 = 10;
-/// The Close button's visible circle, in logical px. See [`CLOSE_INSET`].
-pub const CLOSE_SIZE: u32 = 22;
-/// The top band of a canvas: the page tabs, and the Close button of a
-/// click-mode canvas. Rows sit below it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Header {
-    /// No band unless the canvas has more than one page.
-    #[default]
-    None,
-    /// A band even with one page: the canvas shows a Close button.
-    Band,
-}
-
-/// The glyph inside the Close button's disc, in logical px.
-pub const CLOSE_GLYPH: u32 = 12;
-/// How far the Close button's click target reaches past its circle on each
-/// side, in logical px.
-pub const CLOSE_HIT_SLOP: u32 = 4;
-
-/// Width at the right end of the tab band kept free for the Close button, so
-/// no tab sits under it. The click target reaches past the circle, so the
-/// band covers that too.
-pub const TAB_TRAILING: u32 = CLOSE_INSET + CLOSE_SIZE + CLOSE_HIT_SLOP;
+/// Width at the right end of the tab band kept free for the Close button, which
+/// ends the line of tabs: as tall as a tab, one tab gap after the last one.
+pub const TAB_TRAILING: u32 = TAB_GAP + TAB_H;
 
 /// The five grid cell sizes the user picks from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,13 +250,42 @@ pub enum RowKind {
     MostUsed,
     /// A user-made list of tiles.
     List,
+    /// Full-width responsive clipboard history section (List or Grid).
+    Clipboard,
+    /// Native workspace profiles section for one-click restore or capture.
+    Workspaces,
 }
 
 impl RowKind {
-    /// Whether the agent fills rows of this kind.
+    /// Whether the agent fills tile slots in rows of this kind.
     #[must_use]
     pub const fn is_automatic(self) -> bool {
+        matches!(self, Self::Windows | Self::Recent | Self::MostUsed)
+    }
+
+    /// Whether at most one row of this kind may appear on a page.
+    #[must_use]
+    pub const fn is_unique(self) -> bool {
         !matches!(self, Self::List)
+    }
+}
+
+/// How a [`RowKind::Clipboard`] section arranges its items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardSectionMode {
+    /// Full-width rows stacked vertically.
+    #[default]
+    List,
+    /// Responsive multi-column cards.
+    Grid,
+}
+
+impl ClipboardSectionMode {
+    /// Whether this is the default, so the setting is left out of `config.toml`.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::List)
     }
 }
 
@@ -300,31 +331,23 @@ pub struct Tile {
     /// A locked tile never moves, resizes or goes away until it is unlocked.
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
-    /// This tile's own colour and style, over the switcher-wide look. Appended
-    /// last, so older files load with every tile inheriting.
-    #[serde(default, skip_serializing_if = "TileLook::is_default")]
-    pub look: TileLook,
+    /// Optional custom solid or gradient colour fill for this tile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<TileTint>,
 }
 
-/// Per-tile overrides of the switcher-wide look. `None` inherits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TileLook {
-    /// The colour the tile's fill and selection ring take, in place of the
-    /// switcher's accent. Never skipped on serialize: this type also rides the
-    /// bincode IPC, where a skipped field misaligns every later field.
-    #[serde(default)]
-    pub tint: Option<Accent>,
-    /// How the tile is drawn, in place of the switcher's tile style.
-    #[serde(default)]
-    pub style: Option<TileStyle>,
+/// Serde default for a flag that is on unless the config turns it off.
+const fn yes() -> bool {
+    true
 }
 
-impl TileLook {
-    /// Whether this inherits everything, which is not written to the file.
-    #[must_use]
-    pub const fn is_default(&self) -> bool {
-        self.tint.is_none() && self.style.is_none()
-    }
+/// Serde helper: omit a `true` flag from the stored config.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+const fn is_true(value: &bool) -> bool {
+    *value
 }
 
 /// Serde helper: omit a `false` flag from the stored config.
@@ -337,6 +360,10 @@ const fn is_false(value: &bool) -> bool {
 }
 
 /// One row of the overlay.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Row holds independent boolean configuration flags for visibility, filling, locking, and clipboard section options"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     /// Stable id, unique in the layout.
@@ -372,29 +399,35 @@ pub struct Row {
     /// Automatic rows without fill only: where the placed tiles sit across the row.
     #[serde(default, skip_serializing_if = "RowAlign::is_default")]
     pub align: RowAlign,
-    /// What a list row does when it has no tile to show: the overlay drops it,
-    /// the designer keeps it on screen. Appended last so older files still load.
-    #[serde(default, skip_serializing_if = "WhenEmpty::is_default")]
-    pub when_empty: WhenEmpty,
+    /// `Clipboard` rows only: how many items to show (`1..=MAX_CLIPBOARD_ROWS`).
+    #[serde(
+        default = "default_clipboard_rows",
+        skip_serializing_if = "is_default_clipboard_rows"
+    )]
+    pub clipboard_rows: u8,
+    /// `Clipboard` rows only: list or responsive grid layout.
+    #[serde(default, skip_serializing_if = "ClipboardSectionMode::is_default")]
+    pub clipboard_mode: ClipboardSectionMode,
+    /// `Clipboard` rows only: show only pinned items.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub clipboard_pinned_only: bool,
+    /// `Clipboard` rows only: reveal clipboard text/image previews in the
+    /// switcher. On unless turned off: a history the user cannot read is no
+    /// help, and the stored file only records the opt-out.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub clipboard_show_contents: bool,
 }
 
-/// Whether a row with no tiles to show stays in the overlay.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WhenEmpty {
-    /// The overlay drops the row; the designer shows it so it can be filled.
-    #[default]
-    Hide,
-    /// The overlay keeps the row's height, as an empty band.
-    Keep,
+const fn default_clipboard_rows() -> u8 {
+    DEFAULT_CLIPBOARD_ROWS
 }
 
-impl WhenEmpty {
-    /// Whether this is the default, which is not written to the file.
-    #[must_use]
-    pub const fn is_default(&self) -> bool {
-        matches!(self, Self::Hide)
-    }
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+const fn is_default_clipboard_rows(value: &u8) -> bool {
+    *value == DEFAULT_CLIPBOARD_ROWS
 }
 
 /// Where an automatic row's placed tiles sit across the row when it has room.
@@ -466,7 +499,10 @@ impl Row {
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
-            when_empty: WhenEmpty::Hide,
+            clipboard_rows: DEFAULT_CLIPBOARD_ROWS,
+            clipboard_mode: ClipboardSectionMode::List,
+            clipboard_pinned_only: false,
+            clipboard_show_contents: true,
         }
     }
 
@@ -485,9 +521,24 @@ impl Row {
             locked: false,
             windows: WindowsMode::PerApp,
             align: RowAlign::Centre,
-            when_empty: WhenEmpty::Hide,
+            clipboard_rows: DEFAULT_CLIPBOARD_ROWS,
+            clipboard_mode: ClipboardSectionMode::List,
+            clipboard_pinned_only: false,
+            clipboard_show_contents: true,
         }
     }
+}
+
+const fn default_window_scale() -> u8 {
+    DEFAULT_WINDOW_SCALE
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+const fn is_default_window_scale(value: &u8) -> bool {
+    *value == DEFAULT_WINDOW_SCALE
 }
 
 /// The whole switcher layout, as stored in the config.
@@ -519,13 +570,25 @@ pub struct SwitcherLayout {
     /// How a full-screen card is scaled.
     #[serde(default, skip_serializing_if = "FullScale::is_default")]
     pub full_scale: FullScale,
+    /// Optional minimum overlay card width in logical px (`MIN_CUSTOM_WIDTH..=MAX_CUSTOM_WIDTH`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_width: Option<u32>,
+    /// Optional minimum overlay card height in logical px (`MIN_CUSTOM_HEIGHT..=MAX_CUSTOM_HEIGHT`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_height: Option<u32>,
+    /// Overlay window zoom scale in percent (`MIN_WINDOW_SCALE..=MAX_WINDOW_SCALE`).
+    #[serde(
+        default = "default_window_scale",
+        skip_serializing_if = "is_default_window_scale"
+    )]
+    pub window_scale: u8,
 }
 
 /// How a full-screen card is scaled on the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FullScale {
-    /// Scaled up to fill as much of the screen as the 80% cap allows.
+    /// Scaled up to fill as much of the screen as it can.
     Fill,
     /// Never larger than its own size; only the backdrop covers the screen.
     #[default]
@@ -666,76 +729,6 @@ pub struct SwitcherPage {
     pub layout: SwitcherLayout,
 }
 
-/// Whether `name` still holds the raw page-number template an old build saved,
-/// such as `Page {number}`, instead of a page name.
-#[must_use]
-pub fn is_template_name(name: &str) -> bool {
-    name.contains("{number}")
-}
-
-/// The text every page tab shows, for the pages whose stored names are `names`,
-/// the first page first. The one owner of page titles: the agent's tab list and
-/// the designer both read their titles here, so they agree.
-///
-/// - The first page with no name shows `main`, the caller's localized title.
-/// - A template name (`Page {number}`) shows `numbered(K)` for its 1-based tab
-///   position K, or for the first later K that no other page shows.
-/// - Any other name is shown as stored, except that a later page repeating an
-///   earlier name (ignoring case) gets the first free " 2", " 3", … suffix. A
-///   name is free when no other page's name, as stored or shown, uses it.
-///
-/// The result has one entry per page, in order.
-#[must_use]
-pub fn page_display_names(
-    names: &[String],
-    main: &str,
-    numbered: impl Fn(usize) -> String,
-) -> Vec<String> {
-    // Every real name is reserved from the start, so a suffix or a number never
-    // takes the name of a page further along.
-    let reserved: BTreeSet<String> = names
-        .iter()
-        .enumerate()
-        .filter(|(index, name)| !(*index == 0 && name.is_empty()) && !is_template_name(name))
-        .map(|(_, name)| name.to_lowercase())
-        .collect();
-    let mut shown: BTreeSet<String> = BTreeSet::new();
-    let mut out = vec![String::new(); names.len()];
-    // Real names first, so a template never takes a name a later page keeps.
-    for (index, name) in names.iter().enumerate() {
-        if index == 0 && name.is_empty() {
-            out[index] = main.to_owned();
-        } else if !is_template_name(name) {
-            let mut candidate = name.clone();
-            let mut suffix = 2_usize;
-            while shown.contains(&candidate.to_lowercase())
-                || (candidate.to_lowercase() != name.to_lowercase()
-                    && reserved.contains(&candidate.to_lowercase()))
-            {
-                candidate = format!("{name} {suffix}");
-                suffix += 1;
-            }
-            shown.insert(candidate.to_lowercase());
-            out[index] = candidate;
-        }
-    }
-    for (index, name) in names.iter().enumerate() {
-        if is_template_name(name) {
-            let mut number = index + 1;
-            let mut candidate = numbered(number);
-            while shown.contains(&candidate.to_lowercase())
-                || reserved.contains(&candidate.to_lowercase())
-            {
-                number += 1;
-                candidate = numbered(number);
-            }
-            shown.insert(candidate.to_lowercase());
-            out[index] = candidate;
-        }
-    }
-    out
-}
-
 /// Check the extra pages: at most `MAX_PAGES - 1`, each named and valid.
 ///
 /// # Errors
@@ -873,10 +866,87 @@ pub struct Geometry {
     pub h: u32,
     /// The laid-out rows, top to bottom.
     pub rows: Vec<RowGeometry>,
-    /// One tab rectangle per page, left to right, at the narrowest tab width.
-    /// Empty with a single page. The laid-out tabs with their names come from
-    /// [`tab_layout`].
+    /// One tab rectangle per page, left to right. Empty with a single page.
     pub tabs: Vec<Rect>,
+}
+
+/// The size of a card in logical px.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CardSize {
+    /// Width in logical px.
+    pub w: u32,
+    /// Height in logical px.
+    pub h: u32,
+}
+
+impl CardSize {
+    /// How far content `w` by `h` moves right and down to sit centred in a card
+    /// grown to this size. Zero on an axis that does not grow.
+    const fn inset_of(self, w: u32, h: u32) -> (u32, u32) {
+        (self.w.saturating_sub(w) / 2, self.h.saturating_sub(h) / 2)
+    }
+
+    /// The per-axis maximum of the two sizes.
+    #[must_use]
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            w: self.w.max(other.w),
+            h: self.h.max(other.h),
+        }
+    }
+}
+
+/// The one size every page of a switcher is drawn at: the per-axis maximum of
+/// each layout's [`SwitcherLayout::geometry_paged`] over `pages` pages and `filter`.
+#[must_use]
+pub fn shared_size<'a>(
+    layouts: impl IntoIterator<Item = &'a SwitcherLayout>,
+    filter: RowFilter,
+    pages: usize,
+) -> CardSize {
+    layouts
+        .into_iter()
+        .fold(CardSize::default(), |size, layout| {
+            let geometry = layout.geometry_paged(filter, pages);
+            size.max(CardSize {
+                w: geometry.w,
+                h: geometry.h,
+            })
+        })
+}
+
+impl Geometry {
+    /// Grow the card to `size`, never shrink it. Width and height take the
+    /// larger of the two; every row moves by half the extra width and height, so
+    /// the content stays centred. The page tabs stay at the top.
+    pub fn expand_to(&mut self, size: CardSize) {
+        let by = size.inset_of(self.w, self.h);
+        self.w = self.w.max(size.w);
+        self.h = self.h.max(size.h);
+        for row in &mut self.rows {
+            shift(row.title.as_mut(), by);
+            shift(Some(&mut row.body), by);
+            for tile in &mut row.tiles {
+                shift(Some(tile), by);
+            }
+        }
+        expand_tabs(&mut self.tabs, self.w);
+    }
+}
+
+/// Move `rect`, when there is one, right and down by `(dx, dy)` logical px.
+fn shift(rect: Option<&mut Rect>, (dx, dy): (u32, u32)) {
+    if let Some(rect) = rect {
+        rect.x += dx;
+        rect.y += dy;
+    }
+}
+
+/// Re-lay the page tabs over a card `w` wide, keeping their left padding.
+fn expand_tabs(tabs: &mut Vec<Rect>, w: u32) {
+    if let Some(pad) = tabs.first().map(|tab| tab.x) {
+        *tabs = tab_rects(w.saturating_sub(2 * pad), tabs.len(), pad);
+    }
 }
 
 /// A logical-pixel length as a float, for scaling. Layout lengths are far
@@ -890,12 +960,117 @@ pub fn logical_px(value: u32) -> f32 {
     value as f32
 }
 
+/// Height of one clipboard list row in logical px.
+pub const CLIPBOARD_LIST_ROW_H: u32 = 44;
+/// Vertical gap between clipboard list rows in logical px.
+pub const CLIPBOARD_LIST_GAP: u32 = 4;
+/// Maximum visible list rows before the section scrolls internally.
+pub const MAX_CLIPBOARD_VISIBLE_LIST_ROWS: u32 = 10;
+/// Height of one clipboard grid card in logical px.
+pub const CLIPBOARD_GRID_CARD_H: u32 = 96;
+/// Gap between clipboard grid cards in logical px.
+pub const CLIPBOARD_GRID_GAP: u32 = 6;
+/// Maximum visible grid lines before the section scrolls internally.
+pub const MAX_CLIPBOARD_VISIBLE_GRID_LINES: u32 = 4;
+/// The row id of the pinned items on [`SwitcherLayout::clipboard_page`].
+pub const CLIPBOARD_PAGE_PINNED_ROW: u16 = 1;
+/// The row id of the rest of the history on [`SwitcherLayout::clipboard_page`].
+pub const CLIPBOARD_PAGE_HISTORY_ROW: u16 = 2;
+/// The row id of the workspaces section on [`SwitcherLayout::workspaces_page`].
+pub const WORKSPACES_PAGE_ROW: u16 = 3;
+/// Height of a clipboard section's footer: the item range and Show more.
+pub const CLIPBOARD_FOOTER_H: u32 = 24;
+
+/// Number of responsive grid columns for a clipboard section of pixel width `body_w`.
+#[must_use]
+pub fn clipboard_grid_columns(body_w: u32) -> u32 {
+    const MIN_CARD_W: u32 = 152;
+    ((body_w + CLIPBOARD_GRID_GAP) / (MIN_CARD_W + CLIPBOARD_GRID_GAP)).clamp(2, 4)
+}
+
+fn clipboard_section_height(row: &Row, body_w: u32) -> u32 {
+    clipboard_items_height(row, body_w) + CLIPBOARD_LIST_GAP + CLIPBOARD_FOOTER_H
+}
+
+/// The height of the items of a clipboard section, its footer not included.
+fn clipboard_items_height(row: &Row, body_w: u32) -> u32 {
+    let count = u32::from(row.clipboard_rows.clamp(1, MAX_CLIPBOARD_ROWS));
+    match row.clipboard_mode {
+        ClipboardSectionMode::List => {
+            let visible = count.min(MAX_CLIPBOARD_VISIBLE_LIST_ROWS);
+            visible * CLIPBOARD_LIST_ROW_H + visible.saturating_sub(1) * CLIPBOARD_LIST_GAP
+        }
+        ClipboardSectionMode::Grid => {
+            let cols = clipboard_grid_columns(body_w);
+            let lines = count.div_ceil(cols).min(MAX_CLIPBOARD_VISIBLE_GRID_LINES);
+            lines * CLIPBOARD_GRID_CARD_H + lines.saturating_sub(1) * CLIPBOARD_GRID_GAP
+        }
+    }
+}
+
 /// The pixel span of `count` cells with `gap` between them.
 const fn span(count: u32, cell: u32, gap: u32) -> u32 {
     count * cell + count.saturating_sub(1) * gap
 }
 
 impl SwitcherLayout {
+    /// The page that shows only the clipboard history, built on `first`, the
+    /// first page: its cell, columns and shared settings. A Pinned section
+    /// tall enough for all `pinned` items comes first (none without pins),
+    /// then a History section for the rest, which the overlay stretches to
+    /// the card's bottom. Not stored: the agent adds it to the user's pages.
+    #[must_use]
+    pub fn clipboard_page(first: &Self, pinned: usize) -> Self {
+        let section = |id, name: &str, rows: u8, pinned_only| Row {
+            name: name.to_owned(),
+            clipboard_rows: rows,
+            clipboard_mode: ClipboardSectionMode::Grid,
+            clipboard_pinned_only: pinned_only,
+            ..Row::automatic(id, RowKind::Clipboard)
+        };
+        let mut page = first.clone();
+        page.rows = Vec::new();
+        if pinned > 0 {
+            let rows = u8::try_from(pinned)
+                .unwrap_or(u8::MAX)
+                .clamp(1, MAX_CLIPBOARD_ROWS);
+            page.rows
+                .push(section(CLIPBOARD_PAGE_PINNED_ROW, "Pinned", rows, true));
+        }
+        page.rows.push(section(
+            CLIPBOARD_PAGE_HISTORY_ROW,
+            "History",
+            MAX_CLIPBOARD_ROWS,
+            false,
+        ));
+        page
+    }
+
+    /// The dedicated page that shows saved Workspace profiles, capture actions,
+    /// and live displays inside the App Switcher overlay. Not stored: the agent
+    /// appends it when `workspaces.switcher_page` is enabled.
+    #[must_use]
+    pub fn workspaces_page(first: &Self) -> Self {
+        let mut page = first.clone();
+        page.rows = vec![Row {
+            name: "Workspaces".to_owned(),
+            ..Row::automatic(WORKSPACES_PAGE_ROW, RowKind::Workspaces)
+        }];
+        page
+    }
+
+    /// Take the settings every page of one switcher shares from `first`, the
+    /// first page: how the overlay sits on the screen, how it is scaled, where
+    /// the pointer starts, and any custom window dimensions.
+    pub fn adopt_shared(&mut self, first: &Self) {
+        self.presentation = first.presentation;
+        self.full_scale = first.full_scale;
+        self.start = first.start;
+        self.custom_width = first.custom_width;
+        self.custom_height = first.custom_height;
+        self.window_scale = first.window_scale;
+    }
+
     /// The layout's rectangles, rows stacked top-down.
     ///
     /// Each row is as wide as the overlay's cells, and each row's height is a
@@ -910,26 +1085,20 @@ impl SwitcherLayout {
     /// and every row sits below it.
     #[must_use]
     pub fn geometry_paged(&self, filter: RowFilter, pages: usize) -> Geometry {
-        self.geometry_with(filter, pages, Header::None)
-    }
-
-    /// Like [`geometry_paged`](Self::geometry_paged) with the top band decided by
-    /// `header`: the band is there with more than one page, or when `header` asks.
-    #[must_use]
-    pub fn geometry_with(&self, filter: RowFilter, pages: usize, header: Header) -> Geometry {
         let cell = self.cell.px();
         let gap = self.cell.gap();
         let body_w = span(u32::from(self.columns), cell, gap);
         let metrics = Metrics::of(self.density);
         let mut y = metrics.pad;
-        let tabs = tab_rects(pages, metrics.pad);
-        let band = header == Header::Band || !tabs.is_empty();
-        if band {
+        let tabs = tab_rects(body_w, pages, metrics.pad);
+        if !tabs.is_empty() {
             y += TAB_BAND_H;
         }
         let mut rows = Vec::new();
         for row in self.rows.iter().filter(|row| filter.admits(row.enabled)) {
-            let title = (self.titles == Visibility::Shown).then_some(Rect {
+            // A clipboard section always has its band: its view controls live there.
+            let titled = self.titles == Visibility::Shown || row.kind == RowKind::Clipboard;
+            let title = titled.then_some(Rect {
                 x: metrics.pad,
                 y,
                 w: body_w,
@@ -938,23 +1107,29 @@ impl SwitcherLayout {
             if title.is_some() {
                 y += TITLE_H + TITLE_GAP;
             }
-            let body_h = span(u32::from(row.height), cell, gap);
+            let body_h = if row.kind == RowKind::Clipboard {
+                clipboard_section_height(row, body_w)
+            } else {
+                span(u32::from(row.height), cell, gap)
+            };
             let body = Rect {
                 x: metrics.pad,
                 y,
                 w: body_w,
                 h: body_h,
             };
-            let shift = centring_shift(row, self.columns);
-            let tiles = self
-                .effective_tiles(row)
-                .iter()
-                .map(|source| {
-                    let mut placed = source.clone();
-                    placed.col = shift_col(placed.col, shift);
-                    tile_rect(body, cell, gap, &placed)
-                })
-                .collect();
+            let tiles = if row.kind == RowKind::Clipboard {
+                Vec::new()
+            } else {
+                let centring = centring_shift(row, self.columns);
+                self.effective_tiles(row)
+                    .into_iter()
+                    .map(|mut placed| {
+                        placed.col = shift_col(placed.col, centring);
+                        tile_rect(body, cell, gap, &placed)
+                    })
+                    .collect()
+            };
             rows.push(RowGeometry {
                 id: row.id,
                 title,
@@ -964,16 +1139,23 @@ impl SwitcherLayout {
             y += body_h + metrics.row_gap;
         }
         let h = if rows.is_empty() {
-            metrics.pad * 2 + if band { TITLE_H } else { 0 }
+            metrics.pad * 2 + if tabs.is_empty() { 0 } else { TAB_H }
         } else {
             y.saturating_sub(metrics.row_gap) + metrics.pad
         };
-        Geometry {
+        let mut geometry = Geometry {
             w: body_w + metrics.pad * 2,
             h,
             rows,
             tabs,
+        };
+        if self.custom_width.is_some() || self.custom_height.is_some() {
+            geometry.expand_to(CardSize {
+                w: self.custom_width.unwrap_or(0),
+                h: self.custom_height.unwrap_or(0),
+            });
         }
+        geometry
     }
 
     /// The tiles a row really shows: its own tiles, then, for an automatic row
@@ -999,7 +1181,7 @@ impl SwitcherLayout {
                             h: 1,
                             content: TileContent::Slot,
                             locked: false,
-                            look: TileLook::default(),
+                            tint: None,
                         });
                     }
                 }
@@ -1053,7 +1235,7 @@ impl SwitcherLayout {
             if earlier.iter().any(|other| other.id == row.id) {
                 return Err(LayoutError::DuplicateRowId);
             }
-            if row.kind.is_automatic() && earlier.iter().any(|other| other.kind == row.kind) {
+            if row.kind.is_unique() && earlier.iter().any(|other| other.kind == row.kind) {
                 return Err(LayoutError::DuplicateAutomaticKind);
             }
             if row.kind == RowKind::List {
@@ -1120,6 +1302,9 @@ impl SwitcherLayout {
             start: StartOn::Previous,
             full_scale: FullScale::Natural,
             density: Density::Regular,
+            custom_width: None,
+            custom_height: None,
+            window_scale: DEFAULT_WINDOW_SCALE,
         }
     }
 
@@ -1152,7 +1337,7 @@ impl SwitcherLayout {
                 RowKind::Windows => SwitcherRow::Windows,
                 RowKind::Recent => SwitcherRow::Recent,
                 RowKind::MostUsed => SwitcherRow::MostUsed,
-                RowKind::List => SwitcherRow::Pinned,
+                RowKind::List | RowKind::Clipboard | RowKind::Workspaces => SwitcherRow::Pinned,
             };
             let policy = rules.policy(switch);
             row.enabled = policy.enabled;
@@ -1174,7 +1359,7 @@ impl SwitcherLayout {
                         h: 1,
                         content: TileContent::App(id.clone()),
                         locked: false,
-                        look: TileLook::default(),
+                        tint: None,
                     })
                 })
                 .collect();
@@ -1205,98 +1390,19 @@ fn tiles_overlap(a: &Tile, b: &Tile) -> bool {
         && u16::from(b.line) < a_bottom
 }
 
-/// The estimated width, in logical px, of a label `chars` characters long at
-/// the switcher's 11 px label size: about 6.5 px a character. Tabs and row titles
-/// size their pills from this one estimate.
-#[must_use]
-pub const fn label_width_estimate(chars: u32) -> u32 {
-    chars.saturating_mul(13) / 2
-}
-
-/// The height of a page tab, in logical px.
-pub const TAB_H: u32 = 22;
-/// The narrowest a tab is, in logical px: a tab named by its text is never
-/// narrower, and the widest a named tab is.
-const TAB_NAMED_MIN_W: u32 = 56;
-const TAB_MAX_W: u32 = 160;
-
-/// The page tabs of a canvas, laid out in one horizontally scrolling strip.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TabStrip {
-    /// One rectangle per page, left to right, in strip coordinates: `x` counts
-    /// from the strip's left edge before the scroll, and `y` is 0.
-    pub tabs: Vec<Rect>,
-    /// The part of the canvas the strip shows, in canvas px. Its right edge is
-    /// left of the Close button, so no visible tab pixel sits under it.
-    pub visible: Rect,
-    /// How far the tabs are scrolled left, in strip px.
-    pub scroll: u32,
-}
-
-/// The page-tab strip for the page `names` (the first name empty) over a body
-/// `body_w` wide, with the page `selected` shown. Each tab is as wide as its
-/// name needs, clamped to [`TAB_NAMED_MIN_W`]..[`TAB_MAX_W`] and to the strip.
-/// When the tabs do not fit, the strip scrolls: `scroll` is the least shift
-/// that brings the selected tab fully into view. Empty for fewer than two pages.
-#[must_use]
-pub fn tab_layout(names: &[String], body_w: u32, pad: u32, selected: usize) -> TabStrip {
-    let Ok(count) = u32::try_from(names.len()) else {
-        return TabStrip::default();
-    };
-    if count < 2 {
-        return TabStrip::default();
-    }
-    // About 6.5 px a character plus 20 px of padding. An empty name is shown as
-    // "Page N", so it measures as six characters; a name is measured as typed.
-    let visible = Rect {
-        x: pad,
-        y: pad,
-        w: body_w.saturating_sub(TAB_TRAILING),
-        h: TAB_H,
-    };
-    let mut x = 0;
-    let mut tabs = Vec::with_capacity(names.len());
-    for name in names {
-        let chars = if name.is_empty() {
-            6
-        } else {
-            u32::try_from(name.chars().count()).unwrap_or(u32::MAX)
-        };
-        let wanted = (label_width_estimate(chars) + 20).clamp(TAB_NAMED_MIN_W, TAB_MAX_W);
-        let w = wanted.min(visible.w);
-        tabs.push(Rect {
-            x,
-            y: 0,
-            w,
-            h: TAB_H,
-        });
-        x += w + TAB_GAP;
-    }
-    let content_w = x.saturating_sub(TAB_GAP);
-    let scroll = match tabs.get(selected) {
-        Some(tab) if content_w > visible.w => (tab.x + tab.w)
-            .saturating_sub(visible.w)
-            .min(content_w - visible.w),
-        _ => 0,
-    };
-    TabStrip {
-        tabs,
-        visible,
-        scroll,
-    }
-}
-
-/// The tab rectangles of `pages` pages at the narrowest tab width, in one line
-/// from the top padding. Empty for fewer than two pages.
-fn tab_rects(pages: usize, pad: u32) -> Vec<Rect> {
+/// The tab rectangles of `pages` pages over a body `body_w` wide: equal widths in
+/// one line at the top padding. Empty for fewer than two pages.
+fn tab_rects(body_w: u32, pages: usize, pad: u32) -> Vec<Rect> {
     let Some(count) = u32::try_from(pages).ok().filter(|count| *count > 1) else {
         return Vec::new();
     };
+    let usable = body_w.saturating_sub(TAB_TRAILING);
+    let width = (usable.saturating_sub(TAB_GAP * (count - 1)) / count).max(1);
     (0..count)
         .map(|index| Rect {
-            x: pad + index * (TAB_NAMED_MIN_W + TAB_GAP),
+            x: pad + index * (width + TAB_GAP),
             y: pad,
-            w: TAB_NAMED_MIN_W,
+            w: width,
             h: TAB_H,
         })
         .collect()

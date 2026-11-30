@@ -15,8 +15,9 @@
 
 pub mod add_device;
 pub mod flow;
-pub mod generic_input;
 pub mod main_window;
+#[cfg(target_os = "macos")]
+pub mod permission_helper;
 pub mod settings;
 pub mod switcher_designer;
 pub mod update_consent;
@@ -26,11 +27,10 @@ mod tests;
 
 use crate::ui::theme::Typography as _;
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, Global, IntoElement,
-    ParentElement as _, Pixels, Point, PlatformDisplay, Render, SharedString, Size, Styled as _,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, px,
+    App, AppContext as _, Bounds, Context, Decorations, Global, IntoElement, ParentElement as _,
+    Pixels, Point, Render, SharedString, Size, Styled as _, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, px,
 };
-use std::rc::Rc;
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use openlogi_core::brand::APP_ID;
 use tracing::warn;
@@ -114,12 +114,15 @@ pub struct WindowRegistry {
     /// it back after the user closes it while the app keeps running in the
     /// background (mouse hook + watchers).
     pub main: Option<WindowHandle<Root>>,
+    pub main_view: Option<gpui::Entity<crate::app::AppView>>,
     pub settings: Option<WindowHandle<Root>>,
     pub add_device: Option<WindowHandle<Root>>,
-    pub generic_input: Option<WindowHandle<Root>>,
     pub flow: Option<WindowHandle<Root>>,
     pub update_consent: Option<WindowHandle<Root>>,
     pub switcher_designer: Option<WindowHandle<Root>>,
+    /// The drag-and-drop panel shown over System Settings.
+    #[cfg(target_os = "macos")]
+    pub permission_helper: Option<WindowHandle<Root>>,
 }
 
 impl Global for WindowRegistry {}
@@ -195,7 +198,6 @@ pub fn retitle_open(cx: &mut App) {
             registry.switcher_designer,
             switcher_designer::window_title(),
         ),
-        (registry.generic_input, generic_input::window_title()),
     ];
     for (handle, title) in retitles {
         if let Some(handle) = handle {
@@ -211,27 +213,8 @@ pub trait AuxWindow: Render + Sized {
     fn set_appearance_obs(&mut self, sub: Subscription);
 }
 
-/// The display a new auxiliary window opens on: the one holding the frontmost
-/// OpenLogi window, else the main window's, else the primary display. A window
-/// opened from the Stage-Manager side strip or another display lands beside its
-/// parent instead of on the primary one.
-fn display_for_new_window(cx: &mut App) -> Option<Rc<dyn PlatformDisplay>> {
-    let active = cx.active_window();
-    let main = cx.default_global::<WindowRegistry>().main;
-    let display_of = |handle: AnyWindowHandle, cx: &mut App| {
-        handle
-            .update(cx, |_, window, cx| window.display(cx))
-            .ok()
-            .flatten()
-    };
-    active
-        .and_then(|handle| display_of(handle, cx))
-        .or_else(|| main.and_then(|handle| display_of(handle.into(), cx)))
-        .or_else(|| cx.primary_display())
-}
-
 /// Focus the window stored in `slot` if it's still open, otherwise open a new
-/// one and record its handle.
+/// one at `size` (also its minimum size) and record its handle.
 ///
 /// `build_view` constructs the root view inside the freshly opened window; the
 /// helper wraps it in [`Root`], installs the same OS-appearance observer the
@@ -241,6 +224,19 @@ pub fn open_or_focus<V: AuxWindow + 'static>(
     slot: impl Fn(&mut WindowRegistry) -> &mut Option<WindowHandle<Root>>,
     title: impl Into<SharedString>,
     size: Size<Pixels>,
+    build_view: impl FnOnce(&mut gpui::Window, &mut Context<V>) -> V + 'static,
+    cx: &mut App,
+) {
+    open_or_focus_with_min(slot, title, size, size, build_view, cx);
+}
+
+/// Like [`open_or_focus`], for a responsive auxiliary window whose preferred
+/// opening size is larger than its minimum floor `min_size`.
+pub fn open_or_focus_with_min<V: AuxWindow + 'static>(
+    slot: impl Fn(&mut WindowRegistry) -> &mut Option<WindowHandle<Root>>,
+    title: impl Into<SharedString>,
+    preferred: Size<Pixels>,
+    min_size: Size<Pixels>,
     build_view: impl FnOnce(&mut gpui::Window, &mut Context<V>) -> V + 'static,
     cx: &mut App,
 ) {
@@ -259,14 +255,7 @@ pub fn open_or_focus<V: AuxWindow + 'static>(
         return;
     }
 
-    // Aux windows are fixed-content dialogs authored for `size`; that makes it
-    // the floor too, the way the main window sets one in `main_window` — below
-    // it rows clip their trailing controls. Only a work area too small to hold
-    // `size` lowers it.
-    let fit = match display_for_new_window(cx) {
-        Some(display) => WindowFit::within(display.visible_bounds(), size, size),
-        None => WindowFit::on_primary_display(size, size, cx),
-    };
+    let fit = WindowFit::on_primary_display(preferred, min_size, cx);
     let options = WindowOptions {
         // Same identity as the main window (see `main_window`): a Wayland
         // app_id that doesn't match the desktop file's `StartupWMClass` leaves

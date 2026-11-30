@@ -73,11 +73,12 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         Action::MouseForward => "action-icons/circle-arrow-right.svg",
         Action::Copy => "action-icons/copy.svg",
         Action::Paste => "action-icons/clipboard-paste.svg",
+        Action::ClipboardHistory => "action-icons/scroll-text.svg",
         Action::Cut => "action-icons/scissors.svg",
         Action::Undo => "action-icons/undo-2.svg",
         Action::Redo => "action-icons/redo-2.svg",
         Action::SelectAll | Action::Workflow(_) => "action-icons/list-checks.svg",
-        Action::Find => "action-icons/search.svg",
+        Action::Find | Action::OpenSpotlight => "action-icons/search.svg",
         Action::Save => "action-icons/save.svg",
         Action::BrowserBack => "action-icons/arrow-left.svg",
         Action::BrowserForward => "action-icons/arrow-right.svg",
@@ -117,6 +118,14 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::TapKeyHoldingModifiers(_)
         | Action::TypeText(_) => "action-icons/keyboard.svg",
         Action::RunAppleScript(_) | Action::RunShellCommand(_) => "action-icons/terminal.svg",
+        Action::RunWorkspaceProfile(_)
+        | Action::CaptureWorkspace
+        | Action::SwitchVirtualWorkspace(_)
+        | Action::MoveWindowToVirtualWorkspace(_) => "action-icons/layers.svg",
+        Action::NextVirtualWorkspace => "action-icons/next-desktop.svg",
+        Action::PrevVirtualWorkspace => "action-icons/previous-desktop.svg",
+        Action::SnapWindowToZone { .. } | Action::CycleWindowSize(_) => "action-icons/grid.svg",
+        Action::MoveWindowToDisplay(_) => "action-icons/monitor.svg",
     }
 }
 

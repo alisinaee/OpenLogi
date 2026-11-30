@@ -4,7 +4,7 @@
 use crate::ui::theme::FocusRingStyle as _;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Rems, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px, rems,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::Button as BaseButton;
 use gpui_component::{
@@ -14,11 +14,12 @@ use gpui_component::{
     h_flex,
     scroll::ScrollableElement as _,
     tag::Tag,
+    tooltip::Tooltip,
     v_flex,
 };
 use openlogi_core::config::{OnboardMemory, ScrollResolution};
 use openlogi_core::device::DeviceKind;
-use openlogi_core::switcher_layout::{SwitcherLayout, SwitcherSources};
+use openlogi_core::switcher_layout::{CanvasView, SwitcherLayout, SwitcherSources, logical_px};
 use openlogi_ui::switcher_card::canvas_card;
 
 use super::widgets::{back_button, connection_summary, kind_label, sidebar_action, status_badge};
@@ -42,9 +43,9 @@ use crate::features::profiles::{
 };
 use crate::state::{AppState, BindingLayer, DeviceRecord, Load, StateEvents};
 use crate::ui::battery::BatteryIndicator;
-use crate::ui::components::{PanelCard, Toggle, toggle_row, truncated};
+use crate::ui::components::{PanelCard, Toggle, toggle_row};
 use crate::ui::theme::{
-    self, ContentWidth, Palette, SCREEN_PAD, Typography as _,
+    self, ContentWidth, DETAIL_RAIL_W, HEADER_H, Palette, SCREEN_PAD, Typography as _,
 };
 
 mod backlight;
@@ -56,7 +57,7 @@ const CAMERA_PREVIEW_W: Rems = rems(32.25);
 const CAMERA_CONTROLS_W: Rems = rems(31.25);
 const LIGHT_CONTROLS_W: Rems = rems(25.);
 const LIGHT_CONTROLS_MIN_W: Rems = rems(22.5);
-const POINTER_CARD_MIN_W: Rems = rems(20.75);
+const POINTER_CARD_MIN_W: Rems = rems(18.75);
 
 /// Compact device identity bar. Section navigation belongs to the workspace
 /// rail below; pairing belongs to the Devices screen, so neither competes with
@@ -75,7 +76,7 @@ pub(super) fn detail_header(
         .and_then(|r| r.battery.as_ref())
         .map(BatteryIndicator::inline);
     h_flex()
-        .h(theme::header_h())
+        .h(px(HEADER_H))
         .flex_shrink_0()
         .w_full()
         .px_5()
@@ -85,9 +86,12 @@ pub(super) fn detail_header(
         .border_color(pal.border)
         .child(back_button(cx))
         .child(
-            truncated(name)
+            div()
+                .min_w_0()
                 .max_w(px(220.))
-                .text_heading(),
+                .truncate()
+                .text_heading()
+                .child(name),
         )
         .child(div().flex_1())
         .children(battery)
@@ -119,6 +123,7 @@ pub(super) fn detail_content(
     app_catalog: &gpui::Entity<AppCatalogPicker>,
     tabs: &[DetailTab],
     active: DetailTab,
+    window: &Window,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
@@ -135,7 +140,7 @@ pub(super) fn detail_content(
         DetailTab::Keys => {
             keys_tab(panels.keyboard_model, profile_icons, app_catalog, cx).into_any_element()
         }
-        DetailTab::Switcher => switcher_tab(cx).into_any_element(),
+        DetailTab::Switcher => switcher_tab(window, cx).into_any_element(),
         DetailTab::Pointer => pointer_tab(
             panels.dpi_panel,
             panels.smartshift_panel,
@@ -151,7 +156,7 @@ pub(super) fn detail_content(
         DetailTab::Audio => audio_tab(panels.audio_panel).into_any_element(),
         DetailTab::Device => device_tab(panels.disable_keys_panel, cx).into_any_element(),
     };
-    let navigation = detail_navigation(tabs, active, cx);
+    let navigation = detail_navigation(tabs, active, window, cx);
     v_flex()
         .flex_1()
         .min_h_0()
@@ -182,28 +187,44 @@ pub(super) fn detail_content(
                 .items_stretch()
                 .bg(pal.page)
                 .child(navigation)
-                .child(content),
+                // Without `min_w_0` this slot grows to the widest unwrapped
+                // line of its page and pushes the page past the window edge.
+                .child(
+                    v_flex()
+                        .debug_selector(|| "detail-content-slot".into())
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(content),
+                ),
         )
 }
 
 /// Stable workspace navigation. Keeping the section names visible makes the
 /// device page scan like a settings workspace rather than a toolbar full of
-/// modes, while the selected fill supplies one strong location signal.
+/// modes, while the selected fill supplies one strong location signal. In a
+/// narrow window it keeps only the icons, named by tooltips, to leave the
+/// section its room.
 fn detail_navigation(
     tabs: &[DetailTab],
     active: DetailTab,
+    window: &Window,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
+    let rail_w = theme::detail_rail_w(window.viewport_size().width);
+    let compact = rail_w < DETAIL_RAIL_W;
     v_flex()
-        .w(theme::detail_rail_w())
+        .debug_selector(|| "detail-rail".into())
+        .w(px(rail_w))
         .h_full()
         .flex_shrink_0()
         .gap_1()
         .border_r_1()
         .border_color(pal.border)
         .bg(pal.panel)
-        .p_3()
+        .when_else(compact, Styled::p_2, Styled::p_3)
         .children(tabs.iter().copied().enumerate().map(|(index, tab)| {
             let selected = tab == active;
             BaseButton::new(("detail-navigation", index))
@@ -215,9 +236,16 @@ fn detail_navigation(
                 .w_full()
                 .flex()
                 .items_center()
-                .justify_start()
-                .gap_2p5()
-                .px_3()
+                .map(|row| {
+                    if compact {
+                        let label = tab.label();
+                        row.justify_center().tooltip(move |window, cx| {
+                            Tooltip::new(label.clone()).build(window, cx)
+                        })
+                    } else {
+                        row.justify_start().gap_2p5().px_3()
+                    }
+                })
                 .py_2()
                 .rounded(pal.control_radius)
                 .cursor_pointer()
@@ -242,7 +270,7 @@ fn detail_navigation(
                         .size_4()
                         .flex_none(),
                 )
-                .child(truncated(tab.label()).flex_1())
+                .when(!compact, |row| row.child(tab.label()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.active_tab = tab;
                     if tab == DetailTab::Pointer {
@@ -275,14 +303,10 @@ fn buttons_tab(
     app_catalog: &gpui::Entity<AppCatalogPicker>,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
-    // The Buttons tab has no scrolling `tab_body`; its root is the body region
-    // the screen matrix checks, so it carries the same tag.
     v_flex()
         .flex_1()
         .w_full()
-        .min_w_0()
         .min_h_0()
-        .debug_selector(|| "detail-tab-body".into())
         .children(button_profile_scope_bar(profile_icons, app_catalog, cx))
         .children(gshift_layer_bar(cx))
         .child(mouse_model.clone())
@@ -572,10 +596,8 @@ fn onboard_memory_control(
 }
 
 fn pointer_grid_card(card: impl IntoElement) -> impl IntoElement {
-    // At 100%, two cards plus one 16 px gap fit exactly inside the 720 px
-    // window minimum after this tab's 20 px side insets, while still leaving a
-    // usable slider: 332·2 + 16 + 20·2 = 720. In rems, the whole relationship
-    // scales together.
+    // At 100%, two cards and their 16 px gap fit beside the icon-only rail in
+    // the 720 px window minimum: 300·2 + 16 + 20·2 + 56 ≤ 720.
     div()
         .min_w(POINTER_CARD_MIN_W)
         .flex_1()
@@ -864,7 +886,8 @@ fn camera_tab(
             .child(
                 div()
                     .w(CAMERA_PREVIEW_W)
-                    .flex_shrink_0()
+                    .max_w_full()
+                    .min_w_0()
                     .child(PanelCard::new(
                         tr!("camera.camera"),
                         Icon::new(IconName::Eye),
@@ -874,7 +897,8 @@ fn camera_tab(
             .child(
                 div()
                     .w(CAMERA_CONTROLS_W)
-                    .flex_shrink_0()
+                    .max_w_full()
+                    .min_w_0()
                     .child(PanelCard::new(
                         tr!("camera.camera_controls"),
                         Icon::new(IconName::Settings),
@@ -887,67 +911,126 @@ fn camera_tab(
 /// Switcher tab: the app switcher the DPI button opens and the desktop switcher
 /// the thumb wheel's desktop presets show. These are app-wide settings, so the
 /// tab lists them on every mouse.
-fn switcher_tab(cx: &mut Context<AppView>) -> impl IntoElement {
+fn switcher_tab(window: &Window, cx: &mut Context<AppView>) -> impl IntoElement {
     let pal = theme::palette(cx);
     tab_body(
         DetailTab::Switcher,
         ContentWidth::Large,
         v_flex()
-            .gap_8()
+            .gap_4()
             .w_full()
-            .child(crate::features::mouse::desktop_switcher::desktop_switcher_panel(pal, cx))
-            .child(switcher_designer_card(cx)),
+            .min_w_0()
+            .child(switcher_designer_card(window, cx))
+            .child(PanelCard::new(
+                tr!("app.desktop_switcher_card_title"),
+                Icon::empty().path("action-icons/layers.svg"),
+                crate::features::mouse::desktop_switcher::desktop_switcher_settings(pal, cx),
+            )),
     )
 }
 
 /// The app switcher's layout lives in its own window. This card shows a
-/// thumbnail of the layout in use and opens that window.
-fn switcher_designer_card(cx: &mut Context<AppView>) -> impl IntoElement {
-    let layout = AppState::try_read(cx).map_or_else(SwitcherLayout::default, |state| {
-        let settings = state.app_settings();
-        SwitcherLayout::resolve(
-            &settings.app_switcher_layout,
-            &settings.pinned_apps,
-            &settings.app_switcher_rules,
-        )
-    });
-    let thumbnail = layout.view(&SwitcherSources::sample());
-    v_flex()
-        .w_full()
-        .gap_3()
-        .child(
-            gpui::div()
-                .text_lg()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(tr!("app_switcher.layout_title")),
-        )
-        .child(
-            gpui::div()
-                .text_sm()
-                .child(tr!("switcher_designer.card_hint")),
-        )
-        .child(canvas_card(
-            &thumbnail,
-            0.35,
-            None,
-            &crate::windows::switcher_designer::row_title,
-            &crate::windows::switcher_designer::widget_title,
-            &crate::windows::switcher_designer::widget_note,
-            &crate::windows::switcher_designer::page_title,
-        ))
-        .child(
-            Button::new("open-switcher-designer")
-                .primary()
-                .label(tr!("switcher_designer.open"))
-                .on_click(cx.listener(|_, _, _, cx| {
-                    crate::windows::switcher_designer::open(cx);
-                })),
-        )
-        .child(
-            gpui::div()
-                .text_sm()
-                .child(tr!("switcher_designer.applies_to_all")),
-        )
+/// thumbnail of the layout in use (with the user's actual appearance and page
+/// tabs), scaled to the room the card has, and opens that window.
+fn switcher_designer_card(window: &Window, cx: &mut Context<AppView>) -> impl IntoElement {
+    let pal = theme::palette(cx);
+    let (layout, page_names, appearance) = AppState::try_read(cx).map_or_else(
+        || {
+            (
+                SwitcherLayout::default(),
+                vec![String::new()],
+                openlogi_core::switcher_layout::Appearance::default(),
+            )
+        },
+        |state| {
+            let settings = state.app_settings();
+            let mut names = Vec::with_capacity(1 + settings.app_switcher_pages.len());
+            names.push(String::new());
+            names.extend(
+                settings
+                    .app_switcher_pages
+                    .iter()
+                    .map(|page| page.name.clone()),
+            );
+            (
+                SwitcherLayout::resolve(
+                    &settings.app_switcher_layout,
+                    &settings.pinned_apps,
+                    &settings.app_switcher_rules,
+                ),
+                names,
+                settings.app_switcher_appearance.clone(),
+            )
+        },
+    );
+    let mut thumbnail = layout.view_page(&SwitcherSources::sample(), &page_names, 0);
+    thumbnail.appearance = appearance;
+    let scale = switcher_thumbnail_scale(
+        &thumbnail,
+        theme::detail_content_w(window, ContentWidth::Large),
+    );
+    PanelCard::new(
+        tr!("app_switcher.layout_title"),
+        Icon::empty().path("action-icons/layout-grid.svg"),
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_4()
+            .child(
+                div()
+                    .text_caption()
+                    .text_color(pal.text_muted)
+                    .child(tr!("switcher_designer.card_hint")),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .overflow_hidden()
+                    .child(canvas_card(
+                        &thumbnail,
+                        scale,
+                        &crate::windows::switcher_designer::row_title,
+                        &crate::windows::switcher_designer::widget_title,
+                        &crate::windows::switcher_designer::widget_note,
+                        &crate::windows::switcher_designer::page_title,
+                    )),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        Button::new("open-switcher-designer")
+                            .primary()
+                            .label(tr!("switcher_designer.open"))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                crate::windows::switcher_designer::open(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_caption()
+                            .text_color(pal.text_muted)
+                            .child(tr!("switcher_designer.applies_to_all")),
+                    ),
+            ),
+    )
+}
+
+/// The largest and tallest the switcher thumbnail is drawn.
+const THUMBNAIL_MAX_SCALE: f32 = 0.6;
+const THUMBNAIL_MAX_H: f32 = 380.;
+
+/// The scale that fits `thumbnail` in a card `content_w` wide.
+fn switcher_thumbnail_scale(thumbnail: &CanvasView, content_w: f32) -> f32 {
+    let room = content_w.max(1.);
+    (room / logical_px(thumbnail.w).max(1.))
+        .min(THUMBNAIL_MAX_H / logical_px(thumbnail.h).max(1.))
+        .min(THUMBNAIL_MAX_SCALE)
 }
 
 /// Standalone-light controls in a separate panel from HID++ keyboard RGB.
@@ -1186,7 +1269,6 @@ fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoEleme
             h_flex()
                 .gap_2()
                 .pt_1()
-                .debug_selector(|| "device-configuration-actions".into())
                 .child(sidebar_action(
                     "right-panel-settings",
                     IconName::Settings,
@@ -1201,13 +1283,11 @@ fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoEleme
                 )),
         );
 
-    gpui::div()
-        .debug_selector(|| "device-configuration-card".into())
-        .child(PanelCard::new(
-            tr!("device.configuration"),
-            Icon::new(IconName::Folder),
-            content,
-        ))
+    PanelCard::new(
+        tr!("device.configuration"),
+        Icon::new(IconName::Folder),
+        content,
+    )
 }
 
 /// "Manage this device": the device-wide switch, labelled On/Off like every

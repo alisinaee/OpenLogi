@@ -21,6 +21,7 @@ pub mod app;
 pub mod binding;
 pub mod bindings;
 pub mod brand;
+pub mod clipboard;
 pub mod color;
 pub mod config;
 pub mod desktop_schema;
@@ -35,6 +36,7 @@ pub mod locale;
 pub mod logging;
 #[cfg(feature = "fs")]
 pub mod paths;
+pub mod persian;
 pub mod scroll;
 #[cfg(feature = "fs")]
 pub mod single_instance;
@@ -44,3 +46,4 @@ pub mod uinput;
 pub mod update_feed;
 #[cfg(feature = "worker")]
 pub mod worker;
+pub mod workspaces;

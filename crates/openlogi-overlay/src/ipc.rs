@@ -16,19 +16,20 @@ use std::{
 
 use openlogi_core::action_ring::DISPLAY_LIFETIME;
 use openlogi_core::binding::ActionRingSlot;
-use openlogi_ipc::client::{self, ConnectError, Observer, RedialBackoff, Stamped};
+use openlogi_ipc::client::{self, ConnectError, Observer, Stamped};
 use openlogi_ipc::{
-    ActionRingInvocation, AgentClient, BacklightObservation, ClientKind, LockKeyObservation,
-    NoticeObservation, RingObservation,
+    ActionRingInvocation, AgentClient, BacklightObservation, ClientKind, ClipboardObservation,
+    LockKeyObservation, NoticeObservation, RingObservation,
 };
 use succession::Standing;
 use tarpc::context;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
+use crate::clipboard;
 use crate::session::allegiance;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OverlayCommand {
     Hover {
         session_id: u64,
@@ -52,10 +53,14 @@ pub(crate) enum OverlayCommand {
     SwitcherPage {
         page: u8,
     },
+    /// An interactive clipboard action inside a `RowKind::Clipboard` section.
+    SwitcherClipboard(openlogi_ipc::SwitcherClipboardAction),
+    /// An interactive workspace or display-placement action from the App Switcher.
+    SwitcherWorkspace(openlogi_ipc::SwitcherWorkspaceAction),
 }
 
 impl OverlayCommand {
-    pub(crate) const fn is_terminal(self) -> bool {
+    pub(crate) const fn is_terminal(&self) -> bool {
         matches!(self, Self::Activate { .. } | Self::Cancel { .. })
     }
 }
@@ -74,6 +79,13 @@ pub(crate) struct Handle {
     /// The lock-key change the agent says should be showing, each time that
     /// changes. `None` is no indicator, which is also how one ends.
     pub(crate) lock_keys: mpsc::UnboundedReceiver<LockKeyObservation>,
+    /// The clipboard panel the agent says should be showing, each time that
+    /// changes.
+    pub(crate) clipboards: mpsc::UnboundedReceiver<ClipboardObservation>,
+    /// What the clipboard panel asks of the agent.
+    pub(crate) clipboard_requests: mpsc::UnboundedSender<clipboard::Request>,
+    /// What the agent answers it.
+    pub(crate) clipboard_replies: mpsc::UnboundedReceiver<clipboard::Reply>,
     /// Where the view reports hover, activation, and cancellation.
     pub(crate) commands: mpsc::UnboundedSender<OverlayCommand>,
 }
@@ -85,6 +97,9 @@ pub(crate) fn spawn() -> Handle {
     let (backlight_tx, backlights) = mpsc::unbounded_channel();
     let (notice_tx, notices) = mpsc::unbounded_channel();
     let (lock_key_tx, lock_keys) = mpsc::unbounded_channel();
+    let (clipboard_tx, clipboards) = mpsc::unbounded_channel();
+    let (clipboard_requests, mut request_rx) = mpsc::unbounded_channel();
+    let (reply_tx, clipboard_replies) = mpsc::unbounded_channel();
     let (commands, mut command_rx) = mpsc::unbounded_channel();
     let started = openlogi_core::worker::spawn("openlogi-overlay-ipc", move |runtime| {
         runtime.block_on(async {
@@ -101,6 +116,10 @@ pub(crate) fn spawn() -> Handle {
                 observe(connect, LOCK_KEYS, |observed| lock_key_tx
                     .send(observed)
                     .is_ok()),
+                observe(connect, CLIPBOARD, |observed| clipboard_tx
+                    .send(observed)
+                    .is_ok()),
+                serve_clipboard(&mut request_rx, &reply_tx),
                 send_commands(&mut command_rx)
             );
         });
@@ -113,6 +132,9 @@ pub(crate) fn spawn() -> Handle {
         backlights,
         notices,
         lock_keys,
+        clipboards,
+        clipboard_requests,
+        clipboard_replies,
         commands,
     }
 }
@@ -158,6 +180,106 @@ const LOCK_KEYS: Cell<LockKeyObservation> = Cell {
     what: "lock-key",
     lost: Some(no_lock_key),
 };
+
+/// The clipboard panel. It closes with its agent, which alone can answer it.
+const CLIPBOARD: Cell<ClipboardObservation> = Cell {
+    open: Observer::clipboard,
+    what: "clipboard",
+    lost: Some(no_clipboard),
+};
+
+/// The observation that closes the clipboard panel of an agent that is gone.
+const fn no_clipboard() -> ClipboardObservation {
+    ClipboardObservation {
+        generation: 0,
+        panel: None,
+        language: None,
+    }
+}
+
+/// Carry the clipboard panel's requests to the agent, in order, until the
+/// panel's side is gone. A request that fails is tried once more on a fresh
+/// connection, and then dropped: the panel closes with a lost agent.
+async fn serve_clipboard(
+    requests: &mut mpsc::UnboundedReceiver<clipboard::Request>,
+    replies: &mpsc::UnboundedSender<clipboard::Reply>,
+) {
+    let mut client = None;
+    while let Some(mut request) = requests.recv().await {
+        // Typing outruns a slow search: only the newest query matters.
+        while matches!(request, clipboard::Request::Search { .. })
+            && let Ok(next) = requests.try_recv()
+        {
+            if !matches!(next, clipboard::Request::Search { .. }) {
+                // Ask for what was typed before doing what came after it.
+                let _ = answer_clipboard(&mut client, request, replies).await;
+            }
+            request = next;
+        }
+        if answer_clipboard(&mut client, request.clone(), replies)
+            .await
+            .is_none()
+        {
+            client = None;
+            let _ = answer_clipboard(&mut client, request, replies).await;
+        }
+    }
+}
+
+async fn answer_clipboard(
+    client: &mut Option<AgentClient>,
+    request: clipboard::Request,
+    replies: &mpsc::UnboundedSender<clipboard::Reply>,
+) -> Option<()> {
+    use clipboard::{Reply, Request};
+
+    if client.is_none() {
+        *client = connect().await;
+    }
+    let client = client.as_ref()?;
+    let ctx = context::current();
+    match request {
+        Request::Search { turn, query } => {
+            let page = client
+                .clipboard_search(ctx, query, None, 0, 999)
+                .await
+                .ok()?;
+            let _ = replies.send(Reply::Page { turn, page });
+        }
+        Request::Preview(id) => {
+            if let Some(data) = client.clipboard_preview(ctx, id).await.ok()? {
+                let _ = replies.send(Reply::Preview(Box::new(data)));
+            }
+        }
+        Request::Choose { id, plain } => {
+            if let Err(error) = client.clipboard_choose(ctx, id, plain).await.ok()? {
+                warn!(%error, "clipboard item not copied");
+            }
+        }
+        Request::Paste { id, plain } => {
+            if let Err(error) = client.clipboard_paste(ctx, id, plain).await.ok()? {
+                warn!(%error, "clipboard item not pasted");
+            }
+        }
+        Request::TogglePin(id) => {
+            client.clipboard_pin(ctx, id, None).await.ok()?;
+        }
+        Request::Rename { id, title } => {
+            client.clipboard_rename(ctx, id, title).await.ok()?;
+        }
+        Request::Delete(id) => {
+            client.clipboard_delete(ctx, id).await.ok()?;
+        }
+        Request::IgnoreApp(id) => {
+            client.clipboard_ignore_app_of(ctx, id).await.ok()?;
+        }
+        Request::Clear(scope) => {
+            client.clipboard_clear(ctx, scope).await.ok()?;
+        }
+        Request::Close(origin) => client.clipboard_close(ctx, origin).await.ok()?,
+    }
+    Some(())
+}
 
 /// The observation that closes the indicator when the agent that was driving
 /// it is gone. The generation is meaningless to the window, which only reads
@@ -241,6 +363,9 @@ const GIVE_UP_AFTER: Duration = Duration::from_mins(1);
 /// How long to wait between attempts to reach an agent.
 const RETRY_PERIOD: Duration = Duration::from_secs(1);
 
+/// How long to wait after a connection is lost before opening the next.
+const RECONNECT_PAUSE: Duration = Duration::from_millis(250);
+
 /// The connection that carries one observed cell: its phase, and the state
 /// meaningful within each phase.
 ///
@@ -295,7 +420,6 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
     mut deliver: impl FnMut(T) -> bool,
 ) {
     let mut link = ObservationLink::<T>::default();
-    let mut redial = RedialBackoff::default();
     loop {
         if matches!(&link, ObservationLink::Reconnecting { .. }) {
             if let Some(client) = connect().await {
@@ -318,9 +442,8 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
         match observer.next().await {
             // The hold elapsing with nothing new, or a stale reply: still
             // alive, nothing to show.
-            Ok(None) => redial.reset(),
+            Ok(None) => {}
             Ok(Some(latest)) => {
-                redial.reset();
                 if !deliver(latest) {
                     return;
                 }
@@ -328,15 +451,14 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
             Err(error) => {
                 debug!(?error, "{} channel disconnected", cell.what);
                 link.disconnected();
-                // A broken channel on a live connection redials at once
-                // otherwise, and an agent that breaks every call would be
-                // hammered in a tight loop.
-                tokio::time::sleep(redial.next_delay()).await;
                 if let Some(lost) = cell.lost
                     && !deliver(lost())
                 {
                     return;
                 }
+                // An answer that cannot be read fails again at once, so never
+                // reconnect in a tight loop.
+                tokio::time::sleep(RECONNECT_PAUSE).await;
             }
         }
     }
@@ -350,7 +472,7 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
 /// hover when the hovered slot changes, so swallowing the new ring's first
 /// hover loses it for as long as the pointer stays where it is.
 fn coalesce_command(current: OverlayCommand, next: OverlayCommand) -> OverlayCommand {
-    match (next, current) {
+    match (&next, &current) {
         (
             OverlayCommand::Hover { session_id, .. },
             OverlayCommand::Activate {
@@ -386,6 +508,12 @@ async fn send_command(client: &AgentClient, command: OverlayCommand) -> bool {
         }
         OverlayCommand::CloseSwitcher => client.switcher_close(ctx).await.is_ok(),
         OverlayCommand::SwitcherPage { page } => client.switcher_page(ctx, page).await.is_ok(),
+        OverlayCommand::SwitcherClipboard(action) => {
+            client.switcher_clipboard_action(ctx, action).await.is_ok()
+        }
+        OverlayCommand::SwitcherWorkspace(action) => {
+            client.switcher_workspace_action(ctx, action).await.is_ok()
+        }
     }
 }
 
@@ -408,13 +536,13 @@ async fn send_commands_with<C>(
         while let Ok(next) = rx.try_recv() {
             command = coalesce_command(command, next);
         }
-        let mut deadline = command_deadline(command);
+        let mut deadline = command_deadline(&command);
         loop {
             while let Ok(next) = rx.try_recv() {
                 (command, deadline) = merge_pending(command, deadline, next);
             }
             if client.is_none() {
-                match await_command_attempt(rx, command, deadline, connect_client()).await {
+                match await_command_attempt(rx, command.clone(), deadline, connect_client()).await {
                     CommandAttempt::Completed(connected) => client = connected,
                     CommandAttempt::Superseded(next, next_deadline) => {
                         command = next;
@@ -426,7 +554,8 @@ async fn send_commands_with<C>(
                 }
             }
             let Some(active) = client.as_ref() else {
-                let Some((next, next_deadline)) = wait_for_retry(rx, command, deadline).await
+                let Some((next, next_deadline)) =
+                    wait_for_retry(rx, command.clone(), deadline).await
                 else {
                     break;
                 };
@@ -434,7 +563,14 @@ async fn send_commands_with<C>(
                 deadline = next_deadline;
                 continue;
             };
-            match await_command_attempt(rx, command, deadline, send(active, command)).await {
+            match await_command_attempt(
+                rx,
+                command.clone(),
+                deadline,
+                send(active, command.clone()),
+            )
+            .await
+            {
                 CommandAttempt::Completed(false) => client = None,
                 CommandAttempt::Superseded(next, next_deadline) => {
                     command = next;
@@ -444,7 +580,8 @@ async fn send_commands_with<C>(
                 CommandAttempt::Completed(true) | CommandAttempt::Expired => break,
                 CommandAttempt::Closed => return,
             }
-            let Some((next, next_deadline)) = wait_for_retry(rx, command, deadline).await else {
+            let Some((next, next_deadline)) = wait_for_retry(rx, command.clone(), deadline).await
+            else {
                 break;
             };
             command = next;
@@ -475,7 +612,7 @@ async fn await_command_attempt<T>(
                 let Some(next) = next else {
                     return CommandAttempt::Closed;
                 };
-                let mut pending = merge_pending(command, deadline, next);
+                let mut pending = merge_pending(command.clone(), deadline, next);
                 while let Ok(next) = rx.try_recv() {
                     pending = merge_pending(pending.0, pending.1, next);
                 }
@@ -496,7 +633,7 @@ async fn deadline_elapsed(deadline: Option<Instant>) {
     }
 }
 
-fn command_deadline(command: OverlayCommand) -> Option<Instant> {
+fn command_deadline(command: &OverlayCommand) -> Option<Instant> {
     command
         .is_terminal()
         .then(|| Instant::now() + DISPLAY_LIFETIME)
@@ -507,11 +644,11 @@ fn merge_pending(
     deadline: Option<Instant>,
     next: OverlayCommand,
 ) -> (OverlayCommand, Option<Instant>) {
-    let pending = coalesce_command(command, next);
+    let pending = coalesce_command(command.clone(), next);
     let deadline = if pending == command {
         deadline
     } else {
-        command_deadline(pending)
+        command_deadline(&pending)
     };
     (pending, deadline)
 }
