@@ -2084,6 +2084,7 @@ impl Orchestrator {
                 usage: self.app_usage.usage().clone(),
                 frontmost: self.current_app.clone(),
                 language: self.config.app_settings.language.clone(),
+                workspaces_switcher_page: self.config.app_settings.workspaces.switcher_page,
             });
     }
 

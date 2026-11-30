@@ -434,6 +434,10 @@ impl AppView {
             self.camera_preview
                 .update(cx, |preview, cx| preview.set_target(None, cx));
         }
+        if section == MainSection::Workspaces {
+            self.workspaces_view
+                .update(cx, |view, cx| view.refresh_from_agent(cx));
+        }
         if section == MainSection::Switcher && self.switcher_view.is_none() {
             self.switcher_view = Some(cx.new(|cx| SwitcherDesignerView::new(window, cx)));
         }

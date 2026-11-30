@@ -469,6 +469,63 @@ pub(super) fn page_strip(
             .disabled(names.len() >= MAX_PAGES)
             .on_click(cx.listener(|this, _, _, cx| this.add_page(cx))),
     );
+    // Live-synced built-in Overlay Pages (matching Settings -> Clipboard & Settings -> Workspaces).
+    let (clip_page_on, ws_page_on) =
+        crate::state::AppState::try_read(cx).map_or((false, true), |s| {
+            let clip = s.clipboard_settings();
+            (
+                clip.enabled && clip.switcher_page,
+                s.workspace_settings().switcher_page,
+            )
+        });
+    tabs = tabs
+        .child(div().w(px(1.0)).h(px(18.0)).mx_1().bg(pal.border))
+        .child(
+            control_button("designer-builtin-clipboard")
+                .h(px(32.0))
+                .when(clip_page_on, |b| b.primary())
+                .when(!clip_page_on, |b| b.outline())
+                .label(if clip_page_on {
+                    format!("✓ {}", tr!("nav.clipboard"))
+                } else {
+                    format!("+ {}", tr!("nav.clipboard"))
+                })
+                .tooltip("Toggle dedicated Clipboard page in Overlay (synced with Settings)")
+                .on_click(|_, _, cx| {
+                    crate::state::AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_clipboard_settings(|c| {
+                                let next = !(c.enabled && c.switcher_page);
+                                if next {
+                                    c.enabled = true;
+                                }
+                                c.switcher_page = next;
+                            })
+                            .emit(cx);
+                    });
+                }),
+        )
+        .child(
+            control_button("designer-builtin-workspaces")
+                .h(px(32.0))
+                .when(ws_page_on, |b| b.primary())
+                .when(!ws_page_on, |b| b.outline())
+                .label(if ws_page_on {
+                    format!("✓ {}", tr!("nav.workspaces"))
+                } else {
+                    format!("+ {}", tr!("nav.workspaces"))
+                })
+                .tooltip("Toggle dedicated Workspaces page in Overlay (synced with Settings)")
+                .on_click(|_, _, cx| {
+                    crate::state::AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                ws.switcher_page = !ws.switcher_page;
+                            })
+                            .emit(cx);
+                    });
+                }),
+        );
     h_flex()
         .debug_selector(|| "designer-page-strip".into())
         .w_full()

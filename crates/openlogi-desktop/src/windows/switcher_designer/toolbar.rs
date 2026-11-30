@@ -411,6 +411,74 @@ fn view_menu_content(
         .when_some(opts.clipboard_row, |col, (row_id, clip_mode, clip_rows)| {
             clipboard_view_section(col, weak, pal, row_id, clip_mode, clip_rows, cx)
         })
+        .child(overlay_builtin_pages_section(pal, cx))
+}
+
+/// Toggle switches for built-in Overlay pages (Clipboard & Workspaces), reading
+/// and writing the exact same `AppState` settings as the Settings window.
+fn overlay_builtin_pages_section(pal: theme::Palette, cx: &App) -> gpui::Div {
+    let (clip_on, ws_on) = crate::state::AppState::try_read(cx).map_or((false, true), |s| {
+        let clip = s.clipboard_settings();
+        (
+            clip.enabled && clip.switcher_page,
+            s.workspace_settings().switcher_page,
+        )
+    });
+    v_flex()
+        .gap_2()
+        .child(div().w_full().h(px(1.0)).bg(pal.border))
+        .child(
+            div()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child("Built-in Overlay Pages"),
+        )
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(div().text_body().child("Clipboard page"))
+                .child(
+                    control_button("view-builtin-clip-page")
+                        .when(clip_on, |b| b.primary())
+                        .when(!clip_on, |b| b.outline())
+                        .label(if clip_on { "On" } else { "Off" })
+                        .on_click(|_, _, cx| {
+                            crate::state::AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_clipboard_settings(|c| {
+                                        let next = !(c.enabled && c.switcher_page);
+                                        if next {
+                                            c.enabled = true;
+                                        }
+                                        c.switcher_page = next;
+                                    })
+                                    .emit(cx);
+                            });
+                        }),
+                ),
+        )
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(div().text_body().child("Workspaces page"))
+                .child(
+                    control_button("view-builtin-ws-page")
+                        .when(ws_on, |b| b.primary())
+                        .when(!ws_on, |b| b.outline())
+                        .label(if ws_on { "On" } else { "Off" })
+                        .on_click(|_, _, cx| {
+                            crate::state::AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_workspace_settings(|ws| {
+                                        ws.switcher_page = !ws.switcher_page;
+                                    })
+                                    .emit(cx);
+                            });
+                        }),
+                ),
+        )
 }
 
 /// The segmented cell-size picker at the top of the View menu.

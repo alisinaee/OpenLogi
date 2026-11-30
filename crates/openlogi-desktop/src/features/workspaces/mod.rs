@@ -130,7 +130,54 @@ impl WorkspacesView {
             active_drag: None,
         };
         view.refresh_from_agent(cx);
+        view.spawn_live_observer(cx);
         view
+    }
+
+    /// Long-poll the agent's `observe_workspaces` stream so profiles captured or
+    /// updated from the CLI, overlay, or Studio show up automatically.
+    fn spawn_live_observer(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut generation = 0_u64;
+            loop {
+                let next_gen = cx
+                    .background_spawn(async move {
+                        let rt = openlogi_core::worker::runtime().ok()?;
+                        rt.block_on(async {
+                            let client =
+                                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                    .await
+                                    .ok()?;
+                            let obs = client
+                                .observe_workspaces(tarpc::context::current(), generation)
+                                .await
+                                .ok()?;
+                            Some(obs.generation)
+                        })
+                    })
+                    .await;
+                match next_gen {
+                    Some(g) => {
+                        let changed = g != generation;
+                        generation = g;
+                        if changed {
+                            if this
+                                .update(cx, |view, cx| view.refresh_from_agent(cx))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    None => {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(2))
+                            .await;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn active_profile(&self) -> Option<&WorkspaceProfile> {
@@ -606,7 +653,7 @@ impl WorkspacesView {
         cx.notify();
     }
 
-    pub(super) fn refresh_from_agent(&self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_from_agent(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let fetched = cx
                 .background_spawn(async move {

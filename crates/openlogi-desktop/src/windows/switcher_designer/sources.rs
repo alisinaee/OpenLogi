@@ -45,8 +45,9 @@ pub(super) fn spawn_poll(
             };
             if view
                 .update(cx, |view, cx| {
-                    view.receive_sources(fetched);
-                    cx.notify();
+                    if view.receive_sources(fetched) {
+                        cx.notify();
+                    }
                 })
                 .is_err()
             {

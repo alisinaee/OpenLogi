@@ -238,7 +238,7 @@ fn restore_group() -> SettingGroup {
         )
         .item(
             SettingItem::new(
-                "Show Workspaces page in App Switcher overlay",
+                "Show Workspaces page in Overlay",
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -258,7 +258,7 @@ fn restore_group() -> SettingGroup {
                 ),
             )
             .description(
-                "Add a dedicated Workspaces tab to the App Switcher overlay for one-click restore and capture.",
+                "Add a dedicated Workspaces page to the Overlay for one-click profile restore and capture.",
             ),
         )
 }

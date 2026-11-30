@@ -250,6 +250,10 @@ pub struct SwitcherDesignerView {
     pub(super) live: bool,
     /// The installed apps, from the system's app catalogue.
     pub(super) installed: Vec<crate::windows::settings::pinned_apps::Installed>,
+    /// Pre-resolved icon file paths (avoiding per-frame `.is_file()` syscalls on render).
+    pub(super) resolved_icons: BTreeMap<String, std::path::PathBuf>,
+    /// Whether the user expanded the full installed-apps list when search is empty.
+    pub(super) show_all_installed: bool,
     pub(super) tab: SidebarTab,
     /// The drag in progress on the stage, if any.
     pub(super) gesture: Option<Gesture>,
@@ -477,6 +481,8 @@ impl SwitcherDesignerView {
             sources: sources::with_sample_readings(SwitcherSources::sample()),
             live: false,
             installed: Vec::new(),
+            resolved_icons: BTreeMap::new(),
+            show_all_installed: false,
             tab: SidebarTab::Apps,
             gesture: None,
             dragged_item: None,
@@ -515,14 +521,38 @@ impl SwitcherDesignerView {
     }
 
     /// Replace the sources with the agent's answer, or the sample when there is none.
-    pub(super) fn receive_sources(&mut self, fetched: Option<SwitcherSources>) {
-        if let Some(sources) = fetched {
-            self.sources = sources::with_sample_readings(sources);
-            self.live = true;
-        } else {
-            self.sources = sources::with_sample_readings(SwitcherSources::sample());
-            self.live = false;
+    /// Returns `true` only when the sources or live state actually changed, avoiding
+    /// unnecessary full-sidebar repaints every 2s while idle.
+    pub(super) fn receive_sources(&mut self, fetched: Option<SwitcherSources>) -> bool {
+        let (next_sources, next_live) = match fetched {
+            Some(sources) => (sources::with_sample_readings(sources), true),
+            None => (
+                sources::with_sample_readings(SwitcherSources::sample()),
+                false,
+            ),
+        };
+        if self.live == next_live && self.sources == next_sources {
+            return false;
         }
+        // Only recompute icon file paths when the icon map changed.
+        if self.sources.icons != next_sources.icons {
+            self.resolved_icons = next_sources
+                .icons
+                .iter()
+                .map(|(id, path)| {
+                    let color_path = std::path::Path::new(path).with_extension("color.png");
+                    let chosen = if color_path.is_file() {
+                        color_path
+                    } else {
+                        std::path::PathBuf::from(path)
+                    };
+                    (id.clone(), chosen)
+                })
+                .collect();
+        }
+        self.sources = next_sources;
+        self.live = next_live;
+        true
     }
 
     /// The committed appearance, owned by the model's shared history.

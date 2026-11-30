@@ -47,6 +47,8 @@ pub struct SwitcherInputs {
     pub frontmost: Option<String>,
     /// The UI locale the switcher's text is shown in.
     pub language: Option<String>,
+    /// Whether the dedicated Workspaces page is shown in the overlay.
+    pub workspaces_switcher_page: bool,
 }
 
 /// The host of the app switcher: builds the canvas a switcher opens with, and
@@ -567,30 +569,37 @@ impl SwitcherPort for ObservableSwitcher {
         let clipboard_page = self
             .has_clipboard_page()
             .then(|| self.observable.clipboard().pinned_count());
-        let workspaces_page = true;
-        let (layouts, names, page, appearance) = self.observable.read_switcher(|inputs| {
-            let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
-                .chain(inputs.pages.iter().map(|page| {
-                    let mut layout = page.layout.clone();
-                    layout.adopt_shared(&inputs.layout);
-                    layout
-                }))
-                .collect();
-            let mut names: Vec<String> = std::iter::once(String::new())
-                .chain(inputs.pages.iter().map(|page| page.name.clone()))
-                .collect();
-            let mut layouts = layouts;
-            if let Some(pinned) = clipboard_page {
-                layouts.push(SwitcherLayout::clipboard_page(&inputs.layout, pinned));
-                names.push(String::new());
-            }
-            if workspaces_page {
-                layouts.push(SwitcherLayout::workspaces_page(&inputs.layout));
-                names.push("Workspaces".to_owned());
-            }
-            let page = usize::from(page).min(layouts.len() - 1);
-            (layouts, names, page, inputs.appearance.clone())
-        });
+        let (layouts, names, page, appearance, workspaces_page) =
+            self.observable.read_switcher(|inputs| {
+                let workspaces_page = inputs.workspaces_switcher_page;
+                let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
+                    .chain(inputs.pages.iter().map(|page| {
+                        let mut layout = page.layout.clone();
+                        layout.adopt_shared(&inputs.layout);
+                        layout
+                    }))
+                    .collect();
+                let mut names: Vec<String> = std::iter::once(String::new())
+                    .chain(inputs.pages.iter().map(|page| page.name.clone()))
+                    .collect();
+                let mut layouts = layouts;
+                if let Some(pinned) = clipboard_page {
+                    layouts.push(SwitcherLayout::clipboard_page(&inputs.layout, pinned));
+                    names.push(String::new());
+                }
+                if workspaces_page {
+                    layouts.push(SwitcherLayout::workspaces_page(&inputs.layout));
+                    names.push("Workspaces".to_owned());
+                }
+                let page = usize::from(page).min(layouts.len() - 1);
+                (
+                    layouts,
+                    names,
+                    page,
+                    inputs.appearance.clone(),
+                    workspaces_page,
+                )
+            });
         let on_show = self
             .observable
             .shown_canvas()

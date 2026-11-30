@@ -747,11 +747,33 @@ fn apps_body(
                 ),
         );
     }
+    const IDLE_INSTALLED_CAP: usize = 30;
+    let placed_ids: BTreeSet<&str> = view
+        .draft()
+        .rows
+        .iter()
+        .filter(|row| row.kind == RowKind::List)
+        .flat_map(|row| row.tiles.iter())
+        .filter_map(|tile| match &tile.content {
+            TileContent::App(id) => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
     if !running.is_empty() {
         let count = running.len();
         let rows = running
             .into_iter()
-            .map(|(id, name)| app_row(view, pal, "running", &id, name, cx))
+            .map(|(id, name)| {
+                app_row(
+                    view,
+                    pal,
+                    "running",
+                    &id,
+                    name,
+                    placed_ids.contains(id.as_str()),
+                    cx,
+                )
+            })
             .collect();
         body = body.child(section(
             pal,
@@ -761,15 +783,44 @@ fn apps_body(
         ));
     }
     if !installed.is_empty() {
-        let count = installed.len();
-        let rows = installed
+        let total = installed.len();
+        let searching = !query.trim().is_empty();
+        let limit = if searching || view.show_all_installed {
+            total
+        } else {
+            IDLE_INSTALLED_CAP.min(total)
+        };
+        let mut rows: Vec<AnyElement> = installed
             .into_iter()
-            .map(|(id, name)| app_row(view, pal, "installed", &id, name, cx))
+            .take(limit)
+            .map(|(id, name)| {
+                let is_placed = placed_ids.contains(id.as_str());
+                app_row(view, pal, "installed", &id, name, is_placed, cx)
+            })
             .collect();
+        if !searching && total > IDLE_INSTALLED_CAP {
+            let expanded = view.show_all_installed;
+            let remaining = total - IDLE_INSTALLED_CAP;
+            rows.push(
+                control_button("installed-toggle-all")
+                    .w_full()
+                    .ghost()
+                    .label(if expanded {
+                        "Show fewer apps".to_owned()
+                    } else {
+                        format!("Show all {total} apps (+{remaining} more)")
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_all_installed = !this.show_all_installed;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
         body = body.child(section(
             pal,
             tr!("switcher_designer.installed").to_string(),
-            Some(count),
+            Some(total),
             rows,
         ));
     }
@@ -793,23 +844,15 @@ pub(super) fn app_matches(query: &str, id: &str, name: &str) -> bool {
     query.is_empty() || name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query)
 }
 
-/// A 20 px app icon (preferring the full-colour `.color.png` companion) or
-/// deterministic tinted letter monogram matching the overlay card.
+/// A 20 px app icon (from the pre-resolved cache) or deterministic tinted
+/// letter monogram matching the overlay card — zero disk I/O during render.
 fn app_icon_thumb(view: &SwitcherDesignerView, _pal: Palette, id: &str, name: &str) -> AnyElement {
-    match view.sources.icons.get(id).cloned() {
-        Some(path) => {
-            let color_path = std::path::Path::new(&path).with_extension("color.png");
-            let chosen = if color_path.is_file() {
-                color_path
-            } else {
-                std::path::PathBuf::from(path)
-            };
-            img(chosen)
-                .w(px(20.0))
-                .h(px(20.0))
-                .flex_none()
-                .into_any_element()
-        }
+    match view.resolved_icons.get(id).cloned() {
+        Some(chosen) => img(chosen)
+            .w(px(20.0))
+            .h(px(20.0))
+            .flex_none()
+            .into_any_element(),
         None => div()
             .w(px(20.0))
             .h(px(20.0))
@@ -839,16 +882,10 @@ fn app_row(
     scope: &'static str,
     id: &str,
     name: String,
+    placed: bool,
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
     let face = app_icon_thumb(view, pal, id, &name);
-    let placed = view.draft().rows.iter().any(|row| {
-        row.kind == RowKind::List
-            && row
-                .tiles
-                .iter()
-                .any(|tile| tile.content == TileContent::App(id.to_owned()))
-    });
     let item_id = id.to_owned();
     let item_name = name.clone();
     h_flex()

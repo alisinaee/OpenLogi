@@ -1562,5 +1562,5 @@ cleared_count = "Cleared %{count} items"
 [nav]
 devices = "Devices"
 workspaces = "Workspaces"
-switcher = "Switcher"
+switcher = "Επικάλυψη"
 clipboard = "Clipboard"
