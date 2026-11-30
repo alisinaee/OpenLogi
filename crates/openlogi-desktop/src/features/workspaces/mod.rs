@@ -148,10 +148,11 @@ impl WorkspacesView {
                                 openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
                                     .await
                                     .ok()?;
-                            let obs = client
-                                .observe_workspaces(tarpc::context::current(), generation)
-                                .await
-                                .ok()?;
+                            let mut ctx = tarpc::context::current();
+                            ctx.deadline = std::time::Instant::now()
+                                + openlogi_ipc::OBSERVE_HOLD
+                                + std::time::Duration::from_secs(5);
+                            let obs = client.observe_workspaces(ctx, generation).await.ok()?;
                             Some(obs.generation)
                         })
                     })
