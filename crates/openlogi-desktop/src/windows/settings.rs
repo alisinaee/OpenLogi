@@ -84,6 +84,9 @@ pub enum SettingsPage {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Permissions,
     About,
+    /// The native Workspaces settings, registered after About (and after
+    /// Diagnostics on macOS).
+    Workspaces,
 }
 
 impl SettingsPage {
@@ -101,6 +104,15 @@ impl SettingsPage {
                     8
                 } else {
                     7
+                }
+            }
+            Self::Workspaces => {
+                let about = Self::About.index();
+                // Diagnostics sits between About and Workspaces on macOS only.
+                if cfg!(target_os = "macos") {
+                    about + 2
+                } else {
+                    about + 1
                 }
             }
         }

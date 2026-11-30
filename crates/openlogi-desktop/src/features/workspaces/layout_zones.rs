@@ -14,6 +14,9 @@ pub(super) const MAX_GRID_DIM: u16 = 6;
 /// Area tolerance for the exact-rectangle test on normalized coordinates.
 const AREA_EPS: f64 = 1e-6;
 
+/// Tolerance for matching a zone edge to a grid line.
+const GRID_EPS: f64 = 1e-4;
+
 /// Why a set of zones cannot be merged into one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MergeError {
@@ -27,6 +30,54 @@ pub(super) enum MergeError {
 pub(super) fn step_grid_dim(current: u16, delta: i16) -> u16 {
     let next = i32::from(current) + i32::from(delta);
     u16::try_from(next.clamp(1, i32::from(MAX_GRID_DIM))).unwrap_or(1)
+}
+
+/// The `(rows, cols)` of `layout` when it is an even grid — every zone the
+/// same `1/cols` x `1/rows` cell and one zone per cell — else `None` (a
+/// merged, split or uneven preset layout has no grid size to show).
+pub(super) fn grid_dims(layout: &ZoneLayout) -> Option<(u16, u16)> {
+    let first = layout.zones.first()?;
+    if first.rect.width <= 0.0 || first.rect.height <= 0.0 {
+        return None;
+    }
+    let cols = (1.0 / first.rect.width).round();
+    let rows = (1.0 / first.rect.height).round();
+    if !(1.0..=f64::from(MAX_GRID_DIM)).contains(&cols)
+        || !(1.0..=f64::from(MAX_GRID_DIM)).contains(&rows)
+    {
+        return None;
+    }
+    let (cell_w, cell_h) = (1.0 / cols, 1.0 / rows);
+    let on_cell = |z: &Zone| {
+        (z.rect.width - cell_w).abs() < GRID_EPS
+            && (z.rect.height - cell_h).abs() < GRID_EPS
+            && ((z.rect.x / cell_w) - (z.rect.x / cell_w).round()).abs() < GRID_EPS
+            && ((z.rect.y / cell_h) - (z.rect.y / cell_h).round()).abs() < GRID_EPS
+    };
+    let mut cells: Vec<(i64, i64)> = Vec::with_capacity(layout.zones.len());
+    for zone in &layout.zones {
+        if !on_cell(zone) {
+            return None;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "cell indices are rounded and bounded by MAX_GRID_DIM"
+        )]
+        cells.push((
+            (zone.rect.y / cell_h).round() as i64,
+            (zone.rect.x / cell_w).round() as i64,
+        ));
+    }
+    cells.sort_unstable();
+    cells.dedup();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "both values were range-checked against MAX_GRID_DIM above"
+    )]
+    let (rows, cols) = (rows as u16, cols as u16);
+    (cells.len() == usize::from(rows) * usize::from(cols) && layout.zones.len() == cells.len())
+        .then_some((rows, cols))
 }
 
 /// An even `rows` x `cols` grid of zones in row-major order, both dimensions
@@ -277,5 +328,33 @@ mod tests {
         assert_eq!(zone_name(&zone), "Zone 2");
         zone.label = Some("Editor".into());
         assert_eq!(zone_name(&zone), "Editor");
+    }
+
+    #[test]
+    fn grid_dims_reads_back_every_even_grid() {
+        for rows in 1..=MAX_GRID_DIM {
+            for cols in 1..=MAX_GRID_DIM {
+                assert_eq!(grid_dims(&grid_layout(rows, cols, 8.0)), Some((rows, cols)));
+            }
+        }
+    }
+
+    #[test]
+    fn grid_dims_follows_the_quarters_preset() {
+        use openlogi_workspaces_core::layout::LayoutPreset;
+        let quarters = ZoneLayout::from_preset(Uuid::nil(), LayoutPreset::Quarters, "Q", None, 8.0);
+        assert_eq!(grid_dims(&quarters), Some((2, 2)));
+    }
+
+    #[test]
+    fn grid_dims_is_none_for_merged_or_uneven_layouts() {
+        use openlogi_workspaces_core::layout::LayoutPreset;
+        let mut merged = grid_layout(2, 2, 0.0);
+        let ids = ids_of(&merged);
+        merge_zones(&mut merged, &[ids[0], ids[1]]).expect("adjacent pair merges");
+        assert_eq!(grid_dims(&merged), None);
+        let two_thirds =
+            ZoneLayout::from_preset(Uuid::nil(), LayoutPreset::TwoThirdsLeft, "2/3", None, 0.0);
+        assert_eq!(grid_dims(&two_thirds), None);
     }
 }

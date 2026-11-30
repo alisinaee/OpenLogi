@@ -309,8 +309,6 @@ pub struct WorkspacesView {
     pub(super) selected_zone_id: Option<Uuid>,
     /// Every zone selected in the Layout Editor, in click order (shift-click adds).
     pub(super) zone_selection: Vec<Uuid>,
-    /// Row and column counts of the Layout Editor's grid steppers.
-    pub(super) layout_grid: (u16, u16),
     /// Set by the Studio onboarding card's dismiss button, for this session only.
     pub(super) onboarding_dismissed: bool,
     pub(super) active_drag: Option<ActiveTileDrag>,
@@ -428,7 +426,6 @@ impl WorkspacesView {
             active_layout,
             selected_zone_id,
             zone_selection: selected_zone_id.into_iter().collect(),
-            layout_grid: (1, 2),
             onboarding_dismissed: false,
             active_drag: None,
             installed_apps: None,
@@ -521,16 +518,28 @@ impl WorkspacesView {
         self.show_problems_popover = false;
     }
 
-    /// Escape: close the capture dialog (named or selective) and any popover.
     /// Move keyboard focus into the Studio so its shortcuts fire without a click first.
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
         self.focus_handle.focus(window, cx);
     }
 
+    /// Escape: close the capture dialog (named or selective), the preview and
+    /// any popover; with none of them open, clear the selected window instead.
     fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
-        self.capture_modal = None;
-        self.preview_plan = None;
-        self.close_popovers();
+        let overlay_open = self.capture_modal.is_some()
+            || self.preview_plan.is_some()
+            || self.show_monitor_menu
+            || self.show_canvas_menu
+            || self.show_add_app_menu
+            || self.show_new_profile_menu
+            || self.show_problems_popover;
+        if overlay_open {
+            self.capture_modal = None;
+            self.preview_plan = None;
+            self.close_popovers();
+        } else {
+            self.selected_window_id = None;
+        }
         cx.notify();
     }
 

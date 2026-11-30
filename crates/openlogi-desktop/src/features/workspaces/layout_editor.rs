@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use super::WorkspacesView;
 use super::layout_zones::{
-    MergeError, app_key, grid_layout, merge_bounds, merge_zones, reindex, step_grid_dim, zone_name,
+    MergeError, app_key, grid_dims, grid_layout, merge_bounds, merge_zones, reindex, step_grid_dim,
+    zone_name,
 };
 use crate::ui::theme::{Palette, Typography as _};
 
@@ -65,12 +66,12 @@ fn click_zone(view: &mut WorkspacesView, zid: Uuid, additive: bool) {
 
 /// Regenerate the active layout as an even grid after a stepper change.
 fn step_grid(view: &mut WorkspacesView, axis: GridAxis, delta: i16) {
-    let (rows, cols) = view.layout_grid;
-    view.layout_grid = match axis {
+    // A non-grid layout (merged zones, an uneven preset) restarts from one cell.
+    let (rows, cols) = grid_dims(&view.active_layout).unwrap_or((1, 1));
+    let (rows, cols) = match axis {
         GridAxis::Rows => (step_grid_dim(rows, delta), cols),
         GridAxis::Columns => (rows, step_grid_dim(cols, delta)),
     };
-    let (rows, cols) = view.layout_grid;
     view.active_layout = grid_layout(rows, cols, view.active_layout.gap);
     let first = view.active_layout.zones.first().map(|z| z.id);
     set_selection(view, first.into_iter().collect());
@@ -235,7 +236,7 @@ fn zone_map(
 fn grid_stepper(
     pal: &Palette,
     axis: GridAxis,
-    value: u16,
+    value: Option<u16>,
     label: SharedString,
     ids: (&'static str, &'static str),
     cx: &mut Context<WorkspacesView>,
@@ -254,7 +255,12 @@ fn grid_stepper(
                     cx.notify();
                 })),
         )
-        .child(div().min_w(px(16.0)).text_center().child(value.to_string()))
+        .child(
+            div()
+                .min_w(px(16.0))
+                .text_center()
+                .child(value.map_or_else(|| "–".to_owned(), |v| v.to_string())),
+        )
         .child(
             Button::new(ids.1)
                 .outline()
@@ -437,7 +443,7 @@ pub(super) fn render_layout_editor(
 ) -> impl IntoElement {
     let map_w = (canvas_w - 64.0).clamp(380.0, 780.0);
     let map_h = (canvas_h - 250.0).clamp(200.0, 480.0);
-    let (rows, cols) = view.layout_grid;
+    let dims = grid_dims(&view.active_layout);
 
     let grid_bar = h_flex()
         .gap_3()
@@ -445,7 +451,7 @@ pub(super) fn render_layout_editor(
         .child(grid_stepper(
             pal,
             GridAxis::Rows,
-            rows,
+            dims.map(|(rows, _)| rows),
             tr!("workspaces.layout.rows"),
             ("grid-rows-dec", "grid-rows-inc"),
             cx,
@@ -453,7 +459,7 @@ pub(super) fn render_layout_editor(
         .child(grid_stepper(
             pal,
             GridAxis::Columns,
-            cols,
+            dims.map(|(_, cols)| cols),
             tr!("workspaces.layout.columns"),
             ("grid-cols-dec", "grid-cols-inc"),
             cx,

@@ -296,7 +296,12 @@ pub(super) fn render_toolbar(
                 .ghost()
                 .small()
                 .icon(IconName::Settings)
-                .on_click(|_, _, cx| crate::windows::settings::open(cx)),
+                .on_click(|_, _, cx| {
+                    crate::windows::settings::open_at(
+                        crate::windows::settings::SettingsPage::Workspaces,
+                        cx,
+                    );
+                }),
         )
         .when(view.show_problems_popover && !problems.is_empty(), |r| {
             let mut pop = v_flex()
