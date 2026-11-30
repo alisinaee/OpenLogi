@@ -12,10 +12,10 @@ pub mod mission_control;
 pub mod skylight;
 pub mod stage_manager;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use openlogi_workspaces_core::model::{
-    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect,
+    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect, SpaceKind,
 };
 use openlogi_workspaces_core::restore::LiveWindow;
 use openlogi_workspaces_core::wire::SkyLightHealth;
@@ -64,6 +64,11 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
             );
         }
         let displays = displays::live_displays().unwrap_or_default();
+        // AX cannot read `AXFullScreen` for a window parked on a full-screen Space
+        // that is not showing, so the Space's own kind is the second witness.
+        let full_screen_spaces = skylight::read_display_spaces()
+            .map(|spaces| full_screen_space_ids(&spaces))
+            .unwrap_or_default();
 
         // Group catalog windows by PID so each app is scanned once via AX.
         let mut by_pid: BTreeMap<i32, Vec<&CatalogWindow>> = BTreeMap::new();
@@ -118,6 +123,8 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                 }
 
                 let display_uuid = Some(displays::display_uuid_for_frame(&displays, frame));
+                let is_full_screen = ax_info.is_some_and(|i| i.is_full_screen)
+                    || on_full_screen_space(&space_ids, &full_screen_spaces);
                 let title = ax_info.map(|i| i.title.clone()).filter(|t| !t.is_empty());
                 out.push(LiveWindow {
                     window_id: cw.window_id,
@@ -130,7 +137,7 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                     space_ids,
                     display_uuid,
                     is_minimized,
-                    is_full_screen: ax_info.is_some_and(|i| i.is_full_screen),
+                    is_full_screen,
                 });
                 idx_in_app += 1;
             }
@@ -210,4 +217,58 @@ fn is_excluded_system_app(app: &AppRef) -> bool {
                     | "dev.windowsmanager.windowsmanager"
             )
     })
+}
+
+/// IDs of every full-screen (or Split View) Space across all displays.
+fn full_screen_space_ids(spaces: &[DisplaySpaces]) -> HashSet<u64> {
+    spaces
+        .iter()
+        .flat_map(|display| display.spaces.iter())
+        .filter(|space| space.kind == SpaceKind::Fullscreen)
+        .map(|space| space.id)
+        .collect()
+}
+
+/// Whether a window lives on one of the full-screen Spaces.
+fn on_full_screen_space(window_spaces: &[u64], full_screen_spaces: &HashSet<u64>) -> bool {
+    window_spaces
+        .iter()
+        .any(|id| full_screen_spaces.contains(id))
+}
+
+#[cfg(test)]
+mod full_screen_tests {
+    use openlogi_workspaces_core::model::{DisplaySpaces, SpaceInfo, SpaceKind};
+
+    use super::{full_screen_space_ids, on_full_screen_space};
+
+    fn space(id: u64, kind: SpaceKind) -> SpaceInfo {
+        SpaceInfo {
+            id,
+            uuid: String::new(),
+            kind,
+            index: 0,
+            is_current: false,
+            full_screen_owner_pid: None,
+            full_screen_window_ids: Vec::new(),
+            owner_app_names: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_window_on_a_full_screen_space_counts_as_full_screen() {
+        let spaces = [DisplaySpaces {
+            display_identifier: "D1".into(),
+            display_name: None,
+            current_space_id: 9,
+            spaces: vec![
+                space(9, SpaceKind::Desktop),
+                space(46, SpaceKind::Fullscreen),
+            ],
+        }];
+        let full = full_screen_space_ids(&spaces);
+        assert!(on_full_screen_space(&[46], &full));
+        assert!(!on_full_screen_space(&[9], &full));
+        assert!(!on_full_screen_space(&[], &full));
+    }
 }
