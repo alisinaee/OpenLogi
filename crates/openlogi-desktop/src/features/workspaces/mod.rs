@@ -7,7 +7,10 @@
 mod canvas;
 mod capture_modal;
 mod inspector;
+mod installed_apps;
+mod launch_order;
 mod layout_editor;
+mod preview_modal;
 mod sidebar;
 mod toolbar;
 
@@ -192,6 +195,10 @@ pub struct WorkspacesView {
     pub(super) active_layout: ZoneLayout,
     pub(super) selected_zone_id: Option<Uuid>,
     pub(super) active_drag: Option<ActiveTileDrag>,
+    /// `None` until the first Add App popover open starts the background scan.
+    installed_apps: Option<Vec<installed_apps::InstalledApp>>,
+    pub(super) add_app_search: Entity<InputState>,
+    _add_app_search_sub: Subscription,
     focus_handle: FocusHandle,
 }
 
@@ -240,6 +247,13 @@ impl WorkspacesView {
                 }
             });
 
+        let add_app_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search apps"));
+        let add_app_search_sub = cx.subscribe(&add_app_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+
         let focus_handle = cx.focus_handle();
         let view = Self {
             mode: StudioMode::View,
@@ -286,6 +300,9 @@ impl WorkspacesView {
             active_layout,
             selected_zone_id,
             active_drag: None,
+            installed_apps: None,
+            add_app_search,
+            _add_app_search_sub: add_app_search_sub,
             focus_handle,
         };
         view.refresh_from_agent(cx);
@@ -381,6 +398,7 @@ impl WorkspacesView {
 
     fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
         self.capture_modal = None;
+        self.preview_plan = None;
         self.close_popovers();
         cx.notify();
     }
@@ -945,10 +963,13 @@ impl WorkspacesView {
         );
     }
 
+    /// Add a window for `app_name` to the draft on the active monitor and Space.
+    /// `path` is the `.app` bundle fallback used when launching without a bundle ID.
     pub(super) fn add_planned_window(
         &mut self,
         app_name: String,
         bundle_id: Option<String>,
+        path: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.close_popovers();
@@ -992,7 +1013,7 @@ impl WorkspacesView {
                     app: AppRef {
                         bundle_id,
                         name: app_name,
-                        path: None,
+                        path,
                     },
                     title: None,
                     title_match: TitleMatch::Any,
@@ -1900,12 +1921,15 @@ impl WorkspacesView {
                     })
                 })
                 .await;
-            if let Some(plan) = plan {
-                let _ = this.update(cx, |view, cx| {
+            let _ = this.update(cx, |view, cx| {
+                if let Some(plan) = plan {
                     view.preview_plan = Some(plan);
-                    cx.notify();
-                });
-            }
+                } else {
+                    view.status_banner =
+                        Some("Preview failed: could not plan the restore.".to_owned());
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -2514,6 +2538,9 @@ impl Render for WorkspacesView {
             )
             .when_some(self.capture_modal.as_ref(), |root, modal| {
                 root.child(capture_modal::render_capture_modal(self, modal, &pal, cx))
+            })
+            .when_some(self.preview_plan.as_ref(), |root, plan| {
+                root.child(preview_modal::render_preview_modal(self, plan, &pal, cx))
             })
     }
 }

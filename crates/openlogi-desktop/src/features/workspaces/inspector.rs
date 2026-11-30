@@ -16,7 +16,7 @@ use openlogi_workspaces_core::model::SpacePlacement;
 use openlogi_workspaces_core::profile::{OtherAppsPolicy, TitleMatch};
 use openlogi_workspaces_core::studio_map::validate_profile_draft;
 
-use super::{InspectorTab, StudioMode, WorkspacesView};
+use super::{InspectorTab, StudioMode, WorkspacesView, launch_order};
 use crate::ui::theme::{Palette, Typography as _};
 
 pub(super) fn render_inspector(
@@ -615,13 +615,19 @@ fn render_apps_tab(
                             .xsmall()
                             .label("+ Add")
                             .on_click(cx.listener(move |v, _, _, cx| {
-                                v.add_planned_window(name_for_btn.clone(), bundle_id.clone(), cx);
+                                v.add_planned_window(
+                                    name_for_btn.clone(),
+                                    bundle_id.clone(),
+                                    None,
+                                    cx,
+                                );
                             })),
                     ),
             );
         }
     }
-    col.into_any_element()
+    col.child(launch_order::render_launch_order(view, pal, cx))
+        .into_any_element()
 }
 
 #[expect(

@@ -242,7 +242,7 @@ pub(super) fn render_toolbar(
                     Button::new("studio-preview")
                         .outline()
                         .small()
-                        .label("Preview")
+                        .label("Preview…")
                         .on_click(cx.listener(|v, _, _, cx| v.preview_selected(cx))),
                 )
                 .child(

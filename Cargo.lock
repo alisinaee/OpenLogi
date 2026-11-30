@@ -6049,6 +6049,7 @@ dependencies = [
  "openlogi-permissions",
  "openlogi-ui",
  "openlogi-workspaces-core",
+ "plist",
  "rust-i18n",
  "serde",
  "serde_json",

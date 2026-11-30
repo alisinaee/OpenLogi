@@ -19,15 +19,17 @@ use gpui::{
 use gpui_component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    input::Input,
+    v_flex,
 };
 use openlogi_workspaces_core::layout::LayoutPreset;
 use openlogi_workspaces_core::model::{DisplayIdentity, Rect, SpacePlacement};
 use openlogi_workspaces_core::profile::{SavedSpaceKind, WindowSnapshot, WorkspaceProfile};
-use openlogi_workspaces_core::restore::RestorePlan;
 use openlogi_workspaces_core::wire::{WindowCompareStatus, WorkspaceCompareReport};
 use uuid::Uuid;
 
+use super::installed_apps::InstalledApp;
 use super::{SpaceSelection, StudioMode, TileDragKind, WorkspacesView};
 use crate::ui::theme::{Palette, Typography as _};
 
@@ -64,10 +66,6 @@ pub(super) fn render_canvas(
     canvas_h: f64,
     cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
-    if let Some(plan) = view.preview_plan.as_ref() {
-        return render_preview_plan(plan, pal, cx).into_any_element();
-    }
-
     let Some(profile) = view.active_profile() else {
         return render_empty_canvas(pal, cx).into_any_element();
     };
@@ -908,12 +906,7 @@ fn render_floating_edit_pill(
         // Add app button (+)
         .child(
             tool_btn("ws-pill-add", "+".to_owned(), view.show_add_app_menu, false).on_click(
-                cx.listener(|v, _, _, cx| {
-                    let next = !v.show_add_app_menu;
-                    v.close_popovers();
-                    v.show_add_app_menu = next;
-                    cx.notify();
-                }),
+                cx.listener(|v, _, _, cx| v.toggle_add_app_menu(cx)),
             ),
         );
 
@@ -1027,8 +1020,8 @@ fn render_floating_edit_pill(
             }
             let mut pop = v_flex()
                 .id("ws-add-app-pop")
-                .w(px(240.0))
-                .max_h(px(280.0))
+                .w(px(260.0))
+                .max_h(px(420.0))
                 .overflow_y_scroll()
                 .p_1p5()
                 .gap_0p5()
@@ -1043,7 +1036,14 @@ fn render_floating_edit_pill(
                         .text_size(px(10.5))
                         .text_color(pal.text_muted)
                         .child(format!("Add Window to {active_mon_name}")),
+                )
+                .child(
+                    div()
+                        .px_1()
+                        .pb_1()
+                        .child(Input::new(&view.add_app_search).small()),
                 );
+            let query = view.add_app_search.read(cx).value().trim().to_lowercase();
             if running.is_empty() {
                 pop = pop.child(
                     div()
@@ -1071,7 +1071,7 @@ fn render_floating_edit_pill(
                             .cursor_pointer()
                             .hover(|el| el.bg(rgba(0x5c6b_f044)))
                             .on_click(cx.listener(move |v, _, _, cx| {
-                                v.add_planned_window(name_click.clone(), bundle_id.clone(), cx);
+                                v.add_planned_window(name_click.clone(), bundle_id.clone(), None, cx);
                             }))
                             .when_some(icon, |r, p| {
                                 r.child(img(p).w(px(16.0)).h(px(16.0)).rounded(px(3.0)))
@@ -1086,10 +1086,103 @@ fn render_floating_edit_pill(
                     );
                 }
             }
+            pop = pop.child(
+                div()
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .text_size(px(10.5))
+                    .text_color(pal.text_muted)
+                    .child("Installed"),
+            );
+            match view.installed_apps.as_ref() {
+                None => {
+                    pop = pop.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_caption()
+                            .text_color(pal.text_muted)
+                            .child("Scanning applications…"),
+                    );
+                }
+                Some(apps) => {
+                    let matches: Vec<&InstalledApp> = apps
+                        .iter()
+                        .filter(|app| query.is_empty() || app.name.to_lowercase().contains(&query))
+                        .collect();
+                    if matches.is_empty() {
+                        pop = pop.child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .text_caption()
+                                .text_color(pal.text_muted)
+                                .child("No installed apps match."),
+                        );
+                    }
+                    for (ii, app) in matches.iter().take(INSTALLED_LIST_LIMIT).enumerate() {
+                        let name = app.name.clone();
+                        let path = app.path.to_string_lossy().into_owned();
+                        let bundle_id = app.bundle_id.clone();
+                        pop = pop.child(
+                            h_flex()
+                                .id(("ws-installed-add", ii))
+                                .w_full()
+                                .px_2()
+                                .py_1()
+                                .rounded(px(6.0))
+                                .cursor_pointer()
+                                .hover(|el| el.bg(rgba(0x5c6b_f044)))
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.add_planned_window(
+                                        name.clone(),
+                                        bundle_id.clone(),
+                                        Some(path.clone()),
+                                        cx,
+                                    );
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(pal.text_primary)
+                                        .truncate()
+                                        .child(app.name.clone()),
+                                ),
+                        );
+                    }
+                    if matches.len() > INSTALLED_LIST_LIMIT {
+                        pop = pop.child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .text_caption()
+                                .text_color(pal.text_muted)
+                                .child(format!(
+                                    "{} more; type to narrow the list",
+                                    matches.len() - INSTALLED_LIST_LIMIT
+                                )),
+                        );
+                    }
+                }
+            }
+            pop = pop.child(
+                div().px_1().pt_1().child(
+                    Button::new("ws-add-app-from-disk")
+                        .outline()
+                        .small()
+                        .w_full()
+                        .label("Add app from disk…")
+                        .on_click(cx.listener(|_, _, _, cx| WorkspacesView::pick_app_from_disk(cx))),
+                ),
+            );
             col.child(pop)
         })
         .into_any_element()
 }
+
+/// Cap on installed-app rows shown in the Add App popover; the search narrows the rest.
+const INSTALLED_LIST_LIMIT: usize = 60;
 
 /// Bottom status bar matching Windows Manager:
 /// Left: `⊞ No place on a Space: [icon] "Title"` chips (or concise tip)
@@ -1511,93 +1604,6 @@ fn app_initial(name: &str) -> String {
     name.chars()
         .next()
         .map_or_else(|| "?".to_owned(), |c| c.to_ascii_uppercase().to_string())
-}
-
-fn render_preview_plan(
-    plan: &RestorePlan,
-    pal: &Palette,
-    cx: &mut Context<WorkspacesView>,
-) -> impl IntoElement {
-    let mut rows = v_flex().gap_1().w_full();
-    for (idx, step) in plan.steps.iter().enumerate() {
-        rows = rows.child(
-            h_flex()
-                .w_full()
-                .px_3()
-                .py_1p5()
-                .rounded(px(6.0))
-                .bg(pal.panel)
-                .border_1()
-                .border_color(pal.border)
-                .gap_2()
-                .items_center()
-                .child(
-                    div()
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child(format!("{:02}", idx + 1)),
-                )
-                .child(div().text_caption().child(format!("{step:?}"))),
-        );
-    }
-
-    v_flex()
-        .flex_1()
-        .size_full()
-        .p_4()
-        .gap_3()
-        .bg(pal.page)
-        .child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .child(
-                    v_flex()
-                        .gap_0p5()
-                        .child(div().text_body().child("Restore Preview"))
-                        .child(
-                            div()
-                                .text_caption()
-                                .text_color(pal.text_muted)
-                                .child(format!(
-                                    "{} planned step(s) — nothing is changed until you press Run.",
-                                    plan.steps.len()
-                                )),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("ws-preview-close")
-                                .ghost()
-                                .small()
-                                .label("Close")
-                                .on_click(cx.listener(|v, _, _, cx| {
-                                    v.preview_plan = None;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("ws-preview-run")
-                                .primary()
-                                .small()
-                                .label("Run Now")
-                                .on_click(cx.listener(|v, _, _, cx| {
-                                    v.preview_plan = None;
-                                    v.run_selected(cx);
-                                })),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .id("ws-preview-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(rows),
-        )
 }
 
 fn render_empty_canvas(pal: &Palette, cx: &mut Context<WorkspacesView>) -> impl IntoElement {
