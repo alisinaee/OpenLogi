@@ -28,10 +28,18 @@ pub fn to_display_local(zone: Rect, display_frame: Rect) -> Rect {
 }
 
 /// GPUI view rendering the translucent zone rectangles for an active drag-snap gesture.
+#[expect(
+    dead_code,
+    reason = "snap-zone translucent HUD view retained for live drag-snap overlay integration"
+)]
 pub struct WorkspaceSnapView {
     state: SnapOverlayState,
 }
 
+#[expect(
+    dead_code,
+    reason = "snap-zone HUD constructors retained for live drag-snap overlay integration"
+)]
 impl WorkspaceSnapView {
     /// Create a new Snap HUD view for `state`.
     #[must_use]
@@ -60,13 +68,23 @@ impl Render for WorkspaceSnapView {
                 .label
                 .clone()
                 .unwrap_or_else(|| format!("{}", zone.index + 1));
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "display-local UI pixel geometry fits safely in f32"
+            )]
+            let (lx, ly, lw, lh) = (
+                local.x as f32,
+                local.y as f32,
+                local.width as f32,
+                local.height as f32,
+            );
             root = root.child(
                 div()
                     .absolute()
-                    .left(px(local.x as f32))
-                    .top(px(local.y as f32))
-                    .w(px(local.width as f32))
-                    .h(px(local.height as f32))
+                    .left(px(lx))
+                    .top(px(ly))
+                    .w(px(lw))
+                    .h(px(lh))
                     .rounded(px(12.0))
                     .border_2()
                     .border_color(border)

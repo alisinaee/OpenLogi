@@ -1,8 +1,11 @@
-//! Left collapsible profile list sidebar with Duplicate, Delete + Undo, and Legacy Import.
+//! Left collapsible profile list sidebar modeled on Windows Manager:
+//! - Profile rows with icon, name, `N windows · M monitors` subtitle, and inline actions
+//! - Undo Trash recovery banner
+//! - Bottom-pinned `+ New Profile ⌄` popover (Capture Current / Capture App / New Blank / Import Legacy)
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::{
     Sizable as _,
@@ -14,6 +17,10 @@ use openlogi_workspaces_core::studio_map::DraftSession;
 use super::WorkspacesView;
 use crate::ui::theme::{Palette, Typography as _};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders the profile list, delete-undo banner, and bottom + New Profile menu"
+)]
 pub(super) fn render_sidebar(
     view: &WorkspacesView,
     pal: &Palette,
@@ -44,24 +51,39 @@ pub(super) fn render_sidebar(
         for prof in &view.profiles {
             let id = prof.id;
             let selected = view.selected_profile_id == Some(id);
-            let title = if selected && is_dirty {
-                format!("{} •", prof.name)
-            } else {
-                prof.name.clone()
-            };
+            let disp_count = prof.display_count.max(1);
+            let subtitle = format!(
+                "{} window{} · {} monitor{}",
+                prof.window_count,
+                if prof.window_count == 1 { "" } else { "s" },
+                disp_count,
+                if disp_count == 1 { "" } else { "s" },
+            );
+
             list = list.child(
                 div()
                     .id(("ws-profile-row", id.as_u128() as usize))
-                    .px_3()
+                    .px_2p5()
                     .py_2()
                     .rounded(px(8.0))
                     .cursor_pointer()
-                    .bg(if selected { pal.control } else { pal.page })
+                    .bg(if selected {
+                        rgba(0x2628_38ff)
+                    } else {
+                        rgba(0x0000_0000)
+                    })
                     .border_1()
                     .border_color(if selected {
-                        pal.text_primary
+                        rgba(0x464a_66ff)
                     } else {
-                        pal.border
+                        rgba(0x0000_0000)
+                    })
+                    .hover(|el| {
+                        el.bg(if selected {
+                            rgba(0x2628_38ff)
+                        } else {
+                            rgba(0x1b1c_24ff)
+                        })
                     })
                     .on_click(cx.listener(move |v, _, _, cx| v.select_profile(id, cx)))
                     .child(
@@ -69,14 +91,67 @@ pub(super) fn render_sidebar(
                             .gap_1()
                             .child(
                                 h_flex()
-                                    .justify_between()
+                                    .gap_2()
                                     .items_center()
-                                    .child(div().text_body().child(title))
                                     .child(
                                         div()
-                                            .text_caption()
-                                            .text_color(pal.text_muted)
-                                            .child(format!("{}w", prof.window_count)),
+                                            .w(px(22.0))
+                                            .h(px(22.0))
+                                            .rounded(px(5.0))
+                                            .bg(if selected {
+                                                rgba(0x5c6b_f033)
+                                            } else {
+                                                rgba(0x1e20_2aff)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .text_color(if selected {
+                                                rgba(0x8896_ffff).into()
+                                            } else {
+                                                pal.text_muted
+                                            })
+                                            .child("⊞"),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0()
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(12.5))
+                                                            .font_weight(if selected {
+                                                                gpui::FontWeight::SEMIBOLD
+                                                            } else {
+                                                                gpui::FontWeight::MEDIUM
+                                                            })
+                                                            .text_color(pal.text_primary)
+                                                            .truncate()
+                                                            .child(prof.name.clone()),
+                                                    )
+                                                    .when(selected && is_dirty, |r| {
+                                                        r.child(
+                                                            div()
+                                                                .w(px(6.0))
+                                                                .h(px(6.0))
+                                                                .rounded(px(999.0))
+                                                                .bg(rgba(0xf59e_0bff)),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(pal.text_muted)
+                                                    .truncate()
+                                                    .child(subtitle),
+                                            ),
                                     ),
                             )
                             .when(selected, |col| {
@@ -84,6 +159,7 @@ pub(super) fn render_sidebar(
                                     h_flex()
                                         .gap_1()
                                         .pt_1()
+                                        .pl(px(30.0))
                                         .child(
                                             Button::new(("ws-dup", id.as_u128() as usize))
                                                 .outline()
@@ -109,43 +185,29 @@ pub(super) fn render_sidebar(
         }
     }
 
+    let menu_item = |id: &'static str, label: &'static str| {
+        div()
+            .id(id)
+            .w_full()
+            .px_2p5()
+            .py_1p5()
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(|el| el.bg(rgba(0x2a2c_3cff)))
+            .text_size(px(12.0))
+            .text_color(pal.text_primary)
+            .child(label)
+    };
+
     v_flex()
+        .relative()
         .w(px(width))
         .h_full()
-        .p_3()
+        .p_2p5()
         .gap_2()
         .border_r_1()
         .border_color(pal.border)
-        .bg(pal.panel)
-        .child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .child(
-                    div()
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child(format!("PROFILES ({})", view.profiles.len())),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .child(
-                            Button::new("ws-new-blank")
-                                .outline()
-                                .xsmall()
-                                .label("+ New")
-                                .on_click(cx.listener(|v, _, _, cx| v.create_blank_profile(cx))),
-                        )
-                        .child(
-                            Button::new("ws-refresh")
-                                .ghost()
-                                .xsmall()
-                                .label("Refresh")
-                                .on_click(cx.listener(|v, _, _, cx| v.refresh_from_agent(cx))),
-                        ),
-                ),
-        )
+        .bg(rgba(0x1314_1aff))
         .when_some(view.last_deleted_id, |col, deleted_id| {
             col.child(
                 h_flex()
@@ -178,19 +240,64 @@ pub(super) fn render_sidebar(
                 .overflow_y_scroll()
                 .child(list),
         )
+        .when(view.show_new_profile_menu, |col| {
+            col.child(
+                v_flex()
+                    .w_full()
+                    .p_1p5()
+                    .gap_0p5()
+                    .rounded(px(9.0))
+                    .bg(rgba(0x1e1f_28ff))
+                    .border_1()
+                    .border_color(rgba(0x3436_44ff))
+                    .child(
+                        menu_item("ws-menu-cap-all", "Capture Current Desktop")
+                            .on_click(cx.listener(|v, _, _, cx| v.capture_current(cx))),
+                    )
+                    .child(
+                        menu_item("ws-menu-cap-app", "Capture Active App")
+                            .on_click(cx.listener(|v, _, _, cx| v.capture_active_app(cx))),
+                    )
+                    .child(
+                        menu_item("ws-menu-blank", "New Blank Profile")
+                            .on_click(cx.listener(|v, _, _, cx| v.create_blank_profile(cx))),
+                    )
+                    .child(
+                        menu_item("ws-menu-import", "Import from Windows Manager")
+                            .on_click(cx.listener(|v, _, _, cx| v.import_legacy(cx))),
+                    ),
+            )
+        })
         .child(
-            v_flex()
-                .gap_1()
+            h_flex()
                 .pt_2()
                 .border_t_1()
                 .border_color(pal.border)
+                .items_center()
+                .justify_between()
                 .child(
-                    Button::new("ws-import-legacy")
-                        .outline()
-                        .small()
-                        .w_full()
-                        .label("Import Windows Manager")
-                        .on_click(cx.listener(|v, _, _, cx| v.import_legacy(cx))),
+                    div()
+                        .id("ws-new-profile-trigger")
+                        .flex_1()
+                        .px_2()
+                        .py_1p5()
+                        .rounded(px(7.0))
+                        .cursor_pointer()
+                        .hover(|el| el.bg(rgba(0x1f20_2aff)))
+                        .text_size(px(12.0))
+                        .text_color(pal.text_muted)
+                        .child("+ New Profile ⌄")
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.show_new_profile_menu = !v.show_new_profile_menu;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("ws-refresh")
+                        .ghost()
+                        .xsmall()
+                        .label("↻")
+                        .on_click(cx.listener(|v, _, _, cx| v.refresh_from_agent(cx))),
                 ),
         )
 }

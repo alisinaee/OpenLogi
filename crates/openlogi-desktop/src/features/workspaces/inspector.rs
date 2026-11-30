@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -79,6 +79,10 @@ fn tab_btn(
         }))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders selected window geometry, quick-snap controls, display picker, and Space/title flags"
+)]
 fn render_selection_tab(
     view: &WorkspacesView,
     pal: &Palette,
@@ -149,9 +153,20 @@ fn render_selection_tab(
         TitleMatch::Regex(_) => "Regex",
     };
 
+    let sel_icon = view
+        .icon_for_app(win.app.bundle_id.as_deref(), &win.app.name)
+        .cloned();
     let mut col = v_flex()
         .gap_2()
-        .child(div().text_body().child(win.app.name.clone()))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .when_some(sel_icon, |r, p| {
+                    r.child(img(p).w(px(22.0)).h(px(22.0)).rounded(px(5.0)))
+                })
+                .child(div().text_body().child(win.app.name.clone())),
+        )
         .when_some(win.app.bundle_id.clone(), |c, bid| {
             c.child(div().text_caption().text_color(pal.text_muted).child(bid))
         })
@@ -183,15 +198,7 @@ fn render_selection_tab(
                 .child(format!("Space: {desktop_label} • Match: {match_label}")),
         );
 
-    if !is_edit {
-        col = col.child(
-            Button::new("insp-enter-edit")
-                .outline()
-                .small()
-                .label("Edit This Profile")
-                .on_click(cx.listener(|v, _, _, cx| v.enter_edit_mode(cx))),
-        );
-    } else {
+    if is_edit {
         col = col
             .child(
                 div()
@@ -296,7 +303,7 @@ fn render_selection_tab(
                     row = row.child(
                         Button::new(("win-disp", di))
                             .xsmall()
-                            .label(format!("D{}", di + 1))
+                            .label(d.name.clone())
                             .when(active, Button::primary)
                             .when(!active, Button::outline)
                             .on_click(cx.listener(move |v, _, _, cx| {
@@ -363,6 +370,13 @@ fn render_selection_tab(
                                 "Full Screen: OFF"
                             })
                             .on_click(cx.listener(|v, _, _, cx| v.toggle_selected_fullscreen(cx))),
+                    )
+                    .child(
+                        Button::new("win-title-match")
+                            .outline()
+                            .xsmall()
+                            .label(format!("Match: {match_label}"))
+                            .on_click(cx.listener(|v, _, _, cx| v.cycle_selected_title_match(cx))),
                     ),
             )
             .child(
@@ -372,6 +386,14 @@ fn render_selection_tab(
                     .label("Remove Window from Profile")
                     .on_click(cx.listener(|v, _, _, cx| v.remove_selected_window(cx))),
             );
+    } else {
+        col = col.child(
+            Button::new("insp-enter-edit")
+                .outline()
+                .small()
+                .label("Edit This Profile")
+                .on_click(cx.listener(|v, _, _, cx| v.enter_edit_mode(cx))),
+        );
     }
 
     col.into_any_element()
@@ -516,16 +538,20 @@ fn render_apps_tab(
             .into_any_element();
     };
     let is_edit = view.mode == StudioMode::Edit;
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut counts: BTreeMap<String, (usize, Option<String>)> = BTreeMap::new();
     for w in &profile.windows {
-        *counts.entry(w.app.name.clone()).or_insert(0) += 1;
+        let entry = counts
+            .entry(w.app.name.clone())
+            .or_insert_with(|| (0, w.app.bundle_id.clone()));
+        entry.0 += 1;
     }
     let mut col = v_flex().gap_1().child(
         div()
             .text_body()
             .child(format!("Profile Apps ({})", counts.len())),
     );
-    for (name, count) in counts {
+    for (name, (count, bid)) in counts {
+        let icon = view.icon_for_app(bid.as_deref(), &name).cloned();
         col = col.child(
             h_flex()
                 .w_full()
@@ -536,7 +562,16 @@ fn render_apps_tab(
                 .border_1()
                 .border_color(pal.border)
                 .justify_between()
-                .child(div().text_caption().child(name))
+                .items_center()
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .when_some(icon, |r, p| {
+                            r.child(img(p).w(px(15.0)).h(px(15.0)).rounded(px(3.0)))
+                        })
+                        .child(div().text_caption().child(name)),
+                )
                 .child(
                     div()
                         .text_caption()
@@ -589,6 +624,10 @@ fn render_apps_tab(
     col.into_any_element()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders live accessibility, SkyLight status, connected displays, spaces, and open windows"
+)]
 fn render_live_tab(
     view: &WorkspacesView,
     pal: &Palette,

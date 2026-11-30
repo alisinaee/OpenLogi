@@ -440,8 +440,8 @@ fn overlay_builtin_pages_section(pal: theme::Palette, cx: &App) -> gpui::Div {
                 .child(div().text_body().child("Clipboard page"))
                 .child(
                     control_button("view-builtin-clip-page")
-                        .when(clip_on, |b| b.primary())
-                        .when(!clip_on, |b| b.outline())
+                        .when(clip_on, Button::primary)
+                        .when(!clip_on, Button::outline)
                         .label(if clip_on { "On" } else { "Off" })
                         .on_click(|_, _, cx| {
                             crate::state::AppState::global(cx).update(cx, |state, cx| {
@@ -465,8 +465,8 @@ fn overlay_builtin_pages_section(pal: theme::Palette, cx: &App) -> gpui::Div {
                 .child(div().text_body().child("Workspaces page"))
                 .child(
                     control_button("view-builtin-ws-page")
-                        .when(ws_on, |b| b.primary())
-                        .when(!ws_on, |b| b.outline())
+                        .when(ws_on, Button::primary)
+                        .when(!ws_on, Button::outline)
                         .label(if ws_on { "On" } else { "Off" })
                         .on_click(|_, _, cx| {
                             crate::state::AppState::global(cx).update(cx, |state, cx| {

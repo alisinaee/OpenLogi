@@ -10,23 +10,32 @@ mod layout_editor;
 mod sidebar;
 mod toolbar;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use gpui::{
-    AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{
+    h_flex,
+    input::{InputEvent, InputState},
+    v_flex,
+};
 use openlogi_workspaces_core::display_map::monitor_set_key;
 use openlogi_workspaces_core::layout::{LayoutPreset, ZoneLayout};
 use openlogi_workspaces_core::model::{
-    AppRef, DisplayIdentity, DisplaySpaces, Rect, SpacePlacement,
+    AppRef, DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement,
 };
 use openlogi_workspaces_core::profile::{
-    TitleMatch, WindowOrigin, WindowSnapshot, WorkspaceProfile, WorkspaceProfileSummary,
+    SavedSpaceKind, SpaceSnapshot, TitleMatch, WindowOrigin, WindowResizeLimits, WindowSnapshot,
+    WorkspaceProfile, WorkspaceProfileSummary,
 };
 use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
-use openlogi_workspaces_core::studio_map::{DraftSession, auto_layout_grid, compute_column_widths};
+use openlogi_workspaces_core::studio_map::{
+    DraftSession, GridSpec, auto_layout_grid, compute_column_widths, linked_resize_horizontal,
+    snap_rect_to_grid,
+};
 use openlogi_workspaces_core::wire::{CaptureSelector, SkyLightHealth, WorkspaceCompareReport};
 use uuid::Uuid;
 
@@ -49,13 +58,37 @@ pub(super) enum InspectorTab {
     Live,
 }
 
-/// Active drag or resize operation on a window tile in Edit mode.
+/// Selected Space inside a single monitor card's Space Strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpaceSelection {
+    /// macOS numbered Desktop (`D1`, `D2`, …).
+    Desktop(u32),
+    /// Individual Full-Screen Space identified by its Mission Control `position`.
+    FullScreen(u32),
+}
+
+/// Active drag or resize operation on a window tile in Edit mode (move + all 8 handles).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TileDragKind {
     Move,
-    ResizeRight,
-    ResizeBottom,
-    ResizeBottomRight,
+    ResizeN,
+    ResizeS,
+    ResizeE,
+    ResizeW,
+    ResizeNE,
+    ResizeNW,
+    ResizeSE,
+    ResizeSW,
+}
+
+/// Linked horizontally-adjacent sibling tile resized alongside an E/W drag.
+#[derive(Clone, Debug)]
+pub(super) struct LinkedNeighbor {
+    pub(super) window_id: Uuid,
+    pub(super) start_frame: Rect,
+    pub(super) limits: Option<WindowResizeLimits>,
+    /// `true` if the neighbor sits to the right of the dragged tile (shared edge on E).
+    pub(super) is_right_neighbor: bool,
 }
 
 /// Live pointer drag state for direct canvas manipulation in Edit mode.
@@ -68,9 +101,14 @@ pub(super) struct ActiveTileDrag {
     pub(super) display_visible: Rect,
     pub(super) px_per_pt: f64,
     pub(super) moved: bool,
+    pub(super) linked: Option<LinkedNeighbor>,
 }
 
 /// Inline Workspace Studio & Zone Layout Editor mounted inside [`crate::app::AppView`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "holds independent Studio UI toggles (panes, edit canvas tools, popovers)"
+)]
 pub struct WorkspacesView {
     pub(super) mode: StudioMode,
     pub(super) inspector_tab: InspectorTab,
@@ -82,7 +120,27 @@ pub struct WorkspacesView {
     pub(super) loaded_profile: Option<WorkspaceProfile>,
     pub(super) draft: Option<DraftSession>,
     pub(super) selected_window_id: Option<Uuid>,
-    pub(super) active_space_by_display: BTreeMap<String, u32>,
+    pub(super) active_space_by_display: BTreeMap<String, SpaceSelection>,
+    pub(super) active_monitor_uuid: Option<String>,
+    pub(super) show_grid: bool,
+    pub(super) grid_cols: u16,
+    pub(super) magnet_snap: bool,
+    pub(super) linked_resize: bool,
+    pub(super) lock_layout: bool,
+    pub(super) show_monitor_menu: bool,
+    pub(super) show_canvas_menu: bool,
+    pub(super) show_add_app_menu: bool,
+    pub(super) show_new_profile_menu: bool,
+    pub(super) show_problems_popover: bool,
+    pub(super) name_input: Entity<InputState>,
+    #[expect(
+        dead_code,
+        reason = "held to keep the profile-name InputState subscription alive"
+    )]
+    name_sub: Subscription,
+    pub(super) pending_name_sync: Option<String>,
+    /// Pre-resolved `.color.png` / `.png` app icon files keyed by lowercase bundle_id or app name.
+    pub(super) app_icons: BTreeMap<String, PathBuf>,
     pub(super) live_displays: Vec<DisplayIdentity>,
     pub(super) live_spaces: Vec<DisplaySpaces>,
     pub(super) live_windows: Vec<LiveWindow>,
@@ -100,15 +158,36 @@ pub struct WorkspacesView {
 impl WorkspacesView {
     /// Construct the inline Workspace Studio view and trigger an initial agent refresh.
     #[must_use]
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let active_layout =
             ZoneLayout::from_preset(Uuid::nil(), LayoutPreset::Halves, "Halves", None, 8.0);
         let selected_zone_id = active_layout.zones.first().map(|z| z.id);
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
+        let name_sub = cx.subscribe(&name_input, |this, input, event: &InputEvent, cx| {
+            if matches!(
+                event,
+                InputEvent::Change | InputEvent::Blur | InputEvent::PressEnter { .. }
+            ) && this.mode == StudioMode::Edit
+            {
+                let next_name = input.read(cx).value().to_string();
+                if let Some(draft) = this.draft.as_mut()
+                    && draft.working().name != next_name
+                {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        draft.apply(|p| p.name = next_name);
+                    } else {
+                        draft.working_mut().name = next_name;
+                    }
+                    cx.notify();
+                }
+            }
+        });
+
         let view = Self {
             mode: StudioMode::View,
             inspector_tab: InspectorTab::Selection,
             sidebar_shown: true,
-            inspector_shown: true,
+            inspector_shown: false,
             zoom: 1.0,
             profiles: Vec::new(),
             selected_profile_id: None,
@@ -116,6 +195,21 @@ impl WorkspacesView {
             draft: None,
             selected_window_id: None,
             active_space_by_display: BTreeMap::new(),
+            active_monitor_uuid: None,
+            show_grid: true,
+            grid_cols: 6,
+            magnet_snap: true,
+            linked_resize: false,
+            lock_layout: false,
+            show_monitor_menu: false,
+            show_canvas_menu: false,
+            show_add_app_menu: false,
+            show_new_profile_menu: false,
+            show_problems_popover: false,
+            name_input,
+            name_sub,
+            pending_name_sync: None,
+            app_icons: BTreeMap::new(),
             live_displays: Vec::new(),
             live_spaces: Vec::new(),
             live_windows: Vec::new(),
@@ -130,13 +224,13 @@ impl WorkspacesView {
             active_drag: None,
         };
         view.refresh_from_agent(cx);
-        view.spawn_live_observer(cx);
+        Self::spawn_live_observer(cx);
         view
     }
 
     /// Long-poll the agent's `observe_workspaces` stream so profiles captured or
     /// updated from the CLI, overlay, or Studio show up automatically.
-    fn spawn_live_observer(&self, cx: &mut Context<Self>) {
+    fn spawn_live_observer(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut generation = 0_u64;
             loop {
@@ -161,13 +255,12 @@ impl WorkspacesView {
                     Some(g) => {
                         let changed = g != generation;
                         generation = g;
-                        if changed {
-                            if this
+                        if changed
+                            && this
                                 .update(cx, |view, cx| view.refresh_from_agent(cx))
                                 .is_err()
-                            {
-                                break;
-                            }
+                        {
+                            break;
                         }
                     }
                     None => {
@@ -188,11 +281,59 @@ impl WorkspacesView {
             .or(self.loaded_profile.as_ref())
     }
 
+    pub(super) fn grid_rows(&self) -> u16 {
+        match self.grid_cols {
+            4 => 3,
+            6 | 8 => 4,
+            _ => 6,
+        }
+    }
+
+    pub(super) fn cycle_grid_size(&mut self, cx: &mut Context<Self>) {
+        self.grid_cols = match self.grid_cols {
+            4 => 6,
+            6 => 8,
+            8 => 12,
+            _ => 4,
+        };
+        self.show_grid = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_popovers(&mut self) {
+        self.show_monitor_menu = false;
+        self.show_canvas_menu = false;
+        self.show_add_app_menu = false;
+        self.show_new_profile_menu = false;
+        self.show_problems_popover = false;
+    }
+
+    pub(super) fn icon_for_app(&self, bundle_id: Option<&str>, app_name: &str) -> Option<&PathBuf> {
+        if let Some(bid) = bundle_id
+            && let Some(p) = self.app_icons.get(&bid.to_ascii_lowercase())
+        {
+            return Some(p);
+        }
+        self.app_icons.get(&app_name.to_ascii_lowercase())
+    }
+
     pub(super) fn enter_edit_mode(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         if self.draft.is_none()
             && let Some(p) = self.loaded_profile.clone()
         {
+            self.pending_name_sync = Some(p.name.clone());
             self.draft = Some(DraftSession::new(p));
+        } else if let Some(d) = self.draft.as_ref() {
+            self.pending_name_sync = Some(d.working().name.clone());
+        }
+        if self.active_monitor_uuid.is_none()
+            && let Some(first) = self
+                .active_profile()
+                .and_then(|p| p.displays.first())
+                .or_else(|| self.live_displays.first())
+        {
+            self.active_monitor_uuid = Some(first.uuid.clone());
         }
         self.mode = StudioMode::Edit;
         self.preview_plan = None;
@@ -200,8 +341,13 @@ impl WorkspacesView {
     }
 
     pub(super) fn discard_draft(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         self.draft = None;
         self.mode = StudioMode::View;
+        self.active_drag = None;
+        if let Some(p) = self.loaded_profile.as_ref() {
+            self.pending_name_sync = Some(p.name.clone());
+        }
         self.status_banner = Some("Discarded unsaved draft changes.".to_owned());
         cx.notify();
     }
@@ -214,6 +360,7 @@ impl WorkspacesView {
         if self.draft.is_none()
             && let Some(p) = self.loaded_profile.clone()
         {
+            self.pending_name_sync = Some(p.name.clone());
             self.draft = Some(DraftSession::new(p));
         }
         if let Some(draft) = self.draft.as_mut() {
@@ -226,6 +373,7 @@ impl WorkspacesView {
         if let Some(draft) = self.draft.as_mut()
             && draft.undo()
         {
+            self.pending_name_sync = Some(draft.working().name.clone());
             cx.notify();
         }
     }
@@ -234,38 +382,57 @@ impl WorkspacesView {
         if let Some(draft) = self.draft.as_mut()
             && draft.redo()
         {
+            self.pending_name_sync = Some(draft.working().name.clone());
             cx.notify();
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "drag start binds window id, handle kind, pointer origin, display bounds, and zoom scale"
+    )]
     pub(super) fn begin_tile_drag(
         &mut self,
         window_id: Uuid,
         kind: TileDragKind,
         start_mouse: gpui::Point<gpui::Pixels>,
+        display_uuid: &str,
         display_visible: Rect,
         px_per_pt: f64,
         cx: &mut Context<Self>,
     ) {
+        self.close_popovers();
         self.selected_window_id = Some(window_id);
-        self.inspector_shown = true;
-        if self.mode != StudioMode::Edit {
+        self.active_monitor_uuid = Some(display_uuid.to_owned());
+        if self.mode != StudioMode::Edit || self.lock_layout {
             cx.notify();
             return;
         }
         if self.draft.is_none()
             && let Some(p) = self.loaded_profile.clone()
         {
+            self.pending_name_sync = Some(p.name.clone());
             self.draft = Some(DraftSession::new(p));
         }
-        let Some(start_frame) = self
-            .active_profile()
-            .and_then(|p| p.windows.iter().find(|w| w.id == window_id))
-            .map(|w| w.frame)
-        else {
-            cx.notify();
-            return;
+        let (start_frame, placement, linked) = {
+            let Some(profile) = self.active_profile() else {
+                cx.notify();
+                return;
+            };
+            let Some(win) = profile.windows.iter().find(|w| w.id == window_id) else {
+                cx.notify();
+                return;
+            };
+            let linked = if self.linked_resize
+                && matches!(kind, TileDragKind::ResizeE | TileDragKind::ResizeW)
+            {
+                find_linked_neighbor(profile, win, kind == TileDragKind::ResizeE)
+            } else {
+                None
+            };
+            (win.frame, win.placement, linked)
         };
+        let _ = placement;
         self.active_drag = Some(ActiveTileDrag {
             window_id,
             kind,
@@ -274,50 +441,152 @@ impl WorkspacesView {
             display_visible,
             px_per_pt: px_per_pt.max(0.01),
             moved: false,
+            linked,
         });
         cx.notify();
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles all 9 drag/resize modes with magnetic grid snap and linked sibling resize"
+    )]
     pub(super) fn update_tile_drag(
         &mut self,
         mouse_pos: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let snap_on = self.magnet_snap;
+        let show_grid = self.show_grid;
+        let grid = GridSpec {
+            columns: self.grid_cols,
+            rows: self.grid_rows(),
+            gap: 0.0,
+        };
         let Some(drag) = self.active_drag.as_mut() else {
             return;
         };
-        let dx_pt = (f64::from(f32::from(mouse_pos.x)) - f64::from(f32::from(drag.start_mouse.x)))
+        let delta_x = (f64::from(f32::from(mouse_pos.x))
+            - f64::from(f32::from(drag.start_mouse.x)))
             / drag.px_per_pt;
-        let dy_pt = (f64::from(f32::from(mouse_pos.y)) - f64::from(f32::from(drag.start_mouse.y)))
+        let delta_y = (f64::from(f32::from(mouse_pos.y))
+            - f64::from(f32::from(drag.start_mouse.y)))
             / drag.px_per_pt;
-        if dx_pt.abs() < 1.0 && dy_pt.abs() < 1.0 && !drag.moved {
+        if delta_x.abs() < 1.0 && delta_y.abs() < 1.0 && !drag.moved {
             return;
         }
         drag.moved = true;
         let vis = drag.display_visible;
         let sf = drag.start_frame;
-        let min_w = (vis.width * 0.12).max(160.0);
-        let min_h = (vis.height * 0.12).max(120.0);
-        let next = match drag.kind {
+        let min_w = (vis.width * 0.12).max(140.0);
+        let min_h = (vis.height * 0.12).max(100.0);
+
+        // Linked sibling horizontal resize takes precedence on E/W handles.
+        if let Some(ref linked) = drag.linked {
+            let (new_self, new_other) = if linked.is_right_neighbor {
+                linked_resize_horizontal(
+                    sf,
+                    None,
+                    linked.start_frame,
+                    linked.limits.as_ref(),
+                    delta_x,
+                )
+            } else {
+                let (l, r) = linked_resize_horizontal(
+                    linked.start_frame,
+                    linked.limits.as_ref(),
+                    sf,
+                    None,
+                    delta_x,
+                );
+                (r, l)
+            };
+            let win_id = drag.window_id;
+            let other_id = linked.window_id;
+            if let Some(draft) = self.draft.as_mut() {
+                for w in &mut draft.working_mut().windows {
+                    if w.id == win_id {
+                        apply_frame_with_relative(w, new_self, vis);
+                    } else if w.id == other_id {
+                        apply_frame_with_relative(w, new_other, vis);
+                    }
+                }
+                cx.notify();
+            }
+            return;
+        }
+
+        let vis_max_x = vis.x + vis.width;
+        let vis_max_y = vis.y + vis.height;
+        let start_right = sf.x + sf.width;
+        let start_bottom = sf.y + sf.height;
+
+        let mut next = match drag.kind {
             TileDragKind::Move => {
-                let x = (sf.x + dx_pt).clamp(vis.x, (vis.x + vis.width - sf.width).max(vis.x));
-                let y = (sf.y + dy_pt).clamp(vis.y, (vis.y + vis.height - sf.height).max(vis.y));
+                let x = (sf.x + delta_x).clamp(vis.x, (vis_max_x - sf.width).max(vis.x));
+                let y = (sf.y + delta_y).clamp(vis.y, (vis_max_y - sf.height).max(vis.y));
                 Rect::new(x, y, sf.width, sf.height)
             }
-            TileDragKind::ResizeRight => {
-                let w = (sf.width + dx_pt).clamp(min_w, (vis.x + vis.width - sf.x).max(min_w));
+            TileDragKind::ResizeE => {
+                let w = (sf.width + delta_x).clamp(min_w, (vis_max_x - sf.x).max(min_w));
                 Rect::new(sf.x, sf.y, w, sf.height)
             }
-            TileDragKind::ResizeBottom => {
-                let h = (sf.height + dy_pt).clamp(min_h, (vis.y + vis.height - sf.y).max(min_h));
+            TileDragKind::ResizeW => {
+                let x = (sf.x + delta_x).clamp(vis.x, (start_right - min_w).max(vis.x));
+                Rect::new(x, sf.y, (start_right - x).max(min_w), sf.height)
+            }
+            TileDragKind::ResizeS => {
+                let h = (sf.height + delta_y).clamp(min_h, (vis_max_y - sf.y).max(min_h));
                 Rect::new(sf.x, sf.y, sf.width, h)
             }
-            TileDragKind::ResizeBottomRight => {
-                let w = (sf.width + dx_pt).clamp(min_w, (vis.x + vis.width - sf.x).max(min_w));
-                let h = (sf.height + dy_pt).clamp(min_h, (vis.y + vis.height - sf.y).max(min_h));
+            TileDragKind::ResizeN => {
+                let y = (sf.y + delta_y).clamp(vis.y, (start_bottom - min_h).max(vis.y));
+                Rect::new(sf.x, y, sf.width, (start_bottom - y).max(min_h))
+            }
+            TileDragKind::ResizeSE => {
+                let w = (sf.width + delta_x).clamp(min_w, (vis_max_x - sf.x).max(min_w));
+                let h = (sf.height + delta_y).clamp(min_h, (vis_max_y - sf.y).max(min_h));
                 Rect::new(sf.x, sf.y, w, h)
             }
+            TileDragKind::ResizeNE => {
+                let w = (sf.width + delta_x).clamp(min_w, (vis_max_x - sf.x).max(min_w));
+                let y = (sf.y + delta_y).clamp(vis.y, (start_bottom - min_h).max(vis.y));
+                Rect::new(sf.x, y, w, (start_bottom - y).max(min_h))
+            }
+            TileDragKind::ResizeSW => {
+                let x = (sf.x + delta_x).clamp(vis.x, (start_right - min_w).max(vis.x));
+                let h = (sf.height + delta_y).clamp(min_h, (vis_max_y - sf.y).max(min_h));
+                Rect::new(x, sf.y, (start_right - x).max(min_w), h)
+            }
+            TileDragKind::ResizeNW => {
+                let x = (sf.x + delta_x).clamp(vis.x, (start_right - min_w).max(vis.x));
+                let y = (sf.y + delta_y).clamp(vis.y, (start_bottom - min_h).max(vis.y));
+                Rect::new(
+                    x,
+                    y,
+                    (start_right - x).max(min_w),
+                    (start_bottom - y).max(min_h),
+                )
+            }
         };
+
+        if snap_on && show_grid && drag.kind != TileDragKind::Move {
+            let snapped = snap_rect_to_grid(next, vis, grid, false);
+            if snapped.width >= min_w && snapped.height >= min_h {
+                next = snapped;
+            }
+        } else if snap_on && show_grid && drag.kind == TileDragKind::Move {
+            let cell_w = vis.width / f64::from(grid.columns.max(1));
+            let cell_h = vis.height / f64::from(grid.rows.max(1));
+            let snap_x = vis.x + ((next.x - vis.x) / cell_w).round() * cell_w;
+            let snap_y = vis.y + ((next.y - vis.y) / cell_h).round() * cell_h;
+            if (snap_x - next.x).abs() < cell_w * 0.22 {
+                next.x = snap_x.clamp(vis.x, (vis_max_x - next.width).max(vis.x));
+            }
+            if (snap_y - next.y).abs() < cell_h * 0.22 {
+                next.y = snap_y.clamp(vis.y, (vis_max_y - next.height).max(vis.y));
+            }
+        }
+
         let win_id = drag.window_id;
         if let Some(draft) = self.draft.as_mut()
             && let Some(win) = draft
@@ -326,15 +595,7 @@ impl WorkspacesView {
                 .iter_mut()
                 .find(|w| w.id == win_id)
         {
-            win.frame = next;
-            if vis.width > 0.0 && vis.height > 0.0 {
-                win.relative_frame = Rect::new(
-                    ((next.x - vis.x) / vis.width).clamp(0.0, 1.0),
-                    ((next.y - vis.y) / vis.height).clamp(0.0, 1.0),
-                    (next.width / vis.width).clamp(0.05, 1.0),
-                    (next.height / vis.height).clamp(0.05, 1.0),
-                );
-            }
+            apply_frame_with_relative(win, next, vis);
             cx.notify();
         }
     }
@@ -344,28 +605,44 @@ impl WorkspacesView {
             && drag.moved
         {
             let win_id = drag.window_id;
-            if let Some(final_frame) = self
+            let final_self = self
                 .active_profile()
                 .and_then(|p| p.windows.iter().find(|w| w.id == win_id))
-                .map(|w| (w.frame, w.relative_frame))
+                .map(|w| (w.frame, w.relative_frame));
+            let final_other = drag.linked.as_ref().and_then(|l| {
+                self.active_profile()
+                    .and_then(|p| p.windows.iter().find(|w| w.id == l.window_id))
+                    .map(|w| (l.window_id, l.start_frame, w.frame, w.relative_frame))
+            });
+            if let Some(final_frame) = final_self
+                && let Some(draft) = self.draft.as_mut()
             {
-                // Record the completed drag as a single Undo step.
-                if let Some(draft) = self.draft.as_mut() {
-                    if let Some(win) = draft
-                        .working_mut()
-                        .windows
-                        .iter_mut()
-                        .find(|w| w.id == win_id)
-                    {
-                        win.frame = drag.start_frame;
-                    }
-                    draft.apply(move |p| {
-                        if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
-                            win.frame = final_frame.0;
-                            win.relative_frame = final_frame.1;
-                        }
-                    });
+                if let Some(win) = draft
+                    .working_mut()
+                    .windows
+                    .iter_mut()
+                    .find(|w| w.id == win_id)
+                {
+                    win.frame = drag.start_frame;
                 }
+                if let Some((oid, start_other, _, _)) = final_other
+                    && let Some(other) =
+                        draft.working_mut().windows.iter_mut().find(|w| w.id == oid)
+                {
+                    other.frame = start_other;
+                }
+                draft.apply(move |p| {
+                    if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
+                        win.frame = final_frame.0;
+                        win.relative_frame = final_frame.1;
+                    }
+                    if let Some((oid, _, end_other, rel_other)) = final_other
+                        && let Some(other) = p.windows.iter_mut().find(|w| w.id == oid)
+                    {
+                        other.frame = end_other;
+                        other.relative_frame = rel_other;
+                    }
+                });
             }
             cx.notify();
         }
@@ -421,10 +698,30 @@ impl WorkspacesView {
                         cur.saturating_add(1).min(16)
                     };
                     win.placement = SpacePlacement::Desktop { number: next };
+                    win.is_full_screen = false;
                 }
             },
             cx,
         );
+    }
+
+    pub(super) fn assign_window_to_desktop_1(&mut self, win_id: Uuid, cx: &mut Context<Self>) {
+        self.selected_window_id = Some(win_id);
+        if self.mode == StudioMode::Edit {
+            self.mutate_draft(
+                move |p| {
+                    if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
+                        win.placement = SpacePlacement::Desktop { number: 1 };
+                        win.is_full_screen = false;
+                    }
+                },
+                cx,
+            );
+            self.status_banner = Some("Placed window onto Desktop 1.".to_owned());
+        } else {
+            self.inspector_shown = true;
+        }
+        cx.notify();
     }
 
     pub(super) fn toggle_selected_restore(&mut self, cx: &mut Context<Self>) {
@@ -447,8 +744,41 @@ impl WorkspacesView {
         };
         self.mutate_draft(
             move |p| {
+                let next_pos = p
+                    .windows
+                    .iter()
+                    .filter_map(|w| match w.placement {
+                        SpacePlacement::FullScreen { position } => Some(position),
+                        _ => None,
+                    })
+                    .max()
+                    .map_or(1, |m| m + 1);
                 if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
                     win.is_full_screen = !win.is_full_screen;
+                    win.placement = if win.is_full_screen {
+                        SpacePlacement::FullScreen { position: next_pos }
+                    } else {
+                        SpacePlacement::Desktop { number: 1 }
+                    };
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn cycle_selected_title_match(&mut self, cx: &mut Context<Self>) {
+        let Some(win_id) = self.selected_window_id else {
+            return;
+        };
+        self.mutate_draft(
+            move |p| {
+                if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
+                    let fallback = win.title.clone().unwrap_or_default();
+                    win.title_match = match &win.title_match {
+                        TitleMatch::Any => TitleMatch::Exact(fallback),
+                        TitleMatch::Exact(s) => TitleMatch::Contains(s.clone()),
+                        TitleMatch::Contains(_) | TitleMatch::Regex(_) => TitleMatch::Any,
+                    };
                 }
             },
             cx,
@@ -482,7 +812,7 @@ impl WorkspacesView {
                     return;
                 };
                 if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
-                    win.display_uuid = disp.uuid.clone();
+                    win.display_uuid.clone_from(&disp.uuid);
                     let rel = win.relative_frame;
                     let rw = if rel.width > 0.05 { rel.width } else { 0.5 };
                     let rh = if rel.height > 0.05 { rel.height } else { 0.8 };
@@ -544,11 +874,28 @@ impl WorkspacesView {
         bundle_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.close_popovers();
         let new_id = Uuid::new_v4();
         let fallback_displays = self.live_displays.clone();
+        let preferred_disp = self.active_monitor_uuid.clone();
+        let target_desk = preferred_disp
+            .as_deref()
+            .and_then(|u| self.active_space_by_display.get(u))
+            .copied()
+            .and_then(|sel| match sel {
+                SpaceSelection::Desktop(n) => Some(n),
+                SpaceSelection::FullScreen(_) => None,
+            })
+            .unwrap_or(1);
+
+        let bundle_for_icons = bundle_id.clone();
         self.mutate_draft(
             move |p| {
-                let disp = p.displays.first().or_else(|| fallback_displays.first());
+                let disp = preferred_disp
+                    .as_deref()
+                    .and_then(|u| p.displays.iter().find(|d| d.uuid.eq_ignore_ascii_case(u)))
+                    .or_else(|| p.displays.first())
+                    .or_else(|| fallback_displays.first());
                 let (disp_uuid, vis) = disp.map_or_else(
                     || ("primary".to_owned(), Rect::new(0.0, 25.0, 1440.0, 875.0)),
                     |d| (d.uuid.clone(), d.visible_frame),
@@ -560,8 +907,9 @@ impl WorkspacesView {
                     0.75 * vis.height,
                 );
                 let index_in_app =
-                    p.windows.iter().filter(|w| w.app.name == app_name).count() as u32;
-                let z_index = p.windows.len() as u32;
+                    u32::try_from(p.windows.iter().filter(|w| w.app.name == app_name).count())
+                        .unwrap_or(u32::MAX);
+                let z_index = u32::try_from(p.windows.len()).unwrap_or(u32::MAX);
                 p.windows.push(WindowSnapshot {
                     id: new_id,
                     app: AppRef {
@@ -576,7 +924,9 @@ impl WorkspacesView {
                     display_uuid: disp_uuid,
                     frame,
                     relative_frame: Rect::new(0.1, 0.1, 0.5, 0.75),
-                    placement: SpacePlacement::Desktop { number: 1 },
+                    placement: SpacePlacement::Desktop {
+                        number: target_desk,
+                    },
                     is_full_screen: false,
                     is_minimized: false,
                     z_index,
@@ -590,71 +940,150 @@ impl WorkspacesView {
             cx,
         );
         self.selected_window_id = Some(new_id);
-        self.inspector_tab = InspectorTab::Selection;
+        if let Some(bid) = bundle_for_icons {
+            self.fetch_app_icons(vec![bid], cx);
+        }
         cx.notify();
     }
 
     pub(super) fn create_blank_profile(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         let name = format!("Workspace {}", self.profiles.len() + 1);
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64);
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         let msk = monitor_set_key(&self.live_displays);
-        let mut profile = WorkspaceProfile::new(Uuid::new_v4(), name, msk, now_ms);
-        profile.displays = self.live_displays.clone();
+        let mut profile = WorkspaceProfile::new(Uuid::new_v4(), name.clone(), msk, now_ms);
+        profile.displays.clone_from(&self.live_displays);
         self.selected_profile_id = Some(profile.id);
+        self.active_monitor_uuid = profile.displays.first().map(|d| d.uuid.clone());
         self.loaded_profile = Some(profile.clone());
         self.draft = Some(DraftSession::new(profile));
+        self.pending_name_sync = Some(name);
         self.selected_window_id = None;
         self.mode = StudioMode::Edit;
         self.inspector_tab = InspectorTab::Apps;
         self.inspector_shown = true;
-        self.status_banner =
-            Some("Created new draft profile. Add apps from the Apps tab, then Save.".to_owned());
+        self.status_banner = Some(
+            "Created new draft profile. Add apps via '+' or the Apps tab, then Save.".to_owned(),
+        );
+        cx.notify();
+    }
+
+    pub(super) fn apply_layout_preset_to_active_monitor(
+        &mut self,
+        preset: LayoutPreset,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_popovers();
+        let target_disp = self.active_monitor_uuid.clone();
+        let filters = self.active_space_by_display.clone();
+        self.mutate_draft(
+            move |p| {
+                let disp = target_disp
+                    .as_deref()
+                    .and_then(|u| p.displays.iter().find(|d| d.uuid.eq_ignore_ascii_case(u)))
+                    .or_else(|| p.displays.first())
+                    .cloned();
+                let Some(disp) = disp else {
+                    return;
+                };
+                let layout = ZoneLayout::from_preset(Uuid::nil(), preset, label, None, 10.0);
+                if layout.zones.is_empty() {
+                    return;
+                }
+                let active_sel = filters.get(&disp.uuid).copied();
+                let idxs: Vec<usize> = p
+                    .windows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| {
+                        w.display_uuid.eq_ignore_ascii_case(&disp.uuid)
+                            && !matches!(w.placement, SpacePlacement::FullScreen { .. })
+                            && match active_sel {
+                                Some(SpaceSelection::Desktop(n)) => matches!(
+                                    w.placement,
+                                    SpacePlacement::Desktop { number } if number == n
+                                ),
+                                None => matches!(w.placement, SpacePlacement::Desktop { .. }),
+                                Some(SpaceSelection::FullScreen(_)) => false,
+                            }
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                for (slot, win_idx) in idxs.into_iter().enumerate() {
+                    let zone = &layout.zones[slot % layout.zones.len()];
+                    let rect = zone.rect.to_rect(disp.visible_frame, layout.gap);
+                    apply_frame_with_relative(&mut p.windows[win_idx], rect, disp.visible_frame);
+                }
+            },
+            cx,
+        );
+        self.status_banner = Some(format!("Applied '{label}' layout to active monitor."));
         cx.notify();
     }
 
     pub(super) fn auto_layout_active_display(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
+        let target_disp = self.active_monitor_uuid.clone();
         let filters = self.active_space_by_display.clone();
         self.mutate_draft(
             move |p| {
-                for disp in &p.displays {
-                    let filter = filters
-                        .get(&disp.uuid)
-                        .copied()
-                        .unwrap_or(canvas::SPACE_FILTER_ALL);
+                let displays: Vec<DisplayIdentity> = if let Some(u) = target_disp.as_deref() {
+                    p.displays
+                        .iter()
+                        .filter(|d| d.uuid.eq_ignore_ascii_case(u))
+                        .cloned()
+                        .collect()
+                } else {
+                    p.displays.clone()
+                };
+                for disp in &displays {
+                    let filter = filters.get(&disp.uuid).copied();
                     let idxs: Vec<usize> = p
                         .windows
                         .iter()
                         .enumerate()
                         .filter(|(_, w)| {
                             w.display_uuid.eq_ignore_ascii_case(&disp.uuid)
+                                && !matches!(w.placement, SpacePlacement::FullScreen { .. })
                                 && match filter {
-                                    canvas::SPACE_FILTER_ALL => true,
-                                    canvas::SPACE_FILTER_FULLSCREEN => {
-                                        matches!(w.placement, SpacePlacement::FullScreen { .. })
-                                    }
-                                    n => matches!(
+                                    Some(SpaceSelection::Desktop(n)) => matches!(
                                         w.placement,
                                         SpacePlacement::Desktop { number } if number == n
                                     ),
+                                    None => matches!(w.placement, SpacePlacement::Desktop { .. }),
+                                    Some(SpaceSelection::FullScreen(_)) => false,
                                 }
                         })
                         .map(|(i, _)| i)
                         .collect();
                     let rects = auto_layout_grid(idxs.len(), disp.visible_frame, 10.0);
                     for (win_idx, rect) in idxs.into_iter().zip(rects) {
-                        p.windows[win_idx].frame = rect;
+                        apply_frame_with_relative(
+                            &mut p.windows[win_idx],
+                            rect,
+                            disp.visible_frame,
+                        );
                     }
                 }
             },
             cx,
         );
-        self.status_banner = Some("Applied Auto-Layout grid to visible windows.".to_owned());
+        self.status_banner = Some("Applied Auto layout to visible desktop windows.".to_owned());
         cx.notify();
     }
 
-    pub(crate) fn refresh_from_agent(&self, cx: &mut Context<Self>) {
+    /// Re-sync the active Edit draft from the live Mac desktop (as an undoable edit).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "fetches live displays, spaces, and windows over IPC and applies an atomic undoable draft update"
+    )]
+    pub(super) fn sync_draft_from_live(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
+        self.status_banner = Some("Syncing draft from live Mac desktop…".to_owned());
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let fetched = cx
                 .background_spawn(async move {
@@ -680,8 +1109,191 @@ impl WorkspacesView {
                             .ok()
                             .and_then(Result::ok)
                             .unwrap_or_default();
-                        let first_id = snap.profiles.first().map(|p| p.id);
-                        let loaded = if let Some(id) = first_id {
+                        Some((snap.live_displays, spaces, live_windows))
+                    })
+                })
+                .await;
+            let Some((displays, spaces, live_windows)) = fetched else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.live_displays.clone_from(&displays);
+                view.live_spaces.clone_from(&spaces);
+                view.live_windows.clone_from(&live_windows);
+                let mut bundle_ids = Vec::new();
+                for lw in &live_windows {
+                    if let Some(b) = lw.app.bundle_id.clone() {
+                        bundle_ids.push(b);
+                    }
+                }
+                view.mutate_draft(
+                    move |p| {
+                        p.displays.clone_from(&displays);
+                        p.monitor_set_key = monitor_set_key(&displays);
+                        p.spaces.clear();
+                        for ds in &spaces {
+                            let mut desk_idx = 0_u32;
+                            let resolved_disp =
+                                if ds.display_identifier.eq_ignore_ascii_case("Main") {
+                                    displays.iter().find(|d| d.is_main).map_or_else(
+                                        || ds.display_identifier.clone(),
+                                        |d| d.uuid.clone(),
+                                    )
+                                } else {
+                                    ds.display_identifier.clone()
+                                };
+                            for sp in &ds.spaces {
+                                let desk_num = if sp.kind == SpaceKind::Desktop {
+                                    desk_idx += 1;
+                                    Some(desk_idx)
+                                } else {
+                                    None
+                                };
+                                p.spaces.push(SpaceSnapshot {
+                                    display_uuid: resolved_disp.clone(),
+                                    position: sp.index,
+                                    kind: SavedSpaceKind::from(sp.kind),
+                                    desktop_number: desk_num,
+                                    full_screen_window_ids: Vec::new(),
+                                });
+                            }
+                        }
+                        p.windows.clear();
+                        for (zi, lw) in live_windows.iter().enumerate() {
+                            let (placement, space_disp) =
+                                openlogi_workspaces_core::model::resolve_space_and_display(
+                                    &lw.space_ids,
+                                    &spaces,
+                                    &displays,
+                                );
+                            let disp_uuid = space_disp
+                                .or_else(|| lw.display_uuid.clone())
+                                .or_else(|| displays.first().map(|d| d.uuid.clone()))
+                                .unwrap_or_default();
+                            let vis = displays
+                                .iter()
+                                .find(|d| d.uuid.eq_ignore_ascii_case(&disp_uuid))
+                                .or_else(|| displays.first())
+                                .map_or(lw.frame, |d| d.visible_frame);
+                            let is_fs = lw.is_full_screen
+                                || matches!(placement, SpacePlacement::FullScreen { .. });
+                            let mut snap = WindowSnapshot {
+                                id: Uuid::new_v4(),
+                                app: lw.app.clone(),
+                                title: lw.title.clone(),
+                                title_match: TitleMatch::Any,
+                                document_path: lw.document_path.clone(),
+                                index_in_app: lw.index_in_app,
+                                display_uuid: disp_uuid,
+                                frame: lw.frame,
+                                relative_frame: Rect::new(0.0, 0.0, 1.0, 1.0),
+                                placement,
+                                is_full_screen: is_fs,
+                                is_minimized: lw.is_minimized,
+                                z_index: u32::try_from(zi).unwrap_or(u32::MAX),
+                                restore: true,
+                                origin: WindowOrigin::Captured,
+                                zone_name: None,
+                                stage: None,
+                                resize_limits: None,
+                            };
+                            apply_frame_with_relative(&mut snap, lw.frame, vis);
+                            p.windows.push(snap);
+                        }
+                    },
+                    cx,
+                );
+                view.fetch_app_icons(bundle_ids, cx);
+                view.status_banner = Some(
+                    "Synced draft from live desktop. Press Save to keep or Undo to revert."
+                        .to_owned(),
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn fetch_app_icons(&self, bundle_ids: Vec<String>, cx: &mut Context<Self>) {
+        let mut unique: BTreeSet<String> = BTreeSet::new();
+        for id in bundle_ids {
+            if !id.is_empty() && !self.app_icons.contains_key(&id.to_ascii_lowercase()) {
+                unique.insert(id);
+            }
+        }
+        if unique.is_empty() {
+            return;
+        }
+        let requested: Vec<String> = unique.into_iter().collect();
+        cx.spawn(async move |this, cx| {
+            let resolved = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        let sources = client
+                            .switcher_sources(tarpc::context::current(), requested)
+                            .await
+                            .ok()?;
+                        let mut out: Vec<(String, PathBuf)> = Vec::new();
+                        for (id, raw_path) in sources.icons {
+                            let chosen = prefer_color_icon(&raw_path);
+                            if chosen.is_file() {
+                                out.push((id.to_ascii_lowercase(), chosen));
+                            }
+                        }
+                        Some(out)
+                    })
+                })
+                .await;
+            if let Some(pairs) = resolved
+                && !pairs.is_empty()
+            {
+                let _ = this.update(cx, |view, cx| {
+                    for (k, p) in pairs {
+                        view.app_icons.insert(k, p);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn refresh_from_agent(&self, cx: &mut Context<Self>) {
+        let current_selected = self.selected_profile_id;
+        cx.spawn(async move |this, cx| {
+            let fetched = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        let snap = client
+                            .workspace_status(tarpc::context::current())
+                            .await
+                            .ok()?;
+                        let spaces = client
+                            .workspace_spaces(tarpc::context::current())
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default();
+                        let live_windows = client
+                            .workspace_windows_list(tarpc::context::current())
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default();
+                        let target_id = current_selected
+                            .filter(|id| snap.profiles.iter().any(|p| p.id == *id))
+                            .or_else(|| snap.profiles.first().map(|p| p.id));
+                        let loaded = if let Some(id) = target_id {
                             client
                                 .workspace_profile_get(tarpc::context::current(), id)
                                 .await
@@ -691,24 +1303,39 @@ impl WorkspacesView {
                         } else {
                             None
                         };
-                        Some((*snap, spaces, live_windows, first_id, loaded))
+                        Some((*snap, spaces, live_windows, target_id, loaded))
                     })
                 })
                 .await;
-            let Some((snap, spaces, live_windows, first_id, loaded)) = fetched else {
+            let Some((snap, spaces, live_windows, target_id, loaded)) = fetched else {
                 return;
             };
             let _ = this.update(cx, |view, cx| {
+                let mut icon_ids: Vec<String> = live_windows
+                    .iter()
+                    .filter_map(|w| w.app.bundle_id.clone())
+                    .collect();
+                if let Some(ref prof) = loaded {
+                    icon_ids.extend(prof.windows.iter().filter_map(|w| w.app.bundle_id.clone()));
+                }
                 view.profiles = snap.profiles;
                 view.live_displays = snap.live_displays;
                 view.live_spaces = spaces;
                 view.live_windows = live_windows;
                 view.accessibility_granted = snap.accessibility_granted;
                 view.skylight = snap.skylight;
-                if view.selected_profile_id.is_none() {
-                    view.selected_profile_id = first_id;
+                if view.draft.is_none() {
+                    view.selected_profile_id = target_id;
+                    if let Some(ref prof) = loaded {
+                        view.pending_name_sync = Some(prof.name.clone());
+                        if view.active_monitor_uuid.is_none() {
+                            view.active_monitor_uuid =
+                                prof.displays.first().map(|d| d.uuid.clone());
+                        }
+                    }
                     view.loaded_profile = loaded;
                 }
+                view.fetch_app_icons(icon_ids, cx);
                 cx.notify();
             });
         })
@@ -716,6 +1343,7 @@ impl WorkspacesView {
     }
 
     pub(super) fn select_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.close_popovers();
         self.selected_profile_id = Some(id);
         self.selected_window_id = None;
         self.compare = None;
@@ -723,6 +1351,7 @@ impl WorkspacesView {
         self.draft = None;
         self.mode = StudioMode::View;
         self.active_space_by_display.clear();
+        self.active_monitor_uuid = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let loaded = cx
@@ -744,7 +1373,15 @@ impl WorkspacesView {
                 .await;
             if let Some(prof) = loaded {
                 let _ = this.update(cx, |view, cx| {
+                    let ids: Vec<String> = prof
+                        .windows
+                        .iter()
+                        .filter_map(|w| w.app.bundle_id.clone())
+                        .collect();
+                    view.pending_name_sync = Some(prof.name.clone());
+                    view.active_monitor_uuid = prof.displays.first().map(|d| d.uuid.clone());
                     view.loaded_profile = Some(prof);
+                    view.fetch_app_icons(ids, cx);
                     cx.notify();
                 });
             }
@@ -753,11 +1390,13 @@ impl WorkspacesView {
     }
 
     pub(super) fn capture_current(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         let count = self.profiles.len() + 1;
         self.capture_with_selectors(format!("Workspace {count}"), Vec::new(), cx);
     }
 
     pub(super) fn capture_active_app(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         let Some(front) = self.live_windows.iter().find(|w| {
             !w.app
                 .bundle_id
@@ -784,6 +1423,7 @@ impl WorkspacesView {
         selectors: Vec<CaptureSelector>,
         cx: &mut Context<Self>,
     ) {
+        self.close_popovers();
         self.status_banner = Some(format!("Capturing '{name}'…"));
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -807,9 +1447,19 @@ impl WorkspacesView {
             let _ = this.update(cx, |view, cx| {
                 match result {
                     Ok(prof) => {
+                        let ids: Vec<String> = prof
+                            .windows
+                            .iter()
+                            .filter_map(|w| w.app.bundle_id.clone())
+                            .collect();
                         view.selected_profile_id = Some(prof.id);
+                        view.pending_name_sync = Some(prof.name.clone());
+                        view.active_monitor_uuid = prof.displays.first().map(|d| d.uuid.clone());
                         view.loaded_profile = Some(prof);
+                        view.draft = None;
+                        view.active_space_by_display.clear();
                         view.status_banner = Some("Captured current workspace.".to_owned());
+                        view.fetch_app_icons(ids, cx);
                         view.refresh_from_agent(cx);
                     }
                     Err(msg) => {
@@ -823,6 +1473,7 @@ impl WorkspacesView {
     }
 
     pub(super) fn preview_selected(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         let Some(id) = self.selected_profile_id else {
             return;
         };
@@ -859,6 +1510,7 @@ impl WorkspacesView {
     }
 
     pub(super) fn run_selected(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         let Some(id) = self.selected_profile_id else {
             return;
         };
@@ -904,6 +1556,7 @@ impl WorkspacesView {
     }
 
     pub(super) fn verify_selected(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         let Some(id) = self.selected_profile_id else {
             return;
         };
@@ -932,7 +1585,7 @@ impl WorkspacesView {
                     view.status_banner = Some(if matched {
                         "Live desktop matches saved profile.".to_owned()
                     } else {
-                        "Live desktop drifted from saved profile (see badges on map).".to_owned()
+                        "Live desktop drifted from saved profile (green = matched, amber = moved, red = missing).".to_owned()
                     });
                     cx.notify();
                 });
@@ -942,10 +1595,20 @@ impl WorkspacesView {
     }
 
     pub(super) fn save_draft(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.draft.take() else {
+        self.close_popovers();
+        let typed_name = self.name_input.read(cx).value().trim().to_owned();
+        let Some(mut draft) = self.draft.take() else {
             return;
         };
-        let profile = draft.working().clone();
+        if !typed_name.is_empty() {
+            draft.working_mut().name = typed_name;
+        }
+        let mut profile = draft.working().clone();
+        profile.updated_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(profile.updated_at_ms, |d| {
+                i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+            });
         self.loaded_profile = Some(profile.clone());
         self.mode = StudioMode::View;
         cx.notify();
@@ -978,10 +1641,11 @@ impl WorkspacesView {
     }
 
     pub(super) fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         let Some(mut copy) = self.active_profile().cloned() else {
             return;
         };
-        let new_id = Uuid::from_u128(copy.id.as_u128().wrapping_add(1));
+        let new_id = Uuid::new_v4();
         copy.id = new_id;
         copy.name = format!("{} Copy", copy.name);
         cx.spawn(async move |this, cx| {
@@ -1013,6 +1677,7 @@ impl WorkspacesView {
     }
 
     pub(super) fn delete_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.close_popovers();
         cx.spawn(async move |this, cx| {
             let ok = cx
                 .background_spawn(async move {
@@ -1036,6 +1701,7 @@ impl WorkspacesView {
                     if view.selected_profile_id == Some(id) {
                         view.selected_profile_id = None;
                         view.loaded_profile = None;
+                        view.draft = None;
                     }
                     view.refresh_from_agent(cx);
                     cx.notify();
@@ -1046,6 +1712,7 @@ impl WorkspacesView {
     }
 
     pub(super) fn undo_delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.close_popovers();
         cx.spawn(async move |this, cx| {
             let restored = cx
                 .background_spawn(async move {
@@ -1068,6 +1735,7 @@ impl WorkspacesView {
                 let _ = this.update(cx, |view, cx| {
                     view.last_deleted_id = None;
                     view.selected_profile_id = Some(prof.id);
+                    view.pending_name_sync = Some(prof.name.clone());
                     view.loaded_profile = Some(prof);
                     view.status_banner = Some("Restored deleted profile.".to_owned());
                     view.refresh_from_agent(cx);
@@ -1079,6 +1747,7 @@ impl WorkspacesView {
     }
 
     pub(super) fn import_legacy(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
         self.status_banner = Some("Importing from Windows Manager…".to_owned());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1112,8 +1781,79 @@ impl WorkspacesView {
     }
 }
 
+fn prefer_color_icon(raw_path: &str) -> PathBuf {
+    let color_path = Path::new(raw_path).with_extension("color.png");
+    if color_path.is_file() {
+        color_path
+    } else {
+        PathBuf::from(raw_path)
+    }
+}
+
+fn apply_frame_with_relative(win: &mut WindowSnapshot, frame: Rect, vis: Rect) {
+    win.frame = frame;
+    if vis.width > 0.0 && vis.height > 0.0 {
+        win.relative_frame = Rect::new(
+            ((frame.x - vis.x) / vis.width).clamp(0.0, 1.0),
+            ((frame.y - vis.y) / vis.height).clamp(0.0, 1.0),
+            (frame.width / vis.width).clamp(0.05, 1.0),
+            (frame.height / vis.height).clamp(0.05, 1.0),
+        );
+    }
+}
+
+fn find_linked_neighbor(
+    profile: &WorkspaceProfile,
+    win: &WindowSnapshot,
+    right_edge: bool,
+) -> Option<LinkedNeighbor> {
+    const EDGE_TOL: f64 = 24.0;
+    let target_x = if right_edge {
+        win.frame.x + win.frame.width
+    } else {
+        win.frame.x
+    };
+    profile
+        .windows
+        .iter()
+        .find(|other| {
+            if other.id == win.id
+                || !other.display_uuid.eq_ignore_ascii_case(&win.display_uuid)
+                || other.placement != win.placement
+            {
+                return false;
+            }
+            let y_overlap = (win.frame.y + win.frame.height)
+                .min(other.frame.y + other.frame.height)
+                - win.frame.y.max(other.frame.y);
+            if y_overlap < 40.0 {
+                return false;
+            }
+            let neighbor_edge = if right_edge {
+                other.frame.x
+            } else {
+                other.frame.x + other.frame.width
+            };
+            (neighbor_edge - target_x).abs() <= EDGE_TOL
+        })
+        .map(|other| LinkedNeighbor {
+            window_id: other.id,
+            start_frame: other.frame,
+            limits: other.resize_limits,
+            is_right_neighbor: right_edge,
+        })
+}
+
 impl Render for WorkspacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(next_name) = self.pending_name_sync.take() {
+            let current = self.name_input.read(cx).value().to_string();
+            if current != next_name {
+                self.name_input
+                    .update(cx, |input, cx| input.set_value(next_name, window, cx));
+            }
+        }
+
         let pal = theme::palette(cx);
         let vp_size = window.viewport_size();
         let total_w = f64::from(f32::from(vp_size.width)).max(960.0);
@@ -1121,17 +1861,31 @@ impl Render for WorkspacesView {
         let cols = compute_column_widths(
             total_w,
             self.sidebar_shown,
-            230.0,
+            215.0,
             self.inspector_shown,
-            270.0,
+            275.0,
         );
+        // Subtract app top nav (~44px), studio toolbar (~46px), and optional edit subheader (~40px).
+        let canvas_h = (total_h
+            - if self.mode == StudioMode::Edit {
+                140.0
+            } else {
+                100.0
+            })
+        .max(320.0);
 
         let center = if self.mode == StudioMode::Layouts {
-            layout_editor::render_layout_editor(self, &pal, cols.canvas_w, total_h, cx)
+            layout_editor::render_layout_editor(self, &pal, cols.canvas_w, canvas_h, cx)
                 .into_any_element()
         } else {
-            canvas::render_canvas(self, &pal, cx).into_any_element()
+            canvas::render_canvas(self, &pal, cols.canvas_w, canvas_h, cx).into_any_element()
         };
+
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "clamped sidebar and inspector widths fit cleanly in f32 pixels"
+        )]
+        let (sidebar_w, inspector_w) = (cols.sidebar_w as f32, cols.inspector_w as f32);
 
         v_flex()
             .flex_1()
@@ -1155,22 +1909,24 @@ impl Render for WorkspacesView {
                 h_flex()
                     .flex_1()
                     .w_full()
+                    .min_h_0()
                     .when(self.sidebar_shown, |row| {
-                        row.child(sidebar::render_sidebar(
-                            self,
-                            &pal,
-                            cols.sidebar_w as f32,
-                            cx,
-                        ))
+                        row.child(sidebar::render_sidebar(self, &pal, sidebar_w, cx))
                     })
-                    .child(center)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .when(
+                                self.mode == StudioMode::Edit && self.active_profile().is_some(),
+                                |col| col.child(toolbar::render_edit_subheader(self, &pal, cx)),
+                            )
+                            .child(center),
+                    )
                     .when(self.inspector_shown, |row| {
-                        row.child(inspector::render_inspector(
-                            self,
-                            &pal,
-                            cols.inspector_w as f32,
-                            cx,
-                        ))
+                        row.child(inspector::render_inspector(self, &pal, inspector_w, cx))
                     }),
             )
     }

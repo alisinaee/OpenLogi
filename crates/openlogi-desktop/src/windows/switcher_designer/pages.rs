@@ -433,6 +433,10 @@ fn studio_controls(
 
 /// The docked workspace strip above the stage: page tabs on the left, studio
 /// backdrop and live Preview controls on the right.
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders custom page tabs plus built-in Clipboard and Workspaces page toggles"
+)]
 pub(super) fn page_strip(
     view: &SwitcherDesignerView,
     cx: &mut Context<SwitcherDesignerView>,
@@ -483,8 +487,8 @@ pub(super) fn page_strip(
         .child(
             control_button("designer-builtin-clipboard")
                 .h(px(32.0))
-                .when(clip_page_on, |b| b.primary())
-                .when(!clip_page_on, |b| b.outline())
+                .when(clip_page_on, Button::primary)
+                .when(!clip_page_on, Button::outline)
                 .label(if clip_page_on {
                     format!("✓ {}", tr!("nav.clipboard"))
                 } else {
@@ -508,8 +512,8 @@ pub(super) fn page_strip(
         .child(
             control_button("designer-builtin-workspaces")
                 .h(px(32.0))
-                .when(ws_page_on, |b| b.primary())
-                .when(!ws_page_on, |b| b.outline())
+                .when(ws_page_on, Button::primary)
+                .when(!ws_page_on, Button::outline)
                 .label(if ws_page_on {
                     format!("✓ {}", tr!("nav.workspaces"))
                 } else {

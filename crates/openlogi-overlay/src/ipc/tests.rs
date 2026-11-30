@@ -65,7 +65,7 @@ fn activation_takes_priority_over_queued_hover_updates() {
         slot: ActionRingSlot::Right,
     };
     assert!(matches!(
-        coalesce_command(hover, activation),
+        coalesce_command(hover.clone(), activation.clone()),
         OverlayCommand::Activate {
             slot: ActionRingSlot::Right,
             ..
@@ -104,7 +104,7 @@ async fn newer_activation_supersedes_a_stale_retry_immediately() {
         slot: ActionRingSlot::Right,
     };
     let (tx, mut rx) = mpsc::unbounded_channel();
-    tx.send(replacement).unwrap();
+    tx.send(replacement.clone()).unwrap();
 
     let (pending, _) = tokio::time::timeout(
         Duration::from_millis(20),
@@ -128,6 +128,7 @@ async fn newer_activation_supersedes_a_stalled_terminal_request() {
     let replacement_sent = std::sync::Arc::new(tokio::sync::Notify::new());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let worker = tokio::spawn({
+        let stale = stale.clone();
         let stale_started = std::sync::Arc::clone(&stale_started);
         let replacement_sent = std::sync::Arc::clone(&replacement_sent);
         async move {
@@ -135,6 +136,7 @@ async fn newer_activation_supersedes_a_stalled_terminal_request() {
                 &mut rx,
                 || Box::pin(async { Some(()) }),
                 move |(), command| {
+                    let stale = stale.clone();
                     let stale_started = std::sync::Arc::clone(&stale_started);
                     let replacement_sent = std::sync::Arc::clone(&replacement_sent);
                     Box::pin(async move {

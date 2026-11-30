@@ -539,7 +539,7 @@ async fn send_commands_with<C>(
         let mut deadline = command_deadline(&command);
         loop {
             while let Ok(next) = rx.try_recv() {
-                (command, deadline) = merge_pending(command, deadline, next);
+                (command, deadline) = merge_pending(&command, deadline, next);
             }
             if client.is_none() {
                 match await_command_attempt(rx, command.clone(), deadline, connect_client()).await {
@@ -612,9 +612,9 @@ async fn await_command_attempt<T>(
                 let Some(next) = next else {
                     return CommandAttempt::Closed;
                 };
-                let mut pending = merge_pending(command.clone(), deadline, next);
+                let mut pending = merge_pending(&command, deadline, next);
                 while let Ok(next) = rx.try_recv() {
-                    pending = merge_pending(pending.0, pending.1, next);
+                    pending = merge_pending(&pending.0, pending.1, next);
                 }
                 if pending.0 != command {
                     return CommandAttempt::Superseded(pending.0, pending.1);
@@ -640,12 +640,12 @@ fn command_deadline(command: &OverlayCommand) -> Option<Instant> {
 }
 
 fn merge_pending(
-    command: OverlayCommand,
+    command: &OverlayCommand,
     deadline: Option<Instant>,
     next: OverlayCommand,
 ) -> (OverlayCommand, Option<Instant>) {
     let pending = coalesce_command(command.clone(), next);
-    let deadline = if pending == command {
+    let deadline = if pending == *command {
         deadline
     } else {
         command_deadline(&pending)
@@ -664,9 +664,9 @@ async fn wait_for_retry(
     tokio::select! {
         () = tokio::time::sleep(Duration::from_millis(100)) => Some((command, deadline)),
         next = rx.recv() => {
-            let mut pending = merge_pending(command, deadline, next?);
+            let mut pending = merge_pending(&command, deadline, next?);
             while let Ok(next) = rx.try_recv() {
-                pending = merge_pending(pending.0, pending.1, next);
+                pending = merge_pending(&pending.0, pending.1, next);
             }
             Some(pending)
         }

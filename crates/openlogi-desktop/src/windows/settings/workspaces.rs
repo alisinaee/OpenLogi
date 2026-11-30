@@ -29,6 +29,10 @@ pub(super) fn workspaces_page() -> SettingPage {
         .group(diagnostics_group())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "declares all Snap-on-Drag settings controls in one cohesive SettingGroup"
+)]
 fn snap_group() -> SettingGroup {
     SettingGroup::new()
         .title("Snap-on-Drag")
@@ -572,6 +576,10 @@ fn stepper_control(
         )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders the interactive workspace global-shortcut table in one panel"
+)]
 fn hotkeys_panel(cx: &mut App) -> gpui::Div {
     let pal = crate::ui::theme::palette(cx);
     let hotkeys = AppState::global(cx)

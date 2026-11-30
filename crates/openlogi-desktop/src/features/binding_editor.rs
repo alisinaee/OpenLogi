@@ -89,11 +89,16 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         Action::PrevTab | Action::PreviousKeypadPage => "action-icons/chevron-left.svg",
         Action::ReloadPage => "action-icons/rotate-cw.svg",
         Action::MissionControl | Action::ShowActionsRing => "action-icons/layout-grid.svg",
-        Action::AppExpose | Action::GShift => "action-icons/layers.svg",
+        Action::AppExpose
+        | Action::GShift
+        | Action::RunWorkspaceProfile(_)
+        | Action::CaptureWorkspace
+        | Action::SwitchVirtualWorkspace(_)
+        | Action::MoveWindowToVirtualWorkspace(_) => "action-icons/layers.svg",
         Action::AppSwitcher => "action-icons/arrow-left-right.svg",
         Action::PreviousDesktop => "action-icons/square-arrow-left.svg",
         Action::NextDesktop => "action-icons/square-arrow-right.svg",
-        Action::ShowDesktop => "action-icons/monitor.svg",
+        Action::ShowDesktop | Action::MoveWindowToDisplay(_) => "action-icons/monitor.svg",
         Action::LaunchpadShow | Action::OpenApplication(_) => "action-icons/grid-3x3.svg",
         Action::LockScreen => "action-icons/lock.svg",
         Action::Screenshot | Action::CaptureRegion => "action-icons/camera.svg",
@@ -118,14 +123,9 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::TapKeyHoldingModifiers(_)
         | Action::TypeText(_) => "action-icons/keyboard.svg",
         Action::RunAppleScript(_) | Action::RunShellCommand(_) => "action-icons/terminal.svg",
-        Action::RunWorkspaceProfile(_)
-        | Action::CaptureWorkspace
-        | Action::SwitchVirtualWorkspace(_)
-        | Action::MoveWindowToVirtualWorkspace(_) => "action-icons/layers.svg",
         Action::NextVirtualWorkspace => "action-icons/next-desktop.svg",
         Action::PrevVirtualWorkspace => "action-icons/previous-desktop.svg",
         Action::SnapWindowToZone { .. } | Action::CycleWindowSize(_) => "action-icons/grid.svg",
-        Action::MoveWindowToDisplay(_) => "action-icons/monitor.svg",
     }
 }
 

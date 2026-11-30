@@ -712,11 +712,16 @@ fn section(pal: Palette, title: String, count: Option<usize>, rows: Vec<AnyEleme
 
 /// The apps tab body (rendered under the sticky search bar): running apps,
 /// then remaining installed apps (deduplicated against running), then picker.
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders running apps, capped installed apps, show-all toggle, and add-by-bundle action"
+)]
 fn apps_body(
     view: &SwitcherDesignerView,
     pal: Palette,
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
+    const IDLE_INSTALLED_CAP: usize = 30;
     let query = view.app_search.read(cx).value().to_string();
     let mut running_seen = BTreeSet::new();
     let running: Vec<(String, String)> = view
@@ -747,7 +752,6 @@ fn apps_body(
                 ),
         );
     }
-    const IDLE_INSTALLED_CAP: usize = 30;
     let placed_ids: BTreeSet<&str> = view
         .draft()
         .rows

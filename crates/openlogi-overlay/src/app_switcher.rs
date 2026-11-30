@@ -108,8 +108,9 @@ pub(crate) struct Panel {
     app_menu: Option<AppContextMenu>,
     /// Selected workspace profile inspected in the Overlay's Workspaces page.
     pub(crate) ws_selected_profile: Option<uuid::Uuid>,
-    /// Active Space filter (`0` = FS, `1..` = Desktop N, `255` = All) per `(profile, display)`.
-    pub(crate) ws_space_filter: BTreeMap<(uuid::Uuid, u8), u8>,
+    /// Active Space selection per `(profile, display)` on the Overlay Workspaces page.
+    pub(crate) ws_space_filter:
+        BTreeMap<(uuid::Uuid, u8), crate::workspace_overlay_page::OverlaySpaceSelection>,
 }
 
 impl Panel {
@@ -503,6 +504,10 @@ impl Panel {
 
     /// One transparent click target over each clickable tile and page tab,
     /// tracking hover and sending clicks to the agent.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders interactive overlay hit targets, right-click display menus, and row scroll/close handlers"
+    )]
     fn pick_targets(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let scale = self.scale;
         let radius_scale = Palette::of(&self.view.appearance).radius_scale;
@@ -636,6 +641,10 @@ impl Panel {
 
     /// Floating right-click context menu for an app tile: lets the user open or
     /// full-screen the app directly on the main display or any connected monitor.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders the right-click per-display placement menu for an app tile"
+    )]
     fn app_menu_layer(
         &self,
         menu: &AppContextMenu,
@@ -656,8 +665,8 @@ impl Panel {
         } else {
             self.view.displays.clone()
         };
-        let row_count = 1 + displays.len() * 2;
-        let est_h = px((26.0 * row_count as f32 + 16.0) * scale);
+        let row_count = u16::try_from(1 + displays.len() * 2).unwrap_or(u16::MAX);
+        let est_h = px((26.0 * f32::from(row_count) + 16.0) * scale);
         let left = menu
             .at
             .x
@@ -1121,6 +1130,10 @@ fn apply_glass(window: &gpui::Window, view: &CanvasView, scale: f32, frame: Size
 /// A new view of the same size, background, and display updates the open window
 /// in place, so moving the pointer does not close and reopen it; otherwise the
 /// window is replaced.
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles in-place panel refresh vs window recreation on size/display/glass changes"
+)]
 pub(crate) fn present(
     cx: &mut App,
     shown: Option<CanvasView>,

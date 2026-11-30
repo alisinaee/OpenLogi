@@ -17,6 +17,11 @@ use uuid::Uuid;
 use super::WorkspacesView;
 use crate::ui::theme::{Palette, Typography as _};
 
+#[expect(
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    reason = "renders the interactive zone layout editor, preset strip, and split/gap controls in f32 UI pixels"
+)]
 pub(super) fn render_layout_editor(
     view: &WorkspacesView,
     pal: &Palette,

@@ -12,7 +12,7 @@
 //! `gpui-component` theme, which this crate deliberately does not depend on, and
 //! the overlay never draws them.
 
-use gpui::{Hsla, rgb};
+use gpui::{Hsla, rgb, rgba};
 
 /// Primary action / selection blue. The brand colour, identical in both
 /// appearances.
@@ -35,6 +35,44 @@ pub fn accent_at_lightness(lightness: f32) -> Hsla {
     Hsla {
         l: lightness,
         ..accent()
+    }
+}
+
+/// Workspace map tile tint (`(fill, stroke)`) shared by Workspace Studio and
+/// the Overlay's Workspaces page:
+/// - Terminal emulators receive a warm amber tint
+/// - All other applications alternate deterministically between indigo and teal
+///   via FNV-1a over `bundle_id` (falling back to `app_name`)
+#[must_use]
+pub fn workspace_tile_tint(bundle_id: Option<&str>, app_name: &str) -> (Hsla, Hsla) {
+    let lower_name = app_name.to_ascii_lowercase();
+    let lower_bid = bundle_id.unwrap_or("").to_ascii_lowercase();
+    let is_terminal = [
+        "terminal",
+        "iterm",
+        "ghostty",
+        "warp",
+        "kitty",
+        "alacritty",
+        "wezterm",
+        "hyper",
+    ]
+    .iter()
+    .any(|kw| lower_name.contains(kw) || lower_bid.contains(kw));
+
+    if is_terminal {
+        return (rgba(0x3d2e_19d4).into(), rgba(0xd99b_38ee).into());
+    }
+    let key = bundle_id.unwrap_or(app_name);
+    let mut h: u32 = 2_166_136_261;
+    for b in key.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    if h & 1 == 0 {
+        (rgba(0x2129_50d4).into(), rgba(0x6b7b_f5ee).into())
+    } else {
+        (rgba(0x143b_3ad4).into(), rgba(0x2fa8_a0ee).into())
     }
 }
 
