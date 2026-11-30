@@ -40,6 +40,7 @@ fn window_page_view(ids: &[u32], pages: &[String], page: u8) -> CanvasView {
         app_statuses: BTreeMap::new(),
         names: BTreeMap::new(),
         clipboard: ClipboardRowData::default(),
+        workspaces: openlogi_core::switcher_layout::WorkspaceRowData::default(),
     };
     SwitcherLayout::default_layout().view_page(&sources, pages, page)
 }

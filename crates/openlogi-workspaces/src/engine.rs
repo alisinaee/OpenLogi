@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use openlogi_workspaces_core::display_map::{match_displays, monitor_set_key, remap_frame};
-use openlogi_workspaces_core::model::{
-    DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement,
-};
+use openlogi_workspaces_core::model::{DisplayIdentity, Rect, SpaceKind, SpacePlacement};
 use openlogi_workspaces_core::profile::{
     OtherAppsPolicy, SavedSpaceKind, SpaceSnapshot, TitleMatch, WindowOrigin, WindowSnapshot,
     WorkspaceProfile,
@@ -91,6 +89,10 @@ impl WorkspaceManager {
 
     /// Capture live windows (optionally filtered by the union of `selectors`)
     /// into a new saved [`WorkspaceProfile`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "captures displays, spaces, deduplicated full-screen windows, and writes the profile atomically"
+    )]
     pub fn capture_profile(
         &self,
         name: String,
@@ -138,22 +140,87 @@ impl WorkspaceManager {
         }
 
         let mut z_index = 0_u32;
+        // Pre-pass: resolve each window's authoritative (SpacePlacement, display_uuid)
+        // from SkyLight spaces first (falling back to frame-center display), and drop
+        // Chrome/Electron thin full-screen toolbar helpers on the same FullScreen space.
+        let mut resolved: Vec<(&LiveWindow, SpacePlacement, String)> = Vec::new();
         for win in &live_windows {
-            let placement = resolve_window_placement(win, &spaces);
+            let (placement, space_disp) =
+                openlogi_workspaces_core::model::resolve_space_and_display(
+                    &win.space_ids,
+                    &spaces,
+                    &displays,
+                );
             if !selectors.is_empty() && !matches_any_selector(win, placement, selectors, &displays)
             {
                 continue;
             }
-            let disp_uuid = win
-                .display_uuid
-                .clone()
+            let disp_uuid = space_disp
+                .or_else(|| win.display_uuid.clone())
                 .or_else(|| displays.first().map(|d| d.uuid.clone()))
                 .unwrap_or_default();
-            let vis = displays
+            // Drop Finder Stage Manager tiny desktop thumbnails with no title.
+            if stage_manager == Some(true)
+                && win.title.is_none()
+                && win
+                    .app
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|b| b.eq_ignore_ascii_case("com.apple.finder"))
+                && win.frame.width.min(win.frame.height) < 140.0
+            {
+                continue;
+            }
+            resolved.push((win, placement, disp_uuid));
+        }
+
+        // Compute max area per (display_uuid, FullScreen position, app key) so thin
+        // full-screen toolbar/tab-strip helper windows (e.g. Chrome 1920×124) are dropped.
+        let mut fs_max_area: std::collections::HashMap<(String, u32, String), f64> =
+            std::collections::HashMap::new();
+        for (win, placement, disp_uuid) in &resolved {
+            if let SpacePlacement::FullScreen { position } = placement {
+                let app_key = win
+                    .app
+                    .bundle_id
+                    .as_deref()
+                    .unwrap_or(&win.app.name)
+                    .to_ascii_lowercase();
+                let area = win.frame.width.max(0.0) * win.frame.height.max(0.0);
+                let entry = fs_max_area
+                    .entry((disp_uuid.to_ascii_lowercase(), *position, app_key))
+                    .or_insert(0.0);
+                if area > *entry {
+                    *entry = area;
+                }
+            }
+        }
+
+        for (win, placement, disp_uuid) in resolved {
+            if let SpacePlacement::FullScreen { position } = placement {
+                let app_key = win
+                    .app
+                    .bundle_id
+                    .as_deref()
+                    .unwrap_or(&win.app.name)
+                    .to_ascii_lowercase();
+                let area = win.frame.width.max(0.0) * win.frame.height.max(0.0);
+                if let Some(&max_area) =
+                    fs_max_area.get(&(disp_uuid.to_ascii_lowercase(), position, app_key))
+                    && max_area > 0.0
+                    && area < max_area * 0.45
+                {
+                    continue;
+                }
+            }
+
+            let disp = displays
                 .iter()
                 .find(|d| d.uuid.eq_ignore_ascii_case(&disp_uuid))
-                .or_else(|| displays.first())
-                .map_or(win.frame, |d| d.visible_frame);
+                .or_else(|| displays.first());
+            let vis = disp.map_or(win.frame, |d| d.visible_frame);
+            let is_fs =
+                win.is_full_screen || matches!(placement, SpacePlacement::FullScreen { .. });
             let relative_frame = Rect::new(
                 if vis.width > 0.0 {
                     ((win.frame.x - vis.x) / vis.width).clamp(0.0, 1.0)
@@ -176,8 +243,16 @@ impl WorkspaceManager {
                     1.0
                 },
             );
+            let snap_id = Uuid::new_v4();
+            if let SpacePlacement::FullScreen { position } = placement
+                && let Some(sp) = profile.spaces.iter_mut().find(|s| {
+                    s.display_uuid.eq_ignore_ascii_case(&disp_uuid) && s.position == position
+                })
+            {
+                sp.full_screen_window_ids.push(snap_id);
+            }
             profile.windows.push(WindowSnapshot {
-                id: Uuid::new_v4(),
+                id: snap_id,
                 app: win.app.clone(),
                 title: win.title.clone(),
                 title_match: TitleMatch::Any,
@@ -187,7 +262,7 @@ impl WorkspaceManager {
                 frame: win.frame,
                 relative_frame,
                 placement,
-                is_full_screen: win.is_full_screen,
+                is_full_screen: is_fs,
                 is_minimized: win.is_minimized,
                 z_index,
                 restore: true,
@@ -530,26 +605,6 @@ fn frame_drifted(a: Rect, b: Rect, tol: f64) -> bool {
         || (a.y - b.y).abs() > tol
         || (a.width - b.width).abs() > tol
         || (a.height - b.height).abs() > tol
-}
-
-fn resolve_window_placement(win: &LiveWindow, spaces: &[DisplaySpaces]) -> SpacePlacement {
-    if win.space_ids.len() > 1 {
-        return SpacePlacement::AllDesktops;
-    }
-    let Some(&space_id) = win.space_ids.first() else {
-        return SpacePlacement::Unknown;
-    };
-    for ds in spaces {
-        if let Some(num) = ds.desktop_number(space_id) {
-            return SpacePlacement::Desktop { number: num };
-        }
-        if let Some(sp) = ds.spaces.iter().find(|s| s.id == space_id)
-            && sp.kind == SpaceKind::Fullscreen
-        {
-            return SpacePlacement::FullScreen { position: sp.index };
-        }
-    }
-    SpacePlacement::Unknown
 }
 
 fn matches_any_selector(

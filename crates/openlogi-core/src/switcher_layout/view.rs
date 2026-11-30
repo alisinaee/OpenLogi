@@ -41,12 +41,24 @@ pub struct ClipboardRowData {
 pub struct WorkspacePreviewDisplay {
     /// Stable display UUID (matching `DisplayIdentity::uuid`).
     pub uuid: String,
-    /// User-visible monitor name.
+    /// User-visible monitor name (`Built-in Retina Display`, `PHL 271V8B`, etc.).
     pub name: String,
     /// Whether this is the primary display.
     pub is_main: bool,
-    /// Display height-to-width ratio in thousandths (e.g. `625` for 16:10).
+    /// Display height-to-width ratio in thousandths (e.g. `625` for 16:10, `1777` for portrait).
     pub aspect_milli: u16,
+    /// Normalized `0..=1000` origin X inside the union of all displays on the desk.
+    #[serde(default)]
+    pub desk_x_milli: u16,
+    /// Normalized `0..=1000` origin Y inside the union of all displays on the desk.
+    #[serde(default)]
+    pub desk_y_milli: u16,
+    /// Normalized `0..=1000` width inside the union of all displays on the desk.
+    #[serde(default)]
+    pub desk_w_milli: u16,
+    /// Normalized `0..=1000` height inside the union of all displays on the desk.
+    #[serde(default)]
+    pub desk_h_milli: u16,
 }
 
 /// Compact window placement carried in [`WorkspaceRowItem::windows`] for
@@ -69,6 +81,9 @@ pub struct WorkspacePreviewWindow {
     pub w_milli: u16,
     /// Normalized `0..=1000` height inside the display frame.
     pub h_milli: u16,
+    /// 0-based Mission Control Space position on the display (for exact Space Strip ordering).
+    #[serde(default)]
+    pub space_position: u8,
 }
 
 /// Compact summary and visual preview of one saved workspace profile carried in

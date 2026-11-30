@@ -300,3 +300,47 @@ pub struct CatalogWindow {
     /// Space IDs this window belongs to.
     pub space_ids: Vec<u64>,
 }
+
+/// Resolve a live window's authoritative [`SpacePlacement`] and owning display
+/// UUID from SkyLight's [`DisplaySpaces`] list (resolving `"Main"` against
+/// `displays`).
+#[must_use]
+pub fn resolve_space_and_display(
+    space_ids: &[u64],
+    spaces: &[DisplaySpaces],
+    displays: &[DisplayIdentity],
+) -> (SpacePlacement, Option<String>) {
+    if space_ids.len() > 1 {
+        return (SpacePlacement::AllDesktops, None);
+    }
+    let Some(&space_id) = space_ids.first() else {
+        return (SpacePlacement::Unknown, None);
+    };
+    let resolve_disp = |id: &str| -> String {
+        if id.eq_ignore_ascii_case("Main") {
+            displays
+                .iter()
+                .find(|d| d.is_main)
+                .map_or_else(|| id.to_owned(), |d| d.uuid.clone())
+        } else {
+            id.to_owned()
+        }
+    };
+    for ds in spaces {
+        if let Some(num) = ds.desktop_number(space_id) {
+            return (
+                SpacePlacement::Desktop { number: num },
+                Some(resolve_disp(&ds.display_identifier)),
+            );
+        }
+        if let Some(sp) = ds.spaces.iter().find(|s| s.id == space_id)
+            && sp.kind == SpaceKind::Fullscreen
+        {
+            return (
+                SpacePlacement::FullScreen { position: sp.index },
+                Some(resolve_disp(&ds.display_identifier)),
+            );
+        }
+    }
+    (SpacePlacement::Unknown, None)
+}

@@ -249,6 +249,7 @@ mod tests {
                 tint: None,
             }],
             clipboard: None,
+            workspaces: None,
         }];
         *observable
             .shown_canvas()

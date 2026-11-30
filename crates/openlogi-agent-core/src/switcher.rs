@@ -298,6 +298,12 @@ impl ObservableSwitcher {
             .iter()
             .filter_map(|item| item.source_app_id.clone())
             .collect();
+        let workspaces = self.observable.workspaces().switcher_row_data();
+        let ws_apps = workspaces
+            .profiles
+            .iter()
+            .flat_map(|p| p.windows.iter())
+            .filter_map(|w| w.bundle_id.clone());
         let wanted = rows
             .pinned
             .iter()
@@ -306,6 +312,7 @@ impl ObservableSwitcher {
             .map(|app| app.app.id.clone())
             .chain(listed)
             .chain(clip_apps)
+            .chain(ws_apps)
             .chain(extra_icon_ids.iter().cloned());
         let missing = missing_icons(wanted, &icons);
         icons.extend(openlogi_inject::app_icons(&missing));
@@ -324,7 +331,7 @@ impl ObservableSwitcher {
             app_statuses,
             names,
             clipboard,
-            workspaces: self.observable.workspaces().switcher_row_data(),
+            workspaces,
         }
     }
 }
@@ -1422,6 +1429,7 @@ mod tests {
                 })),
             ],
             clipboard: None,
+            workspaces: None,
         }];
         *observable
             .pinned_canvas()

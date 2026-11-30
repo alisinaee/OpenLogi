@@ -380,12 +380,10 @@ impl WorkspaceRuntime {
     pub fn widget_reading(&self) -> Reading {
         let obs = self.tx.borrow().clone();
         let count = obs.snapshot.profiles.len();
-        let primary = obs
-            .snapshot
-            .active_run
-            .as_ref()
-            .map(|r| format!("{}/{}", r.current_step, r.total_steps))
-            .unwrap_or_else(|| format!("{count}"));
+        let primary = obs.snapshot.active_run.as_ref().map_or_else(
+            || format!("{count}"),
+            |r| format!("{}/{}", r.current_step, r.total_steps),
+        );
         let secondary = if count == 1 {
             "1 profile".to_owned()
         } else {
@@ -601,7 +599,7 @@ impl WorkspaceRuntime {
             .import_legacy_dir(&source, &std::collections::HashSet::new())
             .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
         self.publish(None, true);
-        Ok(u32::try_from(report.profiles_imported).unwrap_or(u32::MAX))
+        Ok(report.profiles_imported)
     }
 }
 
@@ -644,16 +642,51 @@ fn default_legacy_dir() -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library/Application Support/WindowsManager"))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "computes physical desk bounding boxes and normalized preview frames for every display and window"
+)]
 fn build_profile_preview(
     profile: &WorkspaceProfile,
 ) -> (Vec<WorkspacePreviewDisplay>, Vec<WorkspacePreviewWindow>) {
     let mut sorted_displays = profile.displays.clone();
     sorted_displays.sort_by_key(|d| !d.is_main);
+
+    // Compute physical desk union bounding box so monitors keep their exact
+    // real arrangement (horizontal + vertical/portrait monitors!).
+    let (min_x, min_y, max_x, max_y) = sorted_displays.iter().fold(
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |(lx, ty, rx, by), d| {
+            (
+                lx.min(d.frame.x),
+                ty.min(d.frame.y),
+                rx.max(d.frame.x + d.frame.width),
+                by.max(d.frame.y + d.frame.height),
+            )
+        },
+    );
+    let union_w = (max_x - min_x).max(1.0);
+    let union_h = (max_y - min_y).max(1.0);
+    let to_milli = |v: f64| -> u16 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "normalized 0..=1 fraction scaled to 0..=1000 fits in u16"
+        )]
+        let m = (v.clamp(0.0, 1.0) * 1000.0).round() as u16;
+        m
+    };
+
     let preview_displays: Vec<WorkspacePreviewDisplay> = sorted_displays
         .iter()
         .map(|d| {
             let ratio = if d.frame.width > 1.0 && d.frame.height > 1.0 {
-                ((d.frame.height / d.frame.width) * 1000.0).clamp(400.0, 1000.0)
+                ((d.frame.height / d.frame.width) * 1000.0).clamp(400.0, 2200.0)
             } else {
                 625.0
             };
@@ -668,6 +701,10 @@ fn build_profile_preview(
                 name: d.name.clone(),
                 is_main: d.is_main,
                 aspect_milli,
+                desk_x_milli: to_milli((d.frame.x - min_x) / union_w),
+                desk_y_milli: to_milli((d.frame.y - min_y) / union_h),
+                desk_w_milli: to_milli(d.frame.width / union_w),
+                desk_h_milli: to_milli(d.frame.height / union_h),
             }
         })
         .collect();
@@ -706,10 +743,25 @@ fn build_profile_preview(
             let m = (v.clamp(0.0, 1.0) * 1000.0).round() as u16;
             m
         };
-        let desktop = match w.placement {
-            SpacePlacement::Desktop { number } => u8::try_from(number).unwrap_or(1),
-            SpacePlacement::FullScreen { .. } => 0,
-            SpacePlacement::AllDesktops | SpacePlacement::Unknown => 1,
+        let (desktop, space_position) = match w.placement {
+            SpacePlacement::Desktop { number } => {
+                let pos = profile
+                    .spaces
+                    .iter()
+                    .find(|s| {
+                        s.display_uuid.eq_ignore_ascii_case(&w.display_uuid)
+                            && s.desktop_number == Some(number)
+                    })
+                    .map_or(number, |s| s.position);
+                (
+                    u8::try_from(number).unwrap_or(1),
+                    u8::try_from(pos).unwrap_or(u8::MAX),
+                )
+            }
+            SpacePlacement::FullScreen { position } => {
+                (0, u8::try_from(position).unwrap_or(u8::MAX))
+            }
+            SpacePlacement::AllDesktops | SpacePlacement::Unknown => (1, 0),
         };
         preview_windows.push(WorkspacePreviewWindow {
             app_name: w.app.name.clone(),
@@ -720,6 +772,7 @@ fn build_profile_preview(
             y_milli: to_milli(ry),
             w_milli: to_milli(rw),
             h_milli: to_milli(rh),
+            space_position,
         });
     }
     (preview_displays, preview_windows)
