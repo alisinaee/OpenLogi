@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::binding::KeyCombo;
 
@@ -199,6 +200,77 @@ pub struct WorkspaceDebugSettings {
     pub debug_log_enabled: bool,
 }
 
+/// One explicit monitor-set → profile mapping for Auto Profile.
+///
+/// Owned here because it is persisted in `config.toml`; `openlogi-workspaces-core`
+/// re-exports it for its decision rules.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoProfileMapping {
+    /// Canonical monitor-set key (`monitor_set_key` in `openlogi-workspaces-core`).
+    pub monitor_set_key: String,
+    /// Saved profile restored when this monitor set is active.
+    pub profile_id: Uuid,
+}
+
+/// Auto Profile: restore a saved profile when the connected monitor set changes.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "auto-profile config carries independent master and trigger switches"
+)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoProfileConfig {
+    /// Master enable switch.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Trigger on display connect/disconnect.
+    #[serde(default)]
+    pub on_monitor_change: bool,
+    /// Trigger on wake from sleep (not wired yet).
+    #[serde(default)]
+    pub on_wake: bool,
+    /// Trigger on screen unlock (not wired yet).
+    #[serde(default)]
+    pub on_unlock: bool,
+    /// Seconds a changed monitor set must stay stable before Auto Profile fires.
+    #[serde(default)]
+    pub delay_seconds: u16,
+    /// Minimum seconds between two automatic restores.
+    #[serde(default)]
+    pub cooldown_seconds: u16,
+    /// Explicit monitor-set → profile mappings.
+    #[serde(default)]
+    pub mappings: Vec<AutoProfileMapping>,
+}
+
+/// Target Desktop for a [`PinRule`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PinTarget {
+    /// Pin to 1-based Desktop `number` on `display_uuid` (main display when `None`).
+    Desktop {
+        /// Optional display UUID.
+        display_uuid: Option<String>,
+        /// 1-based Desktop number.
+        number: u32,
+    },
+    /// Assign to all Desktops.
+    AllDesktops,
+}
+
+/// Automatic Space-pinning rule for newly seen windows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinRule {
+    /// Stable rule UUID.
+    pub id: Uuid,
+    /// Target bundle ID (case-insensitive).
+    pub bundle_id: String,
+    /// Optional case-insensitive title substring filter.
+    pub title_contains: Option<String>,
+    /// Target Desktop placement.
+    pub target: PinTarget,
+    /// Whether this rule is active.
+    pub enabled: bool,
+}
+
 /// App-wide native Workspaces & Window Management preferences stored in
 /// `config.toml` under `[app_settings.workspaces]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +302,12 @@ pub struct WorkspaceSettings {
     /// Show a dedicated Workspaces page inside the App Switcher overlay.
     #[serde(default = "default_true")]
     pub switcher_page: bool,
+    /// Auto Profile: restore a saved profile when the monitor set changes.
+    #[serde(default)]
+    pub auto_profile: AutoProfileConfig,
+    /// Automatic Space-pinning rules for newly opened windows.
+    #[serde(default)]
+    pub pins: Vec<PinRule>,
 }
 
 impl Default for WorkspaceSettings {
@@ -244,6 +322,8 @@ impl Default for WorkspaceSettings {
             add_missing_desktops: false,
             capture_browser_tabs: false,
             switcher_page: true,
+            auto_profile: AutoProfileConfig::default(),
+            pins: Vec::new(),
         }
     }
 }

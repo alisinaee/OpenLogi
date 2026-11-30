@@ -81,11 +81,12 @@ impl WorkspaceRuntime {
         }
     }
 
-    /// Start the background loop that applies persisted Space Guard settings.
-    /// Must run inside the tokio runtime. A second call replaces the first loop,
-    /// which stops when its handle is dropped.
-    pub fn start_services(&self) {
-        let services = services::Services::spawn(Arc::clone(&self.platform));
+    /// Start the background loop that applies persisted Space Guard, Auto Profile and
+    /// Pin settings. Must run inside the tokio runtime. A second call replaces the first
+    /// loop, which stops when its handle is dropped. The loop holds only a `Weak` to this
+    /// runtime, so it cannot keep the runtime alive.
+    pub fn start_services(self: &Arc<Self>) {
+        let services = services::Services::spawn(self);
         *self.services.lock().unwrap_or_else(PoisonError::into_inner) = Some(services);
     }
 

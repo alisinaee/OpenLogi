@@ -23,6 +23,7 @@ pub(super) fn workspaces_page() -> SettingPage {
         .group(snap_group())
         .group(restore_group())
         .group(spaces_group())
+        .group(auto_profile_group())
         .group(virtual_workspaces_group())
         .group(hotkeys_group())
         .group(mcp_group())
@@ -317,6 +318,97 @@ fn spaces_group() -> SettingGroup {
                 ),
             )
             .description("Automatically restore saved Desktop ordering when drift is confirmed."),
+        )
+}
+
+fn auto_profile_group() -> SettingGroup {
+    SettingGroup::new()
+        .title("Auto Profile")
+        .item(
+            SettingItem::new(
+                "Enable Auto Profile",
+                SettingField::switch(
+                    |cx| {
+                        AppState::global(cx)
+                            .read(cx)
+                            .workspace_settings()
+                            .auto_profile
+                            .enabled
+                    },
+                    |val, cx| {
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| ws.auto_profile.enabled = val)
+                                .emit(cx);
+                        });
+                    },
+                ),
+            )
+            .description("Restore a mapped Workspace profile automatically when conditions match."),
+        )
+        .item(
+            SettingItem::new(
+                "Restore on monitor change",
+                SettingField::switch(
+                    |cx| {
+                        AppState::global(cx)
+                            .read(cx)
+                            .workspace_settings()
+                            .auto_profile
+                            .on_monitor_change
+                    },
+                    |val, cx| {
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    ws.auto_profile.on_monitor_change = val;
+                                })
+                                .emit(cx);
+                        });
+                    },
+                ),
+            )
+            .description("Check the monitor set when displays are connected or disconnected."),
+        )
+        .item(
+            SettingItem::new(
+                "Stable delay",
+                SettingField::render(|_, _, cx| {
+                    let current = AppState::global(cx)
+                        .read(cx)
+                        .workspace_settings()
+                        .auto_profile
+                        .delay_seconds;
+                    stepper_control(
+                        "auto-profile-delay",
+                        format!("{current} s"),
+                        current > 0,
+                        current < 30,
+                        |cx| {
+                            AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_workspace_settings(|ws| {
+                                        ws.auto_profile.delay_seconds =
+                                            ws.auto_profile.delay_seconds.saturating_sub(2);
+                                    })
+                                    .emit(cx);
+                            });
+                        },
+                        |cx| {
+                            AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_workspace_settings(|ws| {
+                                        ws.auto_profile.delay_seconds =
+                                            (ws.auto_profile.delay_seconds + 2).min(30);
+                                    })
+                                    .emit(cx);
+                            });
+                        },
+                        cx,
+                    )
+                }),
+            )
+            .description("How long a changed monitor set must stay stable before restoring."),
         )
 }
 

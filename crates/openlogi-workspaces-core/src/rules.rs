@@ -15,37 +15,7 @@ pub enum AutoProfileTrigger {
     Unlock,
 }
 
-/// Maps a canonical `monitor_set_key` to a saved workspace profile UUID.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AutoProfileMapping {
-    /// Order-independent key produced by [`crate::display_map::monitor_set_key`].
-    pub monitor_set_key: String,
-    /// Profile to restore when this monitor set is active.
-    pub profile_id: Uuid,
-}
-
-/// Configuration for automatic profile switching.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "auto-profile config carries independent master and trigger switches"
-)]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AutoProfileConfig {
-    /// Master enable switch.
-    pub enabled: bool,
-    /// Trigger on display connect/disconnect.
-    pub on_monitor_change: bool,
-    /// Trigger on wake from sleep.
-    pub on_wake: bool,
-    /// Trigger on screen unlock.
-    pub on_unlock: bool,
-    /// Debounce window in seconds for display reconfiguration bursts.
-    pub delay_seconds: u16,
-    /// Minimum cooldown in seconds between two automatic restores.
-    pub cooldown_seconds: u16,
-    /// Explicit monitor-set → profile mappings.
-    pub mappings: Vec<AutoProfileMapping>,
-}
+pub use openlogi_core::workspaces::{AutoProfileConfig, AutoProfileMapping};
 
 /// Decide whether an automatic restore should fire for `trigger` and `monitor_set_key`.
 #[must_use]

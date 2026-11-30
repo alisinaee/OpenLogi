@@ -249,6 +249,8 @@ pub use succession::Identity;
 ///      `WorkspaceRowData`, [`WorkspaceObservation`], [`SwitcherWorkspaceAction`],
 ///      `Agent::observe_workspaces`, `switcher_workspace_action`, and
 ///      `workspace_*` profile/capture/plan/run/verify/import RPCs appended last.
+///      `WorkspaceSettings::{auto_profile, pins}` (Auto Profile and Pin rules,
+///      `AutoProfileConfig` / `PinRule`) appended last in the settings struct.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the

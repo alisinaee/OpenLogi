@@ -5,7 +5,6 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::model::{DisplaySpaces, SpaceKind};
 use crate::restore::LiveWindow;
@@ -177,34 +176,7 @@ pub fn detect_space_order_drift(
     drifts
 }
 
-/// Target Space for a [`PinRule`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PinTarget {
-    /// Pin to 1-based Desktop `number` on `display_uuid` (or main display when `None`).
-    Desktop {
-        /// Optional display UUID.
-        display_uuid: Option<String>,
-        /// 1-based Desktop number.
-        number: u32,
-    },
-    /// Assign to all Desktops.
-    AllDesktops,
-}
-
-/// Automatic Space-pinning rule evaluated when a new window appears.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PinRule {
-    /// Stable rule UUID.
-    pub id: Uuid,
-    /// Target bundle ID (case-insensitive).
-    pub bundle_id: String,
-    /// Optional case-insensitive title substring filter.
-    pub title_contains: Option<String>,
-    /// Target Desktop placement.
-    pub target: PinTarget,
-    /// Whether this rule is active.
-    pub enabled: bool,
-}
+pub use openlogi_core::workspaces::{PinRule, PinTarget};
 
 /// Mutable per-session state preventing `PinWatcher` from fighting manual drags.
 #[derive(Clone, Debug, Default)]
@@ -304,6 +276,7 @@ fn resolve_desktop_space(
 mod tests {
     use super::*;
     use crate::model::{AppRef, Rect, SpaceInfo};
+    use uuid::Uuid;
 
     fn sample_spaces() -> DisplaySpaces {
         DisplaySpaces {

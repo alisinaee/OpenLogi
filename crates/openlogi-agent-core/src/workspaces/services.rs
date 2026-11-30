@@ -1,17 +1,30 @@
 //! Background loop that runs the Workspaces controllers against the live config.
 //!
-//! Only Space Guard is wired. Auto Profile (`AutoProfileConfig`) and Pin Watcher
-//! (`PinRule`) have no persisted home in `openlogi_core::workspaces::WorkspaceSettings`,
-//! so there is no setting for the loop to read and they stay unwired.
+//! Each 2 s tick re-reads `[app_settings.workspaces]` and drives three controllers:
+//! - Space Guard: baseline and drift checks over Desktop order.
+//! - Auto Profile: when the monitor set changes and stays stable, restore the
+//!   mapped profile through [`WorkspaceRuntime::profile_run`]. The debounce lives here
+//!   ([`MonitorChangeDebounce`]); the controller is given `delay_seconds = 0` so it
+//!   applies only the mapping and cooldown rules.
+//! - Pins: each live window is offered to [`PinWatcherController`], which moves it
+//!   itself when a rule matches. Trigger wake and unlock are persisted but not wired yet.
 
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use openlogi_core::config::Config;
+use openlogi_workspaces::auto_profile::AutoProfileController;
+use openlogi_workspaces::pin_watcher::PinWatcherController;
 use openlogi_workspaces::platform::WorkspacePlatform;
 use openlogi_workspaces::space_guard::SpaceGuardController;
-use openlogi_workspaces_core::spaces::SpaceDrift;
+use openlogi_workspaces_core::display_map::monitor_set_key;
+use openlogi_workspaces_core::restore::RestoreScope;
+use openlogi_workspaces_core::rules::{AutoProfileConfig, AutoProfileTrigger};
+use openlogi_workspaces_core::spaces::{PinRule, SpaceDrift};
 use tokio::sync::oneshot;
+use uuid::Uuid;
+
+use super::WorkspaceRuntime;
 
 /// Period between background checks. The config is re-read on every tick.
 const TICK: Duration = Duration::from_secs(2);
@@ -23,10 +36,14 @@ pub(crate) struct Services {
 }
 
 impl Services {
-    /// Spawn the loop on the current tokio runtime.
-    pub(crate) fn spawn(platform: Arc<dyn WorkspacePlatform>) -> Self {
+    /// Spawn the loop on the current tokio runtime. The loop keeps only a `Weak`
+    /// reference to `runtime` and exits once the runtime is dropped.
+    pub(crate) fn spawn(runtime: &Arc<WorkspaceRuntime>) -> Self {
         let (stop, mut stopped) = oneshot::channel::<()>();
-        let space_guard = Arc::new(Mutex::new(SpaceGuardLoop::new(platform)));
+        let weak: Weak<WorkspaceRuntime> = Arc::downgrade(runtime);
+        let state = Arc::new(Mutex::new(ServicesState::new(Arc::clone(
+            &runtime.platform,
+        ))));
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(TICK);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -35,19 +52,171 @@ impl Services {
                     _ = &mut stopped => break,
                     _ = ticker.tick() => {}
                 }
-                let guard = Arc::clone(&space_guard);
-                // Config reads and Space queries are blocking; keep them off the executor.
-                if let Err(err) = tokio::task::spawn_blocking(move || {
-                    guard.lock().unwrap_or_else(PoisonError::into_inner).tick();
+                let Some(runtime) = weak.upgrade() else { break };
+                let shared = Arc::clone(&state);
+                // Config reads, display queries and window moves are blocking.
+                let to_run = tokio::task::spawn_blocking(move || {
+                    shared.lock().unwrap_or_else(PoisonError::into_inner).tick()
                 })
-                .await
-                {
-                    tracing::warn!(?err, "workspace services tick did not complete");
+                .await;
+                match to_run {
+                    Ok(Some(profile_id)) => {
+                        if let Err(err) = runtime
+                            .profile_run(profile_id, RestoreScope::whole(), false)
+                            .await
+                        {
+                            tracing::warn!(%profile_id, ?err, "auto profile restore failed");
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(err) => tracing::warn!(?err, "workspace services tick did not complete"),
                 }
             }
         });
         Self { _stop: stop }
     }
+}
+
+/// Ticks a changed monitor set must be seen on before Auto Profile fires:
+/// `ceil(delay_seconds / 2)`, at least one, because each tick is two seconds.
+fn stable_ticks_for(delay_seconds: u16) -> u32 {
+    u32::from(delay_seconds).div_ceil(2).max(1)
+}
+
+/// Pure debounce for the monitor-set key.
+///
+/// The first observed key becomes the stable key without firing. A different key
+/// must be observed on `required_ticks` consecutive ticks before it becomes the stable
+/// key and fires once. A flicker back to the stable key resets the count.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MonitorChangeDebounce {
+    stable: Option<String>,
+    candidate: Option<String>,
+    candidate_ticks: u32,
+}
+
+impl MonitorChangeDebounce {
+    /// Feed one observed key. Returns `Some(key)` only on the tick that accepts a change.
+    fn observe(&mut self, key: &str, required_ticks: u32) -> Option<String> {
+        let Some(stable) = self.stable.as_deref() else {
+            self.stable = Some(key.to_owned());
+            return None;
+        };
+        if stable == key {
+            self.candidate = None;
+            self.candidate_ticks = 0;
+            return None;
+        }
+        if self.candidate.as_deref() == Some(key) {
+            self.candidate_ticks += 1;
+        } else {
+            self.candidate = Some(key.to_owned());
+            self.candidate_ticks = 1;
+        }
+        if self.candidate_ticks < required_ticks.max(1) {
+            return None;
+        }
+        self.stable = Some(key.to_owned());
+        self.candidate = None;
+        self.candidate_ticks = 0;
+        Some(key.to_owned())
+    }
+}
+
+fn auto_profile_config(settings: &AutoProfileConfig) -> AutoProfileConfig {
+    AutoProfileConfig {
+        // The loop debounces; the controller must not debounce a second time.
+        delay_seconds: 0,
+        ..settings.clone()
+    }
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .unwrap_or(i64::MAX)
+}
+
+/// Everything one tick needs: the platform, the three controllers, and their transition state.
+struct ServicesState {
+    platform: Arc<dyn WorkspacePlatform>,
+    space_guard: SpaceGuardLoop,
+    auto_profile: AutoProfileController,
+    debounce: MonitorChangeDebounce,
+    pins: PinWatcherController,
+    applied_pins: Vec<PinRule>,
+}
+
+impl ServicesState {
+    fn new(platform: Arc<dyn WorkspacePlatform>) -> Self {
+        Self {
+            space_guard: SpaceGuardLoop::new(Arc::clone(&platform)),
+            auto_profile: AutoProfileController::new(AutoProfileConfig::default()),
+            debounce: MonitorChangeDebounce::default(),
+            pins: PinWatcherController::new(Arc::clone(&platform), Vec::new()),
+            applied_pins: Vec::new(),
+            platform,
+        }
+    }
+
+    /// One blocking tick. Returns a profile to restore when Auto Profile fires.
+    fn tick(&mut self) -> Option<Uuid> {
+        let workspaces = match Config::load_or_default() {
+            Ok(config) => config.app_settings.workspaces,
+            Err(err) => {
+                tracing::warn!(?err, "workspace services: could not read the config");
+                return None;
+            }
+        };
+        self.space_guard.tick(workspaces.space_guard);
+        self.pins_tick(&workspaces.pins);
+        self.auto_profile_tick(&workspaces.auto_profile)
+    }
+
+    fn pins_tick(&mut self, rules: &[PinRule]) {
+        if rules != self.applied_pins.as_slice() {
+            self.pins.set_rules(rules.to_vec());
+            self.applied_pins = rules.to_vec();
+        }
+        if self.applied_pins.is_empty() {
+            return;
+        }
+        let Ok(windows) = self.platform.live_windows() else {
+            return;
+        };
+        let now = now_ms();
+        for window in &windows {
+            // The controller moves the window itself when a rule matches.
+            let _ = self.pins.evaluate_window(window, now);
+        }
+    }
+
+    fn auto_profile_tick(&mut self, settings: &AutoProfileConfig) -> Option<Uuid> {
+        // Keep the debounce tracking the live key even while disabled, so enabling
+        // Auto Profile does not fire for a change that happened earlier.
+        let displays = self.platform.live_displays().ok()?;
+        let key = monitor_set_key(&displays);
+        let changed = self
+            .debounce
+            .observe(&key, stable_ticks_for(settings.delay_seconds));
+        self.auto_profile.set_config(auto_profile_config(settings));
+        if !(settings.enabled && settings.on_monitor_change) {
+            return None;
+        }
+        changed?;
+        self.auto_profile
+            .evaluate(AutoProfileTrigger::MonitorChange, &displays, now_ms())
+    }
+}
+
+/// Space Guard controller plus its transition state, driven by [`ServicesState`].
+struct SpaceGuardLoop {
+    controller: SpaceGuardController,
+    tracker: GuardTracker,
 }
 
 /// What one Space Guard tick should do, decided without touching the platform.
@@ -114,12 +283,6 @@ impl GuardTracker {
     }
 }
 
-/// Space Guard controller plus its transition state, driven by [`Services`].
-struct SpaceGuardLoop {
-    controller: SpaceGuardController,
-    tracker: GuardTracker,
-}
-
 impl SpaceGuardLoop {
     fn new(platform: Arc<dyn WorkspacePlatform>) -> Self {
         Self {
@@ -128,15 +291,8 @@ impl SpaceGuardLoop {
         }
     }
 
-    /// One blocking tick: re-read the config, then baseline or check.
-    fn tick(&mut self) {
-        let settings = match Config::load_or_default() {
-            Ok(config) => config.app_settings.workspaces.space_guard,
-            Err(err) => {
-                tracing::warn!(?err, "space guard: could not read the config");
-                return;
-            }
-        };
+    /// One Space Guard step for the given settings.
+    fn tick(&mut self, settings: openlogi_core::workspaces::SpaceGuardSettings) {
         match self.tracker.next_step(settings.watch_enabled) {
             GuardStep::Idle => {}
             GuardStep::Baseline => match self.controller.record_baseline() {
@@ -235,5 +391,42 @@ mod tests {
         assert!(!t.note_failure(), "repeats stay quiet");
         t.note_success();
         assert!(t.note_failure(), "a failure after success logs again");
+    }
+
+    #[test]
+    fn first_monitor_key_is_baseline_and_never_fires() {
+        let mut d = MonitorChangeDebounce::default();
+        assert_eq!(d.observe("A", 1), None);
+        assert_eq!(d.observe("A", 1), None);
+    }
+
+    #[test]
+    fn flicker_back_to_stable_key_is_ignored() {
+        let mut d = MonitorChangeDebounce::default();
+        assert_eq!(d.observe("A", 2), None);
+        assert_eq!(d.observe("B", 2), None);
+        assert_eq!(d.observe("A", 2), None);
+        assert_eq!(d.observe("B", 2), None, "count restarted after the flicker");
+        assert_eq!(d.observe("A", 2), None);
+    }
+
+    #[test]
+    fn stable_change_fires_once_after_required_ticks() {
+        let mut d = MonitorChangeDebounce::default();
+        assert_eq!(d.observe("A", 2), None);
+        assert_eq!(d.observe("B", 2), None);
+        assert_eq!(d.observe("B", 2), Some("B".to_owned()));
+        assert_eq!(d.observe("B", 2), None, "settled change does not refire");
+        assert_eq!(d.observe("A", 2), None);
+        assert_eq!(d.observe("A", 2), Some("A".to_owned()));
+    }
+
+    #[test]
+    fn stable_ticks_round_up_and_never_zero() {
+        assert_eq!(stable_ticks_for(0), 1);
+        assert_eq!(stable_ticks_for(1), 1);
+        assert_eq!(stable_ticks_for(2), 1);
+        assert_eq!(stable_ticks_for(3), 2);
+        assert_eq!(stable_ticks_for(10), 5);
     }
 }
