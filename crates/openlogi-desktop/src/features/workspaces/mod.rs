@@ -15,10 +15,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window, actions, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{
+    WindowExt as _,
+    button::ButtonVariant,
+    dialog::DialogButtonProps,
     h_flex,
     input::{InputEvent, InputState},
     v_flex,
@@ -41,6 +45,30 @@ use openlogi_workspaces_core::wire::{CaptureSelector, SkyLightHealth, WorkspaceC
 use uuid::Uuid;
 
 use crate::ui::theme::{self, Typography as _};
+
+/// Key context of the Workspace Studio root. The Studio's key bindings in
+/// `app/menu.rs` are scoped to it, so they only fire while focus is inside the view.
+pub(crate) const WORKSPACES_KEY_CONTEXT: &str = "Workspaces";
+
+actions!(
+    workspaces,
+    [
+        /// Save the open Studio draft.
+        SaveDraft,
+        /// Run the selected profile.
+        RunSelected,
+        /// Enter Edit mode from View mode.
+        EnterEdit,
+        /// Undo the last draft edit (Edit mode only).
+        UndoEdit,
+        /// Redo the last undone draft edit (Edit mode only).
+        RedoEdit,
+        /// Close the open capture dialog and any popover.
+        DismissOverlay,
+        /// Remove the selected window tile from the draft (Edit mode only).
+        RemoveSelectedWindow,
+    ]
+);
 
 /// Active top-level mode in the inline Workspace Studio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +192,7 @@ pub struct WorkspacesView {
     pub(super) active_layout: ZoneLayout,
     pub(super) selected_zone_id: Option<Uuid>,
     pub(super) active_drag: Option<ActiveTileDrag>,
+    focus_handle: FocusHandle,
 }
 
 impl WorkspacesView {
@@ -211,6 +240,7 @@ impl WorkspacesView {
                 }
             });
 
+        let focus_handle = cx.focus_handle();
         let view = Self {
             mode: StudioMode::View,
             inspector_tab: InspectorTab::Selection,
@@ -256,6 +286,7 @@ impl WorkspacesView {
             active_layout,
             selected_zone_id,
             active_drag: None,
+            focus_handle,
         };
         view.refresh_from_agent(cx);
         Self::spawn_live_observer(cx);
@@ -340,6 +371,18 @@ impl WorkspacesView {
         self.show_add_app_menu = false;
         self.show_new_profile_menu = false;
         self.show_problems_popover = false;
+    }
+
+    /// Escape: close the capture dialog (named or selective) and any popover.
+    /// Move keyboard focus into the Studio so its shortcuts fire without a click first.
+    pub(crate) fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        self.focus_handle.focus(window, cx);
+    }
+
+    fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
+        self.capture_modal = None;
+        self.close_popovers();
+        cx.notify();
     }
 
     pub(super) fn icon_for_app(&self, bundle_id: Option<&str>, app_name: &str) -> Option<&PathBuf> {
@@ -2105,8 +2148,40 @@ impl WorkspacesView {
         .detach();
     }
 
-    pub(super) fn delete_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// Ask before deleting: the profile is only removed (to Trash, with undo)
+    /// when the user confirms.
+    pub(super) fn delete_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popovers();
+        let name = self
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| "this profile".to_owned(), |p| p.name.clone());
+        let title = format!("Delete \"{name}\"?");
+        let body = format!("\"{name}\" will be moved to Trash. You can undo this right after.");
+        let view = cx.entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            alert
+                .title(title.clone())
+                .description(body.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text("Move to Trash")
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text("Cancel")
+                        .show_cancel(true),
+                )
+                .on_ok({
+                    let view = view.clone();
+                    move |_, _, cx| {
+                        view.update(cx, |_, cx| Self::perform_delete(cx, id));
+                        true
+                    }
+                })
+        });
+    }
+
+    fn perform_delete(cx: &mut Context<Self>, id: Uuid) {
         cx.spawn(async move |this, cx| {
             let ok = cx
                 .background_spawn(async move {
@@ -2127,10 +2202,18 @@ impl WorkspacesView {
             if ok.is_some() {
                 let _ = this.update(cx, |view, cx| {
                     view.last_deleted_id = Some(id);
+                    // Per-profile canvas selection and any in-flight gesture or capture
+                    // dialog must not outlive the profile they were made against.
+                    view.selected_window_id = None;
+                    view.active_monitor_uuid = None;
+                    view.active_space_by_display.clear();
+                    view.active_drag = None;
+                    view.capture_modal = None;
                     if view.selected_profile_id == Some(id) {
                         view.selected_profile_id = None;
                         view.loaded_profile = None;
                         view.draft = None;
+                        view.mode = StudioMode::View;
                     }
                     view.refresh_from_agent(cx);
                     cx.notify();
@@ -2328,6 +2411,39 @@ impl Render for WorkspacesView {
             .relative()
             .flex_1()
             .size_full()
+            .track_focus(&self.focus_handle)
+            .key_context(WORKSPACES_KEY_CONTEXT)
+            .on_action(cx.listener(|v, _: &SaveDraft, _, cx| {
+                if v.draft.is_some() {
+                    v.save_draft(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &RunSelected, _, cx| {
+                if v.mode == StudioMode::View {
+                    v.run_selected(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &EnterEdit, _, cx| {
+                if v.mode == StudioMode::View {
+                    v.enter_edit_mode(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &UndoEdit, _, cx| {
+                if v.mode == StudioMode::Edit {
+                    v.undo_edit(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &RedoEdit, _, cx| {
+                if v.mode == StudioMode::Edit {
+                    v.redo_edit(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &DismissOverlay, _, cx| v.dismiss_overlay(cx)))
+            .on_action(cx.listener(|v, _: &RemoveSelectedWindow, _, cx| {
+                if v.mode == StudioMode::Edit && v.selected_window_id.is_some() {
+                    v.remove_selected_window(cx);
+                }
+            }))
             .child(toolbar::render_toolbar(self, &pal, cx))
             .when_some(self.countdown_secs, |el, secs| {
                 use gpui_component::Sizable as _;

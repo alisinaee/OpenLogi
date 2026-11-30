@@ -174,8 +174,8 @@ pub(super) fn render_sidebar(
                                                 .ghost()
                                                 .xsmall()
                                                 .label("Delete")
-                                                .on_click(cx.listener(move |v, _, _, cx| {
-                                                    v.delete_profile(id, cx);
+                                                .on_click(cx.listener(move |v, _, window, cx| {
+                                                    v.delete_profile(id, window, cx);
                                                 })),
                                         ),
                                 )

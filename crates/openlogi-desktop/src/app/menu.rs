@@ -13,6 +13,10 @@ use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
 use openlogi_core::brand::{HELP_URL, RELEASES_URL, REPO_URL};
 use url::Url;
 
+use crate::features::workspaces::{
+    DismissOverlay, EnterEdit, RedoEdit, RemoveSelectedWindow, RunSelected, SaveDraft, UndoEdit,
+    WORKSPACES_KEY_CONTEXT,
+};
 use crate::state::AppState;
 use crate::ui::battery::value_label;
 
@@ -124,6 +128,18 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("secondary-4", SelectClipboard, Some(APP_KEY_CONTEXT)),
         KeyBinding::new("alt-left", NavigateBack, Some(APP_KEY_CONTEXT)),
         KeyBinding::new("escape", Dismiss, Some(DIALOG_KEY_CONTEXT)),
+        KeyBinding::new("secondary-s", SaveDraft, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-r", RunSelected, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-e", EnterEdit, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-z", UndoEdit, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-shift-z", RedoEdit, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("escape", DismissOverlay, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new(
+            "backspace",
+            RemoveSelectedWindow,
+            Some(WORKSPACES_KEY_CONTEXT),
+        ),
+        KeyBinding::new("delete", RemoveSelectedWindow, Some(WORKSPACES_KEY_CONTEXT)),
     ]);
 
     cx.set_menus(menus(cx));

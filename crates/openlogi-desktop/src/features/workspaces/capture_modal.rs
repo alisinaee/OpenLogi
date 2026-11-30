@@ -10,7 +10,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::{
-    Sizable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::Input,
@@ -366,6 +366,7 @@ pub(super) fn render_capture_modal(
                                 .primary()
                                 .small()
                                 .label(format!("Save Profile ({chosen_count}w)"))
+                                .disabled(chosen_count == 0)
                                 .on_click(cx.listener(|v, _, _, cx| {
                                     v.commit_selective_capture(cx);
                                 })),
