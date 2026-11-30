@@ -49,6 +49,27 @@ pub(super) enum InspectorTab {
     Live,
 }
 
+/// Active drag or resize operation on a window tile in Edit mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TileDragKind {
+    Move,
+    ResizeRight,
+    ResizeBottom,
+    ResizeBottomRight,
+}
+
+/// Live pointer drag state for direct canvas manipulation in Edit mode.
+#[derive(Clone, Debug)]
+pub(super) struct ActiveTileDrag {
+    pub(super) window_id: Uuid,
+    pub(super) kind: TileDragKind,
+    pub(super) start_mouse: gpui::Point<gpui::Pixels>,
+    pub(super) start_frame: Rect,
+    pub(super) display_visible: Rect,
+    pub(super) px_per_pt: f64,
+    pub(super) moved: bool,
+}
+
 /// Inline Workspace Studio & Zone Layout Editor mounted inside [`crate::app::AppView`].
 pub struct WorkspacesView {
     pub(super) mode: StudioMode,
@@ -73,6 +94,7 @@ pub struct WorkspacesView {
     pub(super) status_banner: Option<String>,
     pub(super) active_layout: ZoneLayout,
     pub(super) selected_zone_id: Option<Uuid>,
+    pub(super) active_drag: Option<ActiveTileDrag>,
 }
 
 impl WorkspacesView {
@@ -105,6 +127,7 @@ impl WorkspacesView {
             status_banner: None,
             active_layout,
             selected_zone_id,
+            active_drag: None,
         };
         view.refresh_from_agent(cx);
         view
@@ -163,6 +186,139 @@ impl WorkspacesView {
         if let Some(draft) = self.draft.as_mut()
             && draft.redo()
         {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn begin_tile_drag(
+        &mut self,
+        window_id: Uuid,
+        kind: TileDragKind,
+        start_mouse: gpui::Point<gpui::Pixels>,
+        display_visible: Rect,
+        px_per_pt: f64,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_window_id = Some(window_id);
+        self.inspector_shown = true;
+        if self.mode != StudioMode::Edit {
+            cx.notify();
+            return;
+        }
+        if self.draft.is_none()
+            && let Some(p) = self.loaded_profile.clone()
+        {
+            self.draft = Some(DraftSession::new(p));
+        }
+        let Some(start_frame) = self
+            .active_profile()
+            .and_then(|p| p.windows.iter().find(|w| w.id == window_id))
+            .map(|w| w.frame)
+        else {
+            cx.notify();
+            return;
+        };
+        self.active_drag = Some(ActiveTileDrag {
+            window_id,
+            kind,
+            start_mouse,
+            start_frame,
+            display_visible,
+            px_per_pt: px_per_pt.max(0.01),
+            moved: false,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn update_tile_drag(
+        &mut self,
+        mouse_pos: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.active_drag.as_mut() else {
+            return;
+        };
+        let dx_pt = (f64::from(f32::from(mouse_pos.x)) - f64::from(f32::from(drag.start_mouse.x)))
+            / drag.px_per_pt;
+        let dy_pt = (f64::from(f32::from(mouse_pos.y)) - f64::from(f32::from(drag.start_mouse.y)))
+            / drag.px_per_pt;
+        if dx_pt.abs() < 1.0 && dy_pt.abs() < 1.0 && !drag.moved {
+            return;
+        }
+        drag.moved = true;
+        let vis = drag.display_visible;
+        let sf = drag.start_frame;
+        let min_w = (vis.width * 0.12).max(160.0);
+        let min_h = (vis.height * 0.12).max(120.0);
+        let next = match drag.kind {
+            TileDragKind::Move => {
+                let x = (sf.x + dx_pt).clamp(vis.x, (vis.x + vis.width - sf.width).max(vis.x));
+                let y = (sf.y + dy_pt).clamp(vis.y, (vis.y + vis.height - sf.height).max(vis.y));
+                Rect::new(x, y, sf.width, sf.height)
+            }
+            TileDragKind::ResizeRight => {
+                let w = (sf.width + dx_pt).clamp(min_w, (vis.x + vis.width - sf.x).max(min_w));
+                Rect::new(sf.x, sf.y, w, sf.height)
+            }
+            TileDragKind::ResizeBottom => {
+                let h = (sf.height + dy_pt).clamp(min_h, (vis.y + vis.height - sf.y).max(min_h));
+                Rect::new(sf.x, sf.y, sf.width, h)
+            }
+            TileDragKind::ResizeBottomRight => {
+                let w = (sf.width + dx_pt).clamp(min_w, (vis.x + vis.width - sf.x).max(min_w));
+                let h = (sf.height + dy_pt).clamp(min_h, (vis.y + vis.height - sf.y).max(min_h));
+                Rect::new(sf.x, sf.y, w, h)
+            }
+        };
+        let win_id = drag.window_id;
+        if let Some(draft) = self.draft.as_mut()
+            && let Some(win) = draft
+                .working_mut()
+                .windows
+                .iter_mut()
+                .find(|w| w.id == win_id)
+        {
+            win.frame = next;
+            if vis.width > 0.0 && vis.height > 0.0 {
+                win.relative_frame = Rect::new(
+                    ((next.x - vis.x) / vis.width).clamp(0.0, 1.0),
+                    ((next.y - vis.y) / vis.height).clamp(0.0, 1.0),
+                    (next.width / vis.width).clamp(0.05, 1.0),
+                    (next.height / vis.height).clamp(0.05, 1.0),
+                );
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn finish_tile_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.active_drag.take()
+            && drag.moved
+        {
+            let win_id = drag.window_id;
+            if let Some(final_frame) = self
+                .active_profile()
+                .and_then(|p| p.windows.iter().find(|w| w.id == win_id))
+                .map(|w| (w.frame, w.relative_frame))
+            {
+                // Record the completed drag as a single Undo step.
+                if let Some(draft) = self.draft.as_mut() {
+                    if let Some(win) = draft
+                        .working_mut()
+                        .windows
+                        .iter_mut()
+                        .find(|w| w.id == win_id)
+                    {
+                        win.frame = drag.start_frame;
+                    }
+                    draft.apply(move |p| {
+                        if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
+                            win.frame = final_frame.0;
+                            win.relative_frame = final_frame.1;
+                        }
+                    });
+                }
+            }
             cx.notify();
         }
     }
@@ -926,7 +1082,7 @@ impl Render for WorkspacesView {
             layout_editor::render_layout_editor(self, &pal, cols.canvas_w, total_h, cx)
                 .into_any_element()
         } else {
-            canvas::render_canvas(self, &pal, cols.canvas_w, total_h, cx).into_any_element()
+            canvas::render_canvas(self, &pal, cx).into_any_element()
         };
 
         v_flex()

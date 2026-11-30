@@ -67,23 +67,49 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
 
         let mut out = Vec::new();
         for (pid, cat_wins) in by_pid {
+            // Only capture regular user-facing apps (matches Windows Manager's WorkspaceScanner).
+            if !app_launcher::is_regular_app(pid) {
+                continue;
+            }
             let Some(app_ref) = app_launcher::app_ref_for_pid(pid) else {
                 continue;
             };
+            if is_excluded_system_app(&app_ref) {
+                continue;
+            }
             let ax_wins = ax::scan_app_windows(pid);
             let ax_by_wid: HashMap<u32, ax::AxWindowInfo> = ax_wins
                 .into_iter()
                 .filter_map(|info| info.window_id.map(|wid| (wid, info)))
                 .collect();
 
-            for (idx_in_app, cw) in cat_wins.into_iter().enumerate() {
+            let mut idx_in_app = 0u32;
+            for cw in cat_wins {
                 let ax_info = ax_by_wid.get(&cw.window_id);
+                let is_minimized = ax_info.is_some_and(|i| i.is_minimized);
                 let frame = ax_info.and_then(|i| i.frame).unwrap_or(cw.frame);
-                let display_uuid = Some(displays::display_uuid_for_frame(&displays, frame));
                 let space_ids = spaces_by_wid
                     .get(&cw.window_id)
                     .cloned()
                     .unwrap_or_default();
+
+                // Drop tiny helper/overlay windows (< 100pt on either axis) and off-Space
+                // phantom windows that are not minimized.
+                if frame.width.min(frame.height) < 100.0 {
+                    continue;
+                }
+                if space_ids.is_empty() && !is_minimized {
+                    continue;
+                }
+                // Drop non-standard AX subroles (sheets, popovers, tooltips) when AX reports them.
+                if let Some(info) = ax_info
+                    && let Some(subrole) = info.subrole.as_deref()
+                    && subrole != "AXStandardWindow"
+                {
+                    continue;
+                }
+
+                let display_uuid = Some(displays::display_uuid_for_frame(&displays, frame));
                 let title = ax_info.map(|i| i.title.clone()).filter(|t| !t.is_empty());
                 out.push(LiveWindow {
                     window_id: cw.window_id,
@@ -91,13 +117,14 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                     app: app_ref.clone(),
                     title,
                     document_path: ax_info.and_then(|i| i.document_path.clone()),
-                    index_in_app: u32::try_from(idx_in_app).unwrap_or(u32::MAX),
+                    index_in_app: idx_in_app,
                     frame,
                     space_ids,
                     display_uuid,
-                    is_minimized: ax_info.is_some_and(|i| i.is_minimized),
+                    is_minimized,
                     is_full_screen: ax_info.is_some_and(|i| i.is_full_screen),
                 });
+                idx_in_app += 1;
             }
         }
         Ok(out)
@@ -140,4 +167,35 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
     fn read_window_frame(&self, pid: i32, window_id: u32) -> Option<Rect> {
         ax::read_window_frame(pid, window_id)
     }
+}
+
+fn is_excluded_system_app(app: &AppRef) -> bool {
+    let lower_name = app.name.to_ascii_lowercase();
+    if matches!(
+        lower_name.as_str(),
+        "dock"
+            | "window server"
+            | "control center"
+            | "systemuiserver"
+            | "notification center"
+            | "windowmanager"
+            | "openlogi"
+            | "openlogi dev"
+            | "openlogi-desktop"
+    ) {
+        return true;
+    }
+    app.bundle_id.as_deref().is_some_and(|bid| {
+        let lower = bid.to_ascii_lowercase();
+        lower.starts_with("org.openlogi.")
+            || matches!(
+                lower.as_str(),
+                "com.apple.dock"
+                    | "com.apple.controlcenter"
+                    | "com.apple.systemuiserver"
+                    | "com.apple.notificationcenterui"
+                    | "com.apple.windowmanager"
+                    | "dev.windowsmanager.windowsmanager"
+            )
+    })
 }

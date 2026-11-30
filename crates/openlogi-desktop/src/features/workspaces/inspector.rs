@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    Context, IntoElement, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -49,7 +50,14 @@ pub(super) fn render_inspector(
         .border_color(pal.border)
         .bg(pal.panel)
         .child(tab_bar)
-        .child(body)
+        .child(
+            div()
+                .id("ws-inspector-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body),
+        )
 }
 
 fn tab_btn(

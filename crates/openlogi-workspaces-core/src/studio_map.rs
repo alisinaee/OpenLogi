@@ -186,6 +186,12 @@ impl DraftSession {
         &self.working
     }
 
+    /// Mutable access to the current working profile (for live drag previews
+    /// before committing a single Undo step on release).
+    pub const fn working_mut(&mut self) -> &mut WorkspaceProfile {
+        &mut self.working
+    }
+
     /// Whether the working copy differs from the saved baseline.
     #[must_use]
     pub fn is_dirty(&self) -> bool {

@@ -305,6 +305,10 @@ pub fn window_catalog() -> Result<Vec<CatalogWindow>, PlatformError> {
         else {
             continue;
         };
+        let alpha = dict_f64(&dict, "kCGWindowAlpha").unwrap_or(1.0);
+        if alpha <= 0.01 {
+            continue;
+        }
         let owner_name = dict_string(&dict, "kCGWindowOwnerName").unwrap_or_default();
         let bounds = dict_dict(&dict, "kCGWindowBounds").map_or_else(Rect::default, |b| {
             Rect::new(

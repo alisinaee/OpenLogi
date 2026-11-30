@@ -3,11 +3,19 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use objc2_app_kit::NSRunningApplication;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::NSString;
 use openlogi_workspaces_core::model::AppRef;
 
 use crate::platform::StepActionOutcome;
+
+/// Returns `true` when `pid` is a regular user-facing application (not a
+/// background helper, menu-bar agent, AutoFill service, or system daemon).
+#[must_use]
+pub fn is_regular_app(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
+}
 
 /// Resolve an [`AppRef`] for a running process `pid`.
 #[must_use]

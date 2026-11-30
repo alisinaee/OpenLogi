@@ -119,8 +119,16 @@ impl WorkspaceManager {
                 } else {
                     None
                 };
+                let resolved_disp_uuid = if ds.display_identifier.eq_ignore_ascii_case("Main") {
+                    displays
+                        .iter()
+                        .find(|d| d.is_main)
+                        .map_or_else(|| ds.display_identifier.clone(), |d| d.uuid.clone())
+                } else {
+                    ds.display_identifier.clone()
+                };
                 profile.spaces.push(SpaceSnapshot {
-                    display_uuid: ds.display_identifier.clone(),
+                    display_uuid: resolved_disp_uuid,
                     position: sp.index,
                     kind: SavedSpaceKind::from(sp.kind),
                     desktop_number,

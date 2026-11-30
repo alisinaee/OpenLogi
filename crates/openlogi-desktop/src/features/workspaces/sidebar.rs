@@ -170,7 +170,14 @@ pub(super) fn render_sidebar(
                     ),
             )
         })
-        .child(list)
+        .child(
+            div()
+                .id("ws-sidebar-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(list),
+        )
         .child(
             v_flex()
                 .gap_1()
