@@ -438,11 +438,23 @@ pub(super) fn render_canvas(
                 .w_full()
                 .min_h_0()
                 .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| {
-                    if v.active_drag.is_some() {
+                    if v.active_drag.is_none() {
+                        return;
+                    }
+                    // The button was released outside the surface, so no mouse-up arrived here.
+                    if ev.pressed_button == Some(MouseButton::Left) {
                         v.update_tile_drag(ev.position, cx);
+                    } else {
+                        v.finish_tile_drag(cx);
                     }
                 }))
                 .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                        v.finish_tile_drag(cx);
+                    }),
+                )
+                .on_mouse_up_out(
                     MouseButton::Left,
                     cx.listener(|v, _: &MouseUpEvent, _, cx| {
                         v.finish_tile_drag(cx);

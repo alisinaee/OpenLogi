@@ -39,8 +39,21 @@ pub fn dispatch(command: &DeeplinkCommand, cx: &mut gpui::App) {
             windows::main_window::ensure(cx);
             app::menu::check_for_updates(cx);
         }
-        Cmd::OpenWorkspaces | Cmd::RunWorkspace { .. } => {
+        Cmd::OpenWorkspaces => {
             windows::main_window::open_section(app::MainSection::Workspaces, cx);
+        }
+        Cmd::RunWorkspace {
+            profile,
+            monitor,
+            desktop,
+            app,
+        } => {
+            let (profile, monitor, desktop, app) =
+                (profile.clone(), monitor.clone(), *desktop, app.clone());
+            windows::main_window::with_workspaces_view(
+                move |ws, cx| ws.run_from_link(profile, monitor, desktop, app, cx),
+                cx,
+            );
         }
         Cmd::CaptureWorkspace { name } => {
             let name = name.clone();

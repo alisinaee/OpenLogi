@@ -1383,6 +1383,7 @@ impl WorkspacesView {
         self.compare = None;
         self.preview_plan = None;
         self.draft = None;
+        self.loaded_profile = None;
         self.mode = StudioMode::View;
         self.active_space_by_display.clear();
         self.active_monitor_uuid = None;
@@ -1405,8 +1406,12 @@ impl WorkspacesView {
                     })
                 })
                 .await;
-            if let Some(prof) = loaded {
-                let _ = this.update(cx, |view, cx| {
+            let _ = this.update(cx, |view, cx| {
+                // A newer selection superseded this load; leave its state alone.
+                if view.selected_profile_id != Some(id) {
+                    return;
+                }
+                if let Some(prof) = loaded {
                     let ids: Vec<String> = prof
                         .windows
                         .iter()
@@ -1416,9 +1421,9 @@ impl WorkspacesView {
                     view.active_monitor_uuid = prof.displays.first().map(|d| d.uuid.clone());
                     view.loaded_profile = Some(prof);
                     view.fetch_app_icons(ids, cx);
-                    cx.notify();
-                });
-            }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -1867,6 +1872,67 @@ impl WorkspacesView {
         let Some(id) = self.selected_profile_id else {
             return;
         };
+        self.run_profile_scoped(id, RestoreScope::whole(), cx);
+    }
+
+    /// Run a deeplink `RunWorkspace` request. The profile may be a UUID or a
+    /// case-insensitive name; names are resolved against the agent's profile
+    /// list inside the background task, so this works before the view has
+    /// loaded its own list.
+    pub(crate) fn run_from_link(
+        &mut self,
+        profile: String,
+        monitor: Option<String>,
+        desktop: Option<u32>,
+        app: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_popovers();
+        let scope = RestoreScope {
+            monitors: monitor.into_iter().collect(),
+            desktops: desktop.into_iter().collect(),
+            apps: app.into_iter().collect(),
+        };
+        self.status_banner = Some("Resolving workspace…".to_owned());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let resolved = cx
+                .background_spawn(async move {
+                    if let Ok(id) = Uuid::parse_str(&profile) {
+                        return Ok(id);
+                    }
+                    let rt = openlogi_core::worker::runtime().map_err(|e| e.to_string())?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        let summaries = client
+                            .workspace_profiles_list(tarpc::context::current())
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map_err(|e| format!("{e:?}"))?;
+                        summaries
+                            .into_iter()
+                            .find(|s| s.name.eq_ignore_ascii_case(&profile))
+                            .map(|s| s.id)
+                            .ok_or_else(|| format!("no workspace named '{profile}'"))
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| match resolved {
+                Ok(id) => view.run_profile_scoped(id, scope, cx),
+                Err(msg) => {
+                    view.status_banner = Some(format!("Run failed: {msg}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Restore `id` limited to `scope` and report the outcome in the status banner.
+    fn run_profile_scoped(&mut self, id: Uuid, scope: RestoreScope, cx: &mut Context<Self>) {
         self.status_banner = Some("Restoring workspace…".to_owned());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1879,12 +1945,7 @@ impl WorkspacesView {
                                 .await
                                 .map_err(|e| e.to_string())?;
                         client
-                            .workspace_profile_run(
-                                tarpc::context::current(),
-                                id,
-                                RestoreScope::whole(),
-                                false,
-                            )
+                            .workspace_profile_run(tarpc::context::current(), id, scope, false)
                             .await
                             .map_err(|e| e.to_string())?
                             .map(|b| *b)
@@ -1953,6 +2014,8 @@ impl WorkspacesView {
         let Some(mut draft) = self.draft.take() else {
             return;
         };
+        // Kept so a failed IPC save can put the user's edits back.
+        let backup = draft.clone();
         if !typed_name.is_empty() {
             draft.working_mut().name = typed_name;
         }
@@ -1962,33 +2025,46 @@ impl WorkspacesView {
             .map_or(profile.updated_at_ms, |d| {
                 i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
             });
-        self.loaded_profile = Some(profile.clone());
+        let saved_id = profile.id;
+        let previous_loaded = self.loaded_profile.replace(profile.clone());
         self.mode = StudioMode::View;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let saved = cx
+            let saved: Result<(), String> = cx
                 .background_spawn(async move {
-                    let rt = openlogi_core::worker::runtime().ok()?;
+                    let rt = openlogi_core::worker::runtime().map_err(|e| e.to_string())?;
                     rt.block_on(async {
                         let client =
                             openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
                                 .await
-                                .ok()?;
+                                .map_err(|e| e.to_string())?;
                         client
                             .workspace_profile_save(tarpc::context::current(), Box::new(profile))
                             .await
-                            .ok()?
-                            .ok()
+                            .map_err(|e| e.to_string())?
+                            .map_err(|e| format!("{e:?}"))
                     })
                 })
                 .await;
-            if saved.is_some() {
-                let _ = this.update(cx, |view, cx| {
-                    view.status_banner = Some("Saved profile changes.".to_owned());
-                    view.refresh_from_agent(cx);
-                    cx.notify();
-                });
-            }
+            let _ = this.update(cx, |view, cx| {
+                match saved {
+                    Ok(()) => {
+                        view.status_banner = Some("Saved profile changes.".to_owned());
+                        view.refresh_from_agent(cx);
+                    }
+                    Err(msg) if view.selected_profile_id == Some(saved_id) => {
+                        view.draft = Some(backup);
+                        view.loaded_profile = previous_loaded;
+                        view.mode = StudioMode::Edit;
+                        view.status_banner = Some(format!("Save failed: {msg}"));
+                    }
+                    // The user moved to another profile; don't graft these edits onto it.
+                    Err(msg) => {
+                        view.status_banner = Some(format!("Save failed: {msg}"));
+                    }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
