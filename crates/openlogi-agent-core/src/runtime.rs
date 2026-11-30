@@ -10,6 +10,7 @@ mod button;
 pub mod hook;
 mod pointer;
 pub mod scroll;
+mod snap_gesture;
 
 use std::collections::HashMap;
 use std::io;

@@ -23,6 +23,7 @@ use tracing::{debug, info, warn};
 
 use super::button::PressControl;
 use super::scroll::ScrollInputHandle;
+use super::snap_gesture;
 use super::{
     ActionDispatchTarget, ActionDispatcher, PointerPress, PointerSelection, PressToken,
     log_bound_action,
@@ -530,6 +531,7 @@ pub fn start(
     scroll: ScrollInputHandle,
     monitor: SharedEventMonitor,
     flow: FlowInput,
+    snap: Arc<openlogi_workspaces::snap::SnapRuntime>,
 ) -> Option<Hook> {
     if !Hook::has_accessibility() {
         warn!(
@@ -541,6 +543,8 @@ pub fn start(
 
     // Actions never run on the tap callback thread (HID CGEventTap freeze hazard).
     let action_tx = spawn_action_worker(dispatcher.clone());
+    // Snap edges are forwarded to a worker; the callback only observes them.
+    let snap_edges = snap_gesture::spawn(snap);
 
     // The per-hold pointer accumulator lives in the thread-local `HOLD`; the
     // callback must never block — see the freeze-hazard note in `macos.rs`.
@@ -552,19 +556,26 @@ pub fn start(
                     id,
                     pressed,
                     device,
-                } => handle_button(
-                    id,
-                    pressed,
-                    device.as_ref(),
-                    &hooks,
-                    &dispatcher,
-                    openlogi_hook::frontmost_safari_pid,
-                ),
+                } => {
+                    if id == ButtonId::LeftClick {
+                        snap_gesture::observe_left_button(&snap_edges, pressed);
+                    }
+                    handle_button(
+                        id,
+                        pressed,
+                        device.as_ref(),
+                        &hooks,
+                        &dispatcher,
+                        openlogi_hook::frontmost_safari_pid,
+                    )
+                }
                 MouseEvent::Moved { delta_x, delta_y } => {
                     flow.moved();
+                    snap_gesture::observe_moved(&snap_edges);
                     handle_moved(delta_x, delta_y, &hooks, &dispatcher)
                 }
                 MouseEvent::CaptureInterrupted => {
+                    snap_gesture::observe_interrupted(&snap_edges);
                     HOLD.with_borrow_mut(HoldState::cancel);
                     HELD_KEYS.with_borrow_mut(HashSet::clear);
                     dispatcher.cancel_hook_thread_buttons();

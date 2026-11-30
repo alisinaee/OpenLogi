@@ -33,7 +33,7 @@ use tracing::{debug, error, warn};
 
 use crate::{
     CursorPosition, Delivery, EventDisposition, EventTapInfo, ForegroundApp, HookBackend,
-    HookError, HookEvent, MouseEvent, TapLocation,
+    HookError, HookEvent, KeyModifiers, MouseEvent, TapLocation,
 };
 pub use foreground::ForegroundApplicationObserver;
 use foreground::observe_frontmost_application;
@@ -275,6 +275,11 @@ impl HookBackend for Backend {
             x: point.x,
             y: point.y,
         })
+    }
+
+    /// Read the held modifier keys from the HID-state source (no tap, no permission).
+    fn held_modifiers() -> KeyModifiers {
+        probe::held_modifiers()
     }
 }
 

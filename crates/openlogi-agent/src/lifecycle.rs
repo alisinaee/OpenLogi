@@ -749,6 +749,7 @@ impl Running {
             self.inputs.scroll_input.clone(),
             Arc::clone(&self.event_monitor),
             self.shared.flow.input(),
+            self.observable.workspaces().snap().clone(),
         )
     }
 

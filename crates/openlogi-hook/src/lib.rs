@@ -499,6 +499,11 @@ trait HookBackend {
     fn cursor_position() -> Option<CursorPosition> {
         None
     }
+
+    /// See [`crate::held_modifiers`]. Nothing reads as held where the OS offers no read.
+    fn held_modifiers() -> KeyModifiers {
+        KeyModifiers::default()
+    }
 }
 
 /// The backend for a platform with no hook: every default, and a
@@ -827,6 +832,15 @@ pub fn watch_frontmost_application_activations(
 #[must_use]
 pub fn cursor_position() -> Option<CursorPosition> {
     Backend::cursor_position()
+}
+
+/// Return the modifier keys held right now, read from the HID-state source.
+///
+/// Like [`cursor_position`], this reads hardware state without installing a tap
+/// and needs no permission. It must not be called from a tap callback.
+#[must_use]
+pub fn held_modifiers() -> KeyModifiers {
+    Backend::held_modifiers()
 }
 
 #[cfg(target_os = "macos")]
