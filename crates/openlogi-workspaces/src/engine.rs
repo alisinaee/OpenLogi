@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use openlogi_workspaces_core::display_map::{match_displays, monitor_set_key, remap_frame};
-use openlogi_workspaces_core::model::{DisplayIdentity, Rect, SpaceKind, SpacePlacement};
+use openlogi_workspaces_core::model::{
+    DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement,
+};
 use openlogi_workspaces_core::profile::{
     OtherAppsPolicy, SavedSpaceKind, SpaceSnapshot, TitleMatch, WindowOrigin, WindowSnapshot,
     WorkspaceProfile,
@@ -103,7 +105,7 @@ impl WorkspaceManager {
             return Err(WorkspaceError::PermissionDenied);
         }
         let displays = self.platform.live_displays().map_err(map_platform_err)?;
-        let spaces = self.platform.display_spaces().unwrap_or_default();
+        let spaces = self.platform.display_spaces().map_err(map_platform_err)?;
         let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
         let stage_manager = self.platform.live_stage_manager();
 
@@ -286,7 +288,7 @@ impl WorkspaceManager {
     ) -> Result<RestorePlan, WorkspaceError> {
         let profile = self.store.load_profile(id).map_err(map_store_err)?;
         let displays = self.platform.live_displays().map_err(map_platform_err)?;
-        let spaces = self.platform.display_spaces().unwrap_or_default();
+        let spaces = self.platform.display_spaces().map_err(map_platform_err)?;
         let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
         let stage_manager = self.platform.live_stage_manager();
         Ok(build_restore_plan(
@@ -338,6 +340,22 @@ impl WorkspaceManager {
         result
     }
 
+    /// Re-read the Space list after app launches. A failed read keeps
+    /// `previous` and records a warning, so the restore neither aborts midway
+    /// nor plans against an empty Space list.
+    fn refreshed_spaces(
+        &self,
+        previous: Vec<DisplaySpaces>,
+        report: &mut RestoreReport,
+    ) -> Vec<DisplaySpaces> {
+        self.platform.display_spaces().unwrap_or_else(|err| {
+            report.warnings.push(format!(
+                "could not refresh Space list after launching apps; using the previous snapshot: {err}"
+            ));
+            previous
+        })
+    }
+
     async fn run_profile_locked(
         &self,
         id: Uuid,
@@ -348,7 +366,7 @@ impl WorkspaceManager {
     ) -> Result<RestoreReport, WorkspaceError> {
         let profile = self.store.load_profile(id).map_err(map_store_err)?;
         let displays = self.platform.live_displays().map_err(map_platform_err)?;
-        let spaces = self.platform.display_spaces().unwrap_or_default();
+        let spaces = self.platform.display_spaces().map_err(map_platform_err)?;
         let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
         let stage_manager = self.platform.live_stage_manager();
 
@@ -410,7 +428,7 @@ impl WorkspaceManager {
 
         if launched_any {
             let refreshed_windows = self.platform.live_windows().map_err(map_platform_err)?;
-            let refreshed_spaces = self.platform.display_spaces().unwrap_or_default();
+            let refreshed_spaces = self.refreshed_spaces(spaces, &mut report);
             plan = build_restore_plan(
                 &profile,
                 &displays,
@@ -525,8 +543,11 @@ impl WorkspaceManager {
             }
             if let Some(actual) = self.platform.read_window_frame(pid, window_id)
                 && frame_drifted(actual, target, FRAME_TOLERANCE_PT)
+                && matches!(
+                    self.platform.place_window(pid, window_id, target, false),
+                    StepActionOutcome::Ok { .. }
+                )
             {
-                let _ = self.platform.place_window(pid, window_id, target, false);
                 report.settled_windows += 1;
             }
         }
@@ -710,6 +731,7 @@ mod tests {
         windows: Mutex<Vec<LiveWindow>>,
         drifted_frame: Option<Rect>,
         skip_place: bool,
+        spaces_fail: bool,
         place_calls: Mutex<u32>,
     }
 
@@ -719,6 +741,7 @@ mod tests {
                 windows: Mutex::new(windows),
                 drifted_frame: None,
                 skip_place: false,
+                spaces_fail: false,
                 place_calls: Mutex::new(0),
             }
         }
@@ -753,6 +776,9 @@ mod tests {
         }
 
         fn display_spaces(&self) -> Result<Vec<DisplaySpaces>, PlatformError> {
+            if self.spaces_fail {
+                return Err(PlatformError::Failed("SkyLight unavailable".into()));
+            }
             Ok(vec![DisplaySpaces {
                 display_identifier: "D1".into(),
                 display_name: Some("Main".into()),
@@ -861,6 +887,21 @@ mod tests {
         fn read_window_frame(&self, _pid: i32, _window_id: u32) -> Option<Rect> {
             self.drifted_frame
         }
+    }
+
+    #[test]
+    fn plan_restore_fails_when_display_spaces_unavailable() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let profile = WorkspaceProfile::new(Uuid::from_u128(1), "Dev", "D1", 0);
+        store.save_profile(&profile).expect("save");
+
+        let mut fake = FakePlatform::new(Vec::new());
+        fake.spaces_fail = true;
+        let mgr = WorkspaceManager::new(store, Arc::new(fake));
+
+        let result = mgr.plan_restore(profile.id, &RestoreScope::whole());
+        assert!(matches!(result, Err(WorkspaceError::Runtime(_))));
     }
 
     #[tokio::test]

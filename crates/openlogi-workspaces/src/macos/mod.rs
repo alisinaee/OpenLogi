@@ -56,7 +56,12 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
         }
         let catalog = skylight::window_catalog()?;
         let window_ids: Vec<u32> = catalog.iter().map(|w| w.window_id).collect();
-        let spaces_by_wid: HashMap<u32, Vec<u64>> = skylight::spaces_for_windows(&window_ids);
+        let spaces_by_wid = skylight::spaces_for_windows(&window_ids);
+        if spaces_by_wid.is_none() {
+            tracing::warn!(
+                "SkyLight Space lookup unavailable; keeping off-Space windows in the live scan"
+            );
+        }
         let displays = displays::live_displays().unwrap_or_default();
 
         // Group catalog windows by PID so each app is scanned once via AX.
@@ -89,7 +94,8 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                 let is_minimized = ax_info.is_some_and(|i| i.is_minimized);
                 let frame = ax_info.and_then(|i| i.frame).unwrap_or(cw.frame);
                 let space_ids = spaces_by_wid
-                    .get(&cw.window_id)
+                    .as_ref()
+                    .and_then(|map| map.get(&cw.window_id))
                     .cloned()
                     .unwrap_or_default();
 
@@ -98,7 +104,8 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                 if frame.width.min(frame.height) < 100.0 {
                     continue;
                 }
-                if space_ids.is_empty() && !is_minimized {
+                // Only filter phantoms when the Space lookup actually answered.
+                if spaces_by_wid.is_some() && space_ids.is_empty() && !is_minimized {
                     continue;
                 }
                 // Drop non-standard AX subroles (sheets, popovers, tooltips) when AX reports them.

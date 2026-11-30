@@ -190,8 +190,12 @@ pub fn place_window(
         ));
     }
 
-    let observed = read_element_frame(&win).unwrap_or(target_frame);
-    StepActionOutcome::ok_frame(observed)
+    // A failed read-back means the placement is unverified, not that it landed
+    // on `target_frame`; report success without a frame rather than inventing one.
+    match read_element_frame(&win) {
+        Some(observed) => StepActionOutcome::ok_frame(observed),
+        None => StepActionOutcome::ok(),
+    }
 }
 
 /// Toggle native full-screen mode on `(pid, window_id)`.

@@ -191,11 +191,14 @@ pub fn read_display_spaces() -> Result<Vec<DisplaySpaces>, PlatformError> {
 }
 
 /// Query which Space IDs each window ID currently belongs to.
+///
+/// Returns `None` when SkyLight (or its `SLSCopySpacesForWindows` symbol) is
+/// unavailable, so callers can tell "unknown" apart from "on no Space".
 #[must_use]
-pub fn spaces_for_windows(window_ids: &[u32]) -> HashMap<u32, Vec<u64>> {
+pub fn spaces_for_windows(window_ids: &[u32]) -> Option<HashMap<u32, Vec<u64>>> {
     let mut map = HashMap::new();
     let (Some(conn), Some(copy_fn)) = (main_connection(), API.copy_spaces_for_windows) else {
-        return map;
+        return None;
     };
     for &wid in window_ids {
         let num = CFNumber::new_i64(i64::from(wid));
@@ -221,7 +224,7 @@ pub fn spaces_for_windows(window_ids: &[u32]) -> HashMap<u32, Vec<u64>> {
             map.insert(wid, ids);
         }
     }
-    map
+    Some(map)
 }
 
 /// Move `window_id` to `target_space_id` using compatID fallback + legacy move,
@@ -269,9 +272,10 @@ pub fn move_window_to_space(window_id: u32, target_space_id: u64) -> StepActionO
 }
 
 fn window_is_on_space(window_id: u32, target_space_id: u64) -> bool {
-    spaces_for_windows(&[window_id])
-        .get(&window_id)
-        .is_some_and(|s| s.contains(&target_space_id))
+    spaces_for_windows(&[window_id]).is_some_and(|map| {
+        map.get(&window_id)
+            .is_some_and(|s| s.contains(&target_space_id))
+    })
 }
 
 /// Enumerate standard layer-0 windows via `CGWindowListCopyWindowInfo`.
