@@ -8,6 +8,7 @@
 pub mod app_launcher;
 pub mod ax;
 pub mod displays;
+pub mod mission_control;
 pub mod skylight;
 pub mod stage_manager;
 
@@ -173,6 +174,10 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
 
     fn read_window_frame(&self, pid: i32, window_id: u32) -> Option<Rect> {
         ax::read_window_frame(pid, window_id)
+    }
+
+    fn add_desktops(&self, display_identifier: &str, count: u8) -> StepActionOutcome {
+        mission_control::add_desktops(display_identifier, count)
     }
 }
 

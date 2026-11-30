@@ -53,7 +53,8 @@ const FULL_SCREEN_POLL_STEP: Duration = Duration::from_millis(100);
 
 /// Create the application element for `pid` with a bounded messaging timeout, so one
 /// hung app cannot block a restore for the system default.
-fn application_element(pid: i32) -> CFRetained<AXUIElement> {
+#[must_use]
+pub fn application_element(pid: i32) -> CFRetained<AXUIElement> {
     // SAFETY: `new_application` returns a retained `AXUIElement` for `pid`.
     let app_el = unsafe { AXUIElement::new_application(pid) };
     // SAFETY: `app_el` is a live element; the call only sets its messaging timeout and

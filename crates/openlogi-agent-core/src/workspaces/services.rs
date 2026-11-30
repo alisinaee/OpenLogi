@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use openlogi_core::config::Config;
 use openlogi_workspaces::auto_profile::AutoProfileController;
+use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::pin_watcher::PinWatcherController;
 use openlogi_workspaces::platform::WorkspacePlatform;
 use openlogi_workspaces::space_guard::SpaceGuardController;
@@ -42,9 +43,10 @@ impl Services {
     pub(crate) fn spawn(runtime: &Arc<WorkspaceRuntime>) -> Self {
         let (stop, mut stopped) = oneshot::channel::<()>();
         let weak: Weak<WorkspaceRuntime> = Arc::downgrade(runtime);
-        let state = Arc::new(Mutex::new(ServicesState::new(Arc::clone(
-            &runtime.platform,
-        ))));
+        let state = Arc::new(Mutex::new(ServicesState::new(
+            Arc::clone(&runtime.platform),
+            Arc::clone(runtime.manager()),
+        )));
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(TICK);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -173,6 +175,7 @@ impl WakeDetector {
 
 /// Everything one tick needs: the platform, the three controllers, and their transition state.
 struct ServicesState {
+    manager: Arc<WorkspaceManager>,
     platform: Arc<dyn WorkspacePlatform>,
     space_guard: SpaceGuardLoop,
     auto_profile: AutoProfileController,
@@ -183,8 +186,9 @@ struct ServicesState {
 }
 
 impl ServicesState {
-    fn new(platform: Arc<dyn WorkspacePlatform>) -> Self {
+    fn new(platform: Arc<dyn WorkspacePlatform>, manager: Arc<WorkspaceManager>) -> Self {
         Self {
+            manager,
             space_guard: SpaceGuardLoop::new(Arc::clone(&platform)),
             auto_profile: AutoProfileController::new(AutoProfileConfig::default()),
             debounce: MonitorChangeDebounce::default(),
@@ -204,6 +208,9 @@ impl ServicesState {
                 return None;
             }
         };
+        // Restores read this flag; keep it following the persisted opt-in.
+        self.manager
+            .set_add_missing_desktops(workspaces.add_missing_desktops);
         self.space_guard.tick(workspaces.space_guard);
         self.pins_tick(&workspaces.pins);
         self.auto_profile_tick(&workspaces.auto_profile)

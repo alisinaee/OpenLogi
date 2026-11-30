@@ -190,7 +190,9 @@ fn core_display_product_name(display_id: u32) -> Option<String> {
     None
 }
 
-fn display_uuid(display_id: u32) -> Option<String> {
+/// The persistent UUID string of `display_id` (`CGDisplayCreateUUIDFromDisplayID`).
+#[must_use]
+pub fn display_uuid(display_id: u32) -> Option<String> {
     // SAFETY: `CGDisplayCreateUUIDFromDisplayID` returns a Create-rule `CFUUIDRef`
     // or NULL if the display ID is invalid.
     let raw = unsafe { CGDisplayCreateUUIDFromDisplayID(display_id) };

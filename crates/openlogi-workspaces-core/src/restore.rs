@@ -388,6 +388,9 @@ pub fn build_restore_plan(
     plan.unmatched_snapshots
         .clone_from(&match_result.unmatched_snapshots);
 
+    if profile.options.restore_spaces {
+        plan_missing_desktops(&mut plan, &scoped_snapshots, &display_map, live_spaces);
+    }
     plan_app_lifecycle(&mut plan, profile, &scoped_snapshots, live_windows, scope);
     plan_window_placements(
         &mut plan,
@@ -545,14 +548,77 @@ fn plan_window_placements(
     }
 }
 
+/// Most Desktops one plan may ask Mission Control to add on a display.
+const MAX_ADD_DESKTOPS_PER_DISPLAY: u32 = 8;
+
+/// Emit [`RestoreStep::AddDesktops`] for every live display where a scoped
+/// window targets a Desktop number beyond the Desktops that exist now. The
+/// engine runs these only when adding Desktops is enabled.
+fn plan_missing_desktops(
+    plan: &mut RestorePlan,
+    scoped_snapshots: &[&WindowSnapshot],
+    display_map: &DisplayMapping,
+    live_spaces: &[DisplaySpaces],
+) {
+    let mut needed: BTreeMap<&str, u32> = BTreeMap::new();
+    for snap in scoped_snapshots {
+        if let SpacePlacement::Desktop { number } = snap.placement
+            && let Some(live_disp_uuid) = display_map.saved_to_live.get(&snap.display_uuid)
+        {
+            let entry = needed.entry(live_disp_uuid.as_str()).or_default();
+            *entry = (*entry).max(number);
+        }
+    }
+    for (display_uuid, highest) in needed {
+        // Unknown Space layout for this display: never guess that Desktops are missing.
+        let Some(existing) = desktop_count(live_spaces, display_uuid) else {
+            continue;
+        };
+        if highest > existing {
+            let missing = highest - existing;
+            let count = missing.min(MAX_ADD_DESKTOPS_PER_DISPLAY);
+            if count < missing {
+                plan.warnings.push(format!(
+                    "Display {display_uuid} needs {missing} more Desktops; only {count} are added per run."
+                ));
+            }
+            plan.steps.push(RestoreStep::AddDesktops {
+                display_uuid: display_uuid.to_owned(),
+                count,
+            });
+        }
+    }
+}
+
+/// The live Spaces of `display_uuid`, matched the way Desktop lookups match them.
+fn display_spaces<'a>(
+    live_spaces: &'a [DisplaySpaces],
+    display_uuid: &str,
+) -> Option<&'a DisplaySpaces> {
+    live_spaces.iter().find(|d| {
+        d.display_identifier.eq_ignore_ascii_case(display_uuid) || d.display_identifier == "Main"
+    })
+}
+
+/// Number of regular (non-full-screen) Desktops on `display_uuid`, or `None`
+/// when no Space list covers that display.
+fn desktop_count(live_spaces: &[DisplaySpaces], display_uuid: &str) -> Option<u32> {
+    display_spaces(live_spaces, display_uuid).map(|ds| {
+        let n = ds
+            .spaces
+            .iter()
+            .filter(|s| s.kind == SpaceKind::Desktop)
+            .count();
+        u32::try_from(n).unwrap_or(u32::MAX)
+    })
+}
+
 fn find_desktop_space_id(
     live_spaces: &[DisplaySpaces],
     display_uuid: &str,
     desktop_number: u32,
 ) -> Option<u64> {
-    let ds = live_spaces.iter().find(|d| {
-        d.display_identifier.eq_ignore_ascii_case(display_uuid) || d.display_identifier == "Main"
-    })?;
+    let ds = display_spaces(live_spaces, display_uuid)?;
     let mut idx = 0_u32;
     for space in &ds.spaces {
         if space.kind == SpaceKind::Desktop {
@@ -696,6 +762,81 @@ mod tests {
             stage: None,
             resize_limits: None,
         }
+    }
+
+    fn one_desktop(display: &str) -> crate::model::DisplaySpaces {
+        crate::model::DisplaySpaces {
+            display_identifier: display.into(),
+            display_name: None,
+            current_space_id: 1,
+            spaces: vec![crate::model::SpaceInfo {
+                id: 1,
+                uuid: String::new(),
+                kind: crate::model::SpaceKind::Desktop,
+                index: 0,
+                is_current: true,
+                full_screen_owner_pid: None,
+                full_screen_window_ids: Vec::new(),
+                owner_app_names: Vec::new(),
+            }],
+        }
+    }
+
+    fn main_display() -> DisplayIdentity {
+        DisplayIdentity {
+            uuid: "D1".into(),
+            name: "Main".into(),
+            vendor_id: 1,
+            model_id: 1,
+            serial: 0,
+            frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
+            visible_frame: Rect::new(0.0, 25.0, 1440.0, 875.0),
+            is_main: true,
+            is_built_in: true,
+            scale: 2.0,
+        }
+    }
+
+    #[test]
+    fn plan_adds_desktops_a_window_targets_beyond_the_live_count() {
+        let mut profile = WorkspaceProfile::new(Uuid::from_u128(1), "Work", "D1", 0);
+        profile.displays.push(main_display());
+        profile.windows.push(snap(1, "com.apple.Safari", "Docs", 1));
+        profile.windows.push(snap(2, "com.apple.Notes", "Todo", 3));
+        let spaces = [one_desktop("D1")];
+        let plan = build_restore_plan(
+            &profile,
+            &profile.displays,
+            &spaces,
+            &[],
+            &RestoreScope::whole(),
+            None,
+        );
+        assert!(plan.steps.contains(&RestoreStep::AddDesktops {
+            display_uuid: "D1".into(),
+            count: 2,
+        }));
+    }
+
+    #[test]
+    fn plan_never_adds_desktops_without_a_space_list_for_the_display() {
+        let mut profile = WorkspaceProfile::new(Uuid::from_u128(1), "Work", "D1", 0);
+        profile.displays.push(main_display());
+        profile.windows.push(snap(1, "com.apple.Notes", "Todo", 3));
+        let plan = build_restore_plan(
+            &profile,
+            &profile.displays,
+            &[],
+            &[],
+            &RestoreScope::whole(),
+            None,
+        );
+        assert!(
+            !plan
+                .steps
+                .iter()
+                .any(|s| matches!(s, RestoreStep::AddDesktops { .. }))
+        );
     }
 
     #[test]

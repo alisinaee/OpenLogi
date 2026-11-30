@@ -23,7 +23,9 @@ use openlogi_workspaces_core::wire::{
 };
 use uuid::Uuid;
 
-use crate::platform::{PlatformError, StepActionOutcome, WorkspacePlatform};
+use crate::platform::{
+    MAX_ADDED_DESKTOPS_PER_RUN, PlatformError, StepActionOutcome, WorkspacePlatform,
+};
 use crate::store::{StoreError, WorkspaceStore};
 
 /// Default settle delay after placing windows to catch Electron/Chrome self-resizing.
@@ -39,6 +41,7 @@ pub struct WorkspaceManager {
     run_lock: Arc<tokio::sync::Mutex<()>>,
     active_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     settle_delay: Duration,
+    add_missing_desktops: AtomicBool,
 }
 
 impl WorkspaceManager {
@@ -51,7 +54,14 @@ impl WorkspaceManager {
             run_lock: Arc::new(tokio::sync::Mutex::new(())),
             active_cancel: Arc::new(Mutex::new(None)),
             settle_delay: DEFAULT_SETTLE_DELAY,
+            add_missing_desktops: AtomicBool::new(false),
         }
+    }
+
+    /// Enable or disable the opt-in "add missing Desktops" restore phase. Off by default;
+    /// the agent mirrors `WorkspaceSettings::add_missing_desktops` through this setter.
+    pub fn set_add_missing_desktops(&self, enabled: bool) {
+        self.add_missing_desktops.store(enabled, Ordering::Release);
     }
 
     /// Override the post-move settle delay (tests use `Duration::ZERO`).
@@ -407,7 +417,7 @@ impl WorkspaceManager {
             .platform_call(|p| p.live_displays())
             .await
             .map_err(map_platform_err)?;
-        let spaces = self
+        let mut spaces = self
             .platform_call(|p| p.display_spaces())
             .await
             .map_err(map_platform_err)?;
@@ -452,6 +462,17 @@ impl WorkspaceManager {
             return Ok(report);
         }
 
+        // Phase 0: opt-in Desktop creation, so Space moves are planned after it.
+        let add_steps: Vec<RestoreStep> = plan
+            .steps
+            .iter()
+            .filter(|s| matches!(s, RestoreStep::AddDesktops { .. }))
+            .cloned()
+            .collect();
+        let added_any = self
+            .add_missing_desktops_phase(&add_steps, &mut spaces, &mut report)
+            .await;
+
         // Phase 1: launch missing apps, then re-scan if anything launched.
         let mut launched_any = false;
         let launch_steps: Vec<RestoreStep> = plan
@@ -479,16 +500,18 @@ impl WorkspaceManager {
             }
         }
 
-        if launched_any {
+        if launched_any || added_any {
+            if launched_any {
+                spaces = self.refreshed_spaces(spaces, &mut report).await;
+            }
             let refreshed_windows = self
                 .platform_call(|p| p.live_windows())
                 .await
                 .map_err(map_platform_err)?;
-            let refreshed_spaces = self.refreshed_spaces(spaces, &mut report).await;
             plan = build_restore_plan(
                 &profile,
                 &displays,
-                &refreshed_spaces,
+                &spaces,
                 &refreshed_windows,
                 &scope,
                 stage_manager,
@@ -498,10 +521,29 @@ impl WorkspaceManager {
                 .clone_from(&plan.unmatched_snapshots);
         }
 
+        let still_missing: u32 = plan
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                RestoreStep::AddDesktops { count, .. } => Some(*count),
+                _ => None,
+            })
+            .sum();
+        if still_missing > 0 {
+            report.warnings.push(format!(
+                "{still_missing} Desktop(s) are still missing on the target display after the add-Desktops phase"
+            ));
+        }
+
         let exec_steps: Vec<RestoreStep> = plan
             .steps
             .into_iter()
-            .filter(|s| !matches!(s, RestoreStep::LaunchApp { .. }))
+            .filter(|s| {
+                !matches!(
+                    s,
+                    RestoreStep::LaunchApp { .. } | RestoreStep::AddDesktops { .. }
+                )
+            })
             .collect();
         let total = u32::try_from(exec_steps.len()).unwrap_or(u32::MAX);
         let mut moved_frames: Vec<(i32, u32, Rect)> = Vec::new();
@@ -580,6 +622,59 @@ impl WorkspaceManager {
                 StepActionOutcome::Skipped("handled in dedicated phase".into())
             }
         }
+    }
+
+    /// Run the opt-in "add missing Desktops" steps before any Space is planned against.
+    ///
+    /// Skips every step with a report entry while the setting is off. Otherwise caps each
+    /// step at [`MAX_ADDED_DESKTOPS_PER_RUN`] and re-reads the Space list when anything was
+    /// added. Returns whether any Desktop was created.
+    async fn add_missing_desktops_phase(
+        &self,
+        steps: &[RestoreStep],
+        spaces: &mut Vec<DisplaySpaces>,
+        report: &mut RestoreReport,
+    ) -> bool {
+        let enabled = self.add_missing_desktops.load(Ordering::Acquire);
+        let mut added_any = false;
+        for step in steps {
+            let RestoreStep::AddDesktops {
+                display_uuid,
+                count,
+            } = step
+            else {
+                continue;
+            };
+            let label = describe_step(step);
+            if !enabled {
+                report.steps.push(StepResult {
+                    label,
+                    outcome: StepOutcomeKind::Skipped,
+                    detail: Some(
+                        "adding missing Desktops is turned off in workspace settings".into(),
+                    ),
+                });
+                continue;
+            }
+            let capped = u8::try_from(*count)
+                .unwrap_or(u8::MAX)
+                .min(MAX_ADDED_DESKTOPS_PER_RUN);
+            if *count > u32::from(MAX_ADDED_DESKTOPS_PER_RUN) {
+                report.warnings.push(format!(
+                    "only {MAX_ADDED_DESKTOPS_PER_RUN} Desktops are added per run; {count} were missing on {display_uuid}"
+                ));
+            }
+            let uuid = display_uuid.clone();
+            let outcome = self.run_step(move |p| p.add_desktops(&uuid, capped)).await;
+            if matches!(outcome, StepActionOutcome::Ok { .. }) {
+                added_any = true;
+            }
+            report.steps.push(to_step_result(label, outcome));
+        }
+        if added_any {
+            *spaces = self.refreshed_spaces(std::mem::take(spaces), report).await;
+        }
+        added_any
     }
 
     async fn run_settle_pass(
@@ -812,7 +907,9 @@ mod tests {
     use openlogi_workspaces_core::profile::{
         TitleMatch, WindowOrigin, WindowSnapshot, WorkspaceProfile,
     };
-    use openlogi_workspaces_core::restore::{LiveWindow, RestoreScope, StepOutcomeKind};
+    use openlogi_workspaces_core::restore::{
+        LiveWindow, RestoreReport, RestoreScope, RestoreStep, StepOutcomeKind,
+    };
     use openlogi_workspaces_core::wire::{
         CaptureSelector, SkyLightHealth, WindowCompareStatus, WorkspaceError,
     };
@@ -829,6 +926,9 @@ mod tests {
         skip_place: bool,
         spaces_fail: bool,
         place_calls: Mutex<u32>,
+        add_calls: Mutex<Vec<(String, u8)>>,
+        added_desktops: Mutex<u32>,
+        display_spaces_calls: Mutex<u32>,
     }
 
     impl FakePlatform {
@@ -839,6 +939,9 @@ mod tests {
                 skip_place: false,
                 spaces_fail: false,
                 place_calls: Mutex::new(0),
+                add_calls: Mutex::new(Vec::new()),
+                added_desktops: Mutex::new(0),
+                display_spaces_calls: Mutex::new(0),
             }
         }
     }
@@ -872,36 +975,69 @@ mod tests {
         }
 
         fn display_spaces(&self) -> Result<Vec<DisplaySpaces>, PlatformError> {
+            *self
+                .display_spaces_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) += 1;
             if self.spaces_fail {
                 return Err(PlatformError::Failed("SkyLight unavailable".into()));
+            }
+            let mut spaces = vec![
+                SpaceInfo {
+                    id: 100,
+                    uuid: "S1".into(),
+                    kind: SpaceKind::Desktop,
+                    index: 0,
+                    is_current: true,
+                    full_screen_owner_pid: None,
+                    full_screen_window_ids: Vec::new(),
+                    owner_app_names: Vec::new(),
+                },
+                SpaceInfo {
+                    id: 200,
+                    uuid: "S2".into(),
+                    kind: SpaceKind::Desktop,
+                    index: 1,
+                    is_current: false,
+                    full_screen_owner_pid: None,
+                    full_screen_window_ids: Vec::new(),
+                    owner_app_names: Vec::new(),
+                },
+            ];
+            let added = *self
+                .added_desktops
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for n in 0..added {
+                spaces.push(SpaceInfo {
+                    id: 300 + u64::from(n),
+                    uuid: format!("A{n}"),
+                    kind: SpaceKind::Desktop,
+                    index: 2 + n,
+                    is_current: false,
+                    full_screen_owner_pid: None,
+                    full_screen_window_ids: Vec::new(),
+                    owner_app_names: Vec::new(),
+                });
             }
             Ok(vec![DisplaySpaces {
                 display_identifier: "D1".into(),
                 display_name: Some("Main".into()),
                 current_space_id: 100,
-                spaces: vec![
-                    SpaceInfo {
-                        id: 100,
-                        uuid: "S1".into(),
-                        kind: SpaceKind::Desktop,
-                        index: 0,
-                        is_current: true,
-                        full_screen_owner_pid: None,
-                        full_screen_window_ids: Vec::new(),
-                        owner_app_names: Vec::new(),
-                    },
-                    SpaceInfo {
-                        id: 200,
-                        uuid: "S2".into(),
-                        kind: SpaceKind::Desktop,
-                        index: 1,
-                        is_current: false,
-                        full_screen_owner_pid: None,
-                        full_screen_window_ids: Vec::new(),
-                        owner_app_names: Vec::new(),
-                    },
-                ],
+                spaces,
             }])
+        }
+
+        fn add_desktops(&self, display_identifier: &str, count: u8) -> StepActionOutcome {
+            self.add_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((display_identifier.to_owned(), count));
+            *self
+                .added_desktops
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) += u32::from(count);
+            StepActionOutcome::ok()
         }
 
         fn window_catalog(&self) -> Result<Vec<CatalogWindow>, PlatformError> {
@@ -983,6 +1119,106 @@ mod tests {
         fn read_window_frame(&self, _pid: i32, _window_id: u32) -> Option<Rect> {
             self.drifted_frame
         }
+    }
+
+    fn add_desktops_step(count: u32) -> RestoreStep {
+        RestoreStep::AddDesktops {
+            display_uuid: "D1".into(),
+            count,
+        }
+    }
+
+    fn empty_report() -> RestoreReport {
+        RestoreReport {
+            profile_id: Uuid::from_u128(9),
+            profile_name: "Test".into(),
+            scope: RestoreScope::whole(),
+            dry_run: false,
+            cancelled: false,
+            steps: Vec::new(),
+            warnings: Vec::new(),
+            unmatched_snapshots: Vec::new(),
+            settled_windows: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn add_desktops_is_skipped_while_setting_is_disabled() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let fake = Arc::new(FakePlatform::new(Vec::new()));
+        let mgr = WorkspaceManager::new(store, fake.clone());
+        let mut spaces = mgr.platform().display_spaces().expect("spaces");
+        let reads_before = *fake
+            .display_spaces_calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut report = empty_report();
+
+        let added = mgr
+            .add_missing_desktops_phase(&[add_desktops_step(3)], &mut spaces, &mut report)
+            .await;
+
+        assert!(!added);
+        assert!(
+            fake.add_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
+        assert_eq!(report.steps.len(), 1);
+        assert_eq!(report.steps[0].outcome, StepOutcomeKind::Skipped);
+        assert_eq!(
+            *fake
+                .display_spaces_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            reads_before,
+            "a skipped phase must not re-read Spaces"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_desktops_when_enabled_caps_at_eight_and_refreshes_spaces() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let fake = Arc::new(FakePlatform::new(Vec::new()));
+        let mgr = WorkspaceManager::new(store, fake.clone());
+        mgr.set_add_missing_desktops(true);
+        let mut spaces = mgr.platform().display_spaces().expect("spaces");
+        let reads_before = *fake
+            .display_spaces_calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut report = empty_report();
+
+        let added = mgr
+            .add_missing_desktops_phase(&[add_desktops_step(12)], &mut spaces, &mut report)
+            .await;
+
+        assert!(added);
+        assert_eq!(
+            *fake
+                .add_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            vec![("D1".to_owned(), 8)]
+        );
+        assert_eq!(
+            *fake
+                .display_spaces_calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            reads_before + 1,
+            "Spaces are re-read once after a Desktop is added"
+        );
+        assert_eq!(
+            spaces[0].spaces.len(),
+            2 + 8,
+            "refreshed list includes new Desktops"
+        );
+        assert_eq!(report.steps[0].outcome, StepOutcomeKind::Succeeded);
+        assert!(report.warnings.iter().any(|w| w.contains("8 Desktops")));
     }
 
     #[test]

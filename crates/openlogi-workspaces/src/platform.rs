@@ -7,6 +7,11 @@ use openlogi_workspaces_core::restore::LiveWindow;
 use openlogi_workspaces_core::wire::SkyLightHealth;
 use thiserror::Error;
 
+/// Largest number of Desktops one restore run may create via Mission Control.
+///
+/// The engine caps each step to this value; a backend refuses anything above it.
+pub const MAX_ADDED_DESKTOPS_PER_RUN: u8 = 8;
+
 /// Failure returned by host workspace operations.
 #[derive(Debug, Error)]
 pub enum PlatformError {
@@ -95,4 +100,11 @@ pub trait WorkspacePlatform: Send + Sync {
     fn raise_window(&self, pid: i32, window_id: u32) -> StepActionOutcome;
     /// Re-read the current frame of `window_id` for the Electron settle pass.
     fn read_window_frame(&self, pid: i32, window_id: u32) -> Option<Rect>;
+    /// Create `count` Desktops on the display whose identifier is `display_identifier`,
+    /// verifying the Desktop count grew after each one. `count` must not exceed
+    /// [`MAX_ADDED_DESKTOPS_PER_RUN`]. Platforms without Mission Control support keep
+    /// this default, which reports the operation as unavailable.
+    fn add_desktops(&self, _display_identifier: &str, _count: u8) -> StepActionOutcome {
+        StepActionOutcome::Failed("not supported on this platform".into())
+    }
 }
