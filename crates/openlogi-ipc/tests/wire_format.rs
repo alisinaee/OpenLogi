@@ -2036,3 +2036,30 @@ fn workspaces_wire_round_trip() {
     assert_round_trip(&SwitcherWorkspaceAction::FullScreenFrontmost);
     assert!(!wire_bytes(&AgentRequest::ObserveWorkspaces { since: 1 }).is_empty());
 }
+
+#[test]
+fn snap_overlay_wire() {
+    use openlogi_ipc::SnapOverlayObservation;
+    use openlogi_workspaces_core::layout::{SnapOverlayState, SnapOverlayZone};
+    use openlogi_workspaces_core::model::Rect;
+
+    assert_wire(&AgentRequest::ObserveSnapOverlay { since: 3 }, "6103");
+    assert_round_trip(&SnapOverlayObservation {
+        generation: 3,
+        overlay: None,
+    });
+    assert_round_trip(&SnapOverlayObservation {
+        generation: 4,
+        overlay: Some(SnapOverlayState {
+            display_uuid: "main-display".to_owned(),
+            display_frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            zones: vec![SnapOverlayZone {
+                index: 0,
+                frame: Rect::new(0.0, 0.0, 960.0, 1080.0),
+                is_highlighted: true,
+                label: Some("Left".to_owned()),
+            }],
+            active_zone_index: Some(0),
+        }),
+    });
+}

@@ -143,6 +143,8 @@ fn on_down(snap: &SnapRuntime, platform: &dyn WorkspacePlatform, tracker: &mut S
     if !armed(settings, held) {
         return;
     }
+    snap.set_minimum_drag_distance_px(f64::from(settings.minimum_drag_distance_px));
+    snap.set_gap_px(settings.gap_px);
     let Some(point) = cursor() else { return };
     let Ok(catalog) = platform.window_catalog() else {
         return;

@@ -1204,6 +1204,21 @@ impl Agent for MockAgent {
         self.workspaces.observe(since).await
     }
 
+    async fn observe_snap_overlay(
+        self,
+        _: Context,
+        since: Generation,
+    ) -> openlogi_ipc::SnapOverlayObservation {
+        // The mock never drags a window, so the HUD never changes: hold like an idle agent.
+        if since != 0 {
+            tokio::time::sleep(OBSERVE_HOLD).await;
+        }
+        openlogi_ipc::SnapOverlayObservation {
+            generation: since.max(1),
+            overlay: None,
+        }
+    }
+
     async fn switcher_workspace_action(
         self,
         _: Context,

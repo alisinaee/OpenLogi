@@ -19,7 +19,7 @@ use openlogi_core::binding::ActionRingSlot;
 use openlogi_ipc::client::{self, ConnectError, Observer, Stamped};
 use openlogi_ipc::{
     ActionRingInvocation, AgentClient, BacklightObservation, ClientKind, ClipboardObservation,
-    LockKeyObservation, NoticeObservation, RingObservation,
+    LockKeyObservation, NoticeObservation, RingObservation, SnapOverlayObservation,
 };
 use succession::Standing;
 use tarpc::context;
@@ -67,6 +67,8 @@ impl OverlayCommand {
 
 /// What the view holds to talk to the agent.
 pub(crate) struct Handle {
+    /// The Snap-on-Drag HUD the agent says should be showing, each time that changes.
+    pub(crate) snap_overlays: mpsc::UnboundedReceiver<SnapOverlayObservation>,
     /// The ring the agent says should be showing, each time that changes.
     /// `None` is no ring — including a dismissal, which is why there is no
     /// separate "close" message to recognise.
@@ -98,6 +100,7 @@ pub(crate) fn spawn() -> Handle {
     let (notice_tx, notices) = mpsc::unbounded_channel();
     let (lock_key_tx, lock_keys) = mpsc::unbounded_channel();
     let (clipboard_tx, clipboards) = mpsc::unbounded_channel();
+    let (snap_overlay_tx, snap_overlays) = mpsc::unbounded_channel();
     let (clipboard_requests, mut request_rx) = mpsc::unbounded_channel();
     let (reply_tx, clipboard_replies) = mpsc::unbounded_channel();
     let (commands, mut command_rx) = mpsc::unbounded_channel();
@@ -119,6 +122,9 @@ pub(crate) fn spawn() -> Handle {
                 observe(connect, CLIPBOARD, |observed| clipboard_tx
                     .send(observed)
                     .is_ok()),
+                observe(connect, SNAP_OVERLAY, |observed| snap_overlay_tx
+                    .send(observed)
+                    .is_ok()),
                 serve_clipboard(&mut request_rx, &reply_tx),
                 send_commands(&mut command_rx)
             );
@@ -128,6 +134,7 @@ pub(crate) fn spawn() -> Handle {
         warn!(%error, "overlay IPC client thread could not start");
     }
     Handle {
+        snap_overlays,
         invocations,
         backlights,
         notices,
@@ -187,6 +194,22 @@ const CLIPBOARD: Cell<ClipboardObservation> = Cell {
     what: "clipboard",
     lost: Some(no_clipboard),
 };
+
+/// The Snap-on-Drag HUD. The agent's gesture ends it, but an agent that is
+/// gone takes its gesture with it, so the HUD closes with it.
+const SNAP_OVERLAY: Cell<SnapOverlayObservation> = Cell {
+    open: Observer::snap_overlay,
+    what: "snap overlay",
+    lost: Some(no_snap_overlay),
+};
+
+/// The observation that hides the Snap HUD of an agent that is gone.
+const fn no_snap_overlay() -> SnapOverlayObservation {
+    SnapOverlayObservation {
+        generation: 0,
+        overlay: None,
+    }
+}
 
 /// The observation that closes the clipboard panel of an agent that is gone.
 const fn no_clipboard() -> ClipboardObservation {

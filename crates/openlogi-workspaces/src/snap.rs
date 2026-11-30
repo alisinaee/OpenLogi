@@ -19,6 +19,8 @@ use crate::platform::{StepActionOutcome, WorkspacePlatform};
 pub struct SnapRuntime {
     platform: Arc<dyn WorkspacePlatform>,
     controller: Mutex<SnapController>,
+    /// The drag threshold the controller was built with, to skip rebuilding it.
+    min_drag_distance_px: Mutex<f64>,
     layout: Mutex<ZoneLayout>,
     overlay_tx: watch::Sender<Option<SnapOverlayState>>,
 }
@@ -31,6 +33,7 @@ impl SnapRuntime {
         Self {
             platform,
             controller: Mutex::new(SnapController::new(12.0)),
+            min_drag_distance_px: Mutex::new(12.0),
             layout: Mutex::new(ZoneLayout::from_preset(
                 Uuid::nil(),
                 LayoutPreset::Halves,
@@ -46,6 +49,33 @@ impl SnapRuntime {
     #[must_use]
     pub fn subscribe_overlay(&self) -> watch::Receiver<Option<SnapOverlayState>> {
         self.overlay_tx.subscribe()
+    }
+
+    /// Set the pointer travel (in points) before a press counts as a drag.
+    ///
+    /// Rebuilding the controller restarts its gesture IDs, so this must only be
+    /// called between gestures: the caller ends any open gesture first.
+    pub fn set_minimum_drag_distance_px(&self, px: f64) {
+        let mut current = self
+            .min_drag_distance_px
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if (*current - px).abs() < f64::EPSILON {
+            return;
+        }
+        *current = px;
+        *self
+            .controller
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = SnapController::new(px);
+    }
+
+    /// Set the gap (in points) between adjacent zones of the active layout.
+    pub fn set_gap_px(&self, gap: u16) {
+        self.layout
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .gap = f64::from(gap);
     }
 
     /// Replace the active [`ZoneLayout`].

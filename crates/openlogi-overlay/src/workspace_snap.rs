@@ -3,17 +3,15 @@
 //! Pure presentation layer over [`SnapOverlayState`] from `openlogi-workspaces-core`
 //! (never imports `openlogi-workspaces` or OS APIs directly).
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "HUD view is mounted by the overlay snap-on-drag IPC observer"
-    )
-)]
-
-use gpui::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px, rgba};
+use gpui::{
+    App, AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, px, rgba,
+};
 use openlogi_workspaces_core::layout::SnapOverlayState;
 use openlogi_workspaces_core::model::Rect;
+use tracing::warn;
+
+use crate::platform;
 
 /// Project a global top-left zone rectangle into display-local coordinates
 /// relative to `display_frame`.
@@ -28,18 +26,10 @@ pub fn to_display_local(zone: Rect, display_frame: Rect) -> Rect {
 }
 
 /// GPUI view rendering the translucent zone rectangles for an active drag-snap gesture.
-#[expect(
-    dead_code,
-    reason = "snap-zone translucent HUD view retained for live drag-snap overlay integration"
-)]
 pub struct WorkspaceSnapView {
     state: SnapOverlayState,
 }
 
-#[expect(
-    dead_code,
-    reason = "snap-zone HUD constructors retained for live drag-snap overlay integration"
-)]
 impl WorkspaceSnapView {
     /// Create a new Snap HUD view for `state`.
     #[must_use]
@@ -51,6 +41,62 @@ impl WorkspaceSnapView {
     pub fn update_state(&mut self, state: SnapOverlayState, cx: &mut Context<Self>) {
         self.state = state;
         cx.notify();
+    }
+}
+
+/// Show `overlay` on the display under the cursor, or hide the HUD when `None`.
+///
+/// The HUD window covers its display, does not take focus, and passes clicks
+/// through, so the drag underneath keeps working.
+pub(crate) fn present(cx: &mut App, overlay: Option<SnapOverlayState>) {
+    let existing = cx
+        .windows()
+        .into_iter()
+        .find_map(|handle| handle.downcast::<WorkspaceSnapView>());
+    let Some(state) = overlay else {
+        if let Some(handle) = existing {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        return;
+    };
+    if let Some(handle) = existing {
+        let _ = handle.update(cx, |view, _, cx| view.update_state(state, cx));
+        return;
+    }
+    let Some(display_id) = platform::cursor_display(cx) else {
+        return;
+    };
+    let Some(display) = cx
+        .displays()
+        .into_iter()
+        .find(|display| display.id() == display_id)
+    else {
+        return;
+    };
+    let options = window_options(display_id, display.bounds());
+    let opened = cx.open_window(options, |_, cx| cx.new(|_| WorkspaceSnapView::new(state)));
+    match opened {
+        Ok(handle) => {
+            let _ = handle.update(cx, |_, window, _| platform::set_click_through(window));
+        }
+        Err(error) => warn!(%error, "could not open the Snap HUD window"),
+    }
+}
+
+fn window_options(display_id: gpui::DisplayId, bounds: Bounds<gpui::Pixels>) -> WindowOptions {
+    WindowOptions {
+        titlebar: None,
+        focus: false,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        app_id: Some("openlogi-snap-hud".to_string()),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: Some(display_id),
+        ..WindowOptions::default()
     }
 }
 

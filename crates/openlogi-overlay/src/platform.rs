@@ -530,6 +530,35 @@ pub(crate) fn set_window_visible(window: &gpui::Window, visible: bool) -> bool {
     true
 }
 
+/// Let clicks pass through a window to whatever lies beneath it. Other
+/// platforms keep the window's input; a HUD there still shows, it just takes
+/// clicks it cannot forward.
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "GPUI exposes no click-through for a window; the NSView it hands out is the window's own"
+)]
+pub(crate) fn set_click_through(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: GPUI keeps this NSView alive for as long as the window exists, and
+    // the overlay only calls this from its main-thread App update.
+    let view: &objc2_app_kit::NSView = unsafe { appkit.ns_view.cast().as_ref() };
+    if let Some(ns_window) = view.window() {
+        ns_window.setIgnoresMouseEvents(true);
+    }
+}
+
+/// No click-through off macOS; see the macOS helper.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn set_click_through(_window: &gpui::Window) {}
+
 /// Other platforms have no hide that keeps the window, so this never parks.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn set_window_visible(_window: &gpui::Window, _visible: bool) -> bool {

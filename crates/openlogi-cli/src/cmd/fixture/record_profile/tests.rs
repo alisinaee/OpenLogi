@@ -724,6 +724,13 @@ impl Agent for TestAgent {
     ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError> {
         unreachable!("profile capture must not use workspaces")
     }
+    async fn observe_snap_overlay(
+        self,
+        _: TarpcContext,
+        _: openlogi_ipc::Generation,
+    ) -> openlogi_ipc::SnapOverlayObservation {
+        unreachable!("profile capture must not observe the snap overlay")
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,

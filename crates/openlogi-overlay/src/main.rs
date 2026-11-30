@@ -66,6 +66,7 @@ fn main() -> Result<()> {
         mut notices,
         mut lock_keys,
         mut clipboards,
+        mut snap_overlays,
         clipboard_requests,
         mut clipboard_replies,
         commands,
@@ -119,6 +120,12 @@ fn main() -> Result<()> {
                     clipboard::present(cx, observed.panel, &clipboard_requests);
                     clipboard_live.set_clipboard(clipboard::is_open(cx));
                 });
+            }
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            while let Some(observed) = snap_overlays.recv().await {
+                cx.update(|cx| workspace_snap::present(cx, observed.overlay));
             }
         })
         .detach();

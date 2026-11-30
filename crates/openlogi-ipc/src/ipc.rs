@@ -251,6 +251,8 @@ pub use succession::Identity;
 ///      `workspace_*` profile/capture/plan/run/verify/import RPCs appended last.
 ///      `WorkspaceSettings::{auto_profile, pins}` (Auto Profile and Pin rules,
 ///      `AutoProfileConfig` / `PinRule`) appended last in the settings struct.
+///      `Agent::observe_snap_overlay` and [`SnapOverlayObservation`] appended
+///      last — the Snap-on-Drag HUD, long-polled like `observe_workspaces`.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1052,6 +1054,18 @@ pub enum SwitcherClipboardAction {
     ShowMore { page: u8 },
 }
 
+/// Long-poll snapshot of the Snap-on-Drag HUD: the zone grid and highlight
+/// while a snap gesture shows one, `None` otherwise.
+///
+/// Append-only: crosses positional bincode IPC.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SnapOverlayObservation {
+    /// See [`Generation`]. Pass it back to the next [`Agent::observe_snap_overlay`].
+    pub generation: Generation,
+    /// The HUD to draw now, or `None` when no snap gesture shows one.
+    pub overlay: Option<openlogi_workspaces_core::layout::SnapOverlayState>,
+}
+
 /// Long-poll snapshot of the native Workspaces subsystem.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceObservation {
@@ -1629,4 +1643,8 @@ pub trait Agent {
     async fn workspace_import_legacy(
         dir: Option<std::path::PathBuf>,
     ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Long-poll the Snap-on-Drag HUD. Answers as soon as it differs from
+    /// `since`, or unchanged after [`OBSERVE_HOLD`]. Pass `0` to read at once.
+    async fn observe_snap_overlay(since: Generation) -> SnapOverlayObservation;
 }

@@ -37,10 +37,11 @@ use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, Agent, AgentSnapshot, AgentStatus,
     BacklightObservation, ClientKind, ClipboardObservation, ConfigReloadError, FlowIdentity,
     FlowPairTarget, FlowPairingCommandError, Generation, Identity, LockKeyObservation,
-    MonitorEvent, NoticeKind, NoticeObservation, Observation, PROTOCOL_VERSION,
+    MonitorEvent, NoticeKind, NoticeObservation, OBSERVE_HOLD, Observation, PROTOCOL_VERSION,
     PairingCommandError, PairingFailure, PairingUpdate, RingObservation, SavedConfig,
-    SavedConfigVerdict, SwitcherClipboardAction,
+    SavedConfigVerdict, SnapOverlayObservation, SwitcherClipboardAction,
 };
+use openlogi_workspaces_core::layout::SnapOverlayState;
 use succession::Compat;
 
 use self::haptic_restore::RestoreLedger;
@@ -53,7 +54,7 @@ use openlogi_core::switcher_layout::SwitcherSources;
 use openlogi_hook::Hook;
 use tarpc::context::Context;
 use tarpc::server::{BaseChannel, Channel as _};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 use tracing::{debug, info, warn};
 
 /// Shared handle to the agent's state, cloned per connection (and per request).
@@ -73,6 +74,8 @@ pub struct AgentServer {
     /// Forwards each connection's [`ClientKind`] declaration to the
     /// dormancy gate.
     pub demand: tokio::sync::mpsc::UnboundedSender<ClientKind>,
+    /// The Snap-on-Drag HUD with its generation, fed by [`spawn_snap_overlay_feed`].
+    pub snap_overlay: watch::Receiver<SnapOverlayObservation>,
 }
 
 impl AgentServer {
@@ -94,6 +97,8 @@ impl AgentServer {
     ) -> (Self, tokio::sync::mpsc::UnboundedReceiver<ClientKind>) {
         let ring_haptics = RingHapticPlayer::spawn(shared.clone());
         let (demand, declarations) = tokio::sync::mpsc::unbounded_channel();
+        let snap_overlay =
+            spawn_snap_overlay_feed(observable.workspaces().snap().subscribe_overlay());
         (
             Self {
                 orchestrator,
@@ -106,6 +111,7 @@ impl AgentServer {
                 ring_haptics,
                 backlight_overlay,
                 demand,
+                snap_overlay,
             },
             declarations,
         )
@@ -693,6 +699,16 @@ impl Agent for AgentServer {
             ObservableSwitcher::new(observable).pin_page(page);
         })
         .await;
+    }
+
+    async fn observe_snap_overlay(self, _: Context, since: Generation) -> SnapOverlayObservation {
+        let mut rx = self.snap_overlay.clone();
+        let current = rx.borrow().clone();
+        if since == 0 || current.generation != since {
+            return current;
+        }
+        let _ = tokio::time::timeout(OBSERVE_HOLD, rx.changed()).await;
+        rx.borrow().clone()
     }
 
     async fn observe_clipboard(self, _: Context, since: Generation) -> ClipboardObservation {
@@ -1863,6 +1879,34 @@ async fn reload_after_flow_pairing(server: AgentServer) {
         // A failed reload logged why and kept the config it had.
         let _ = server.reload(None).await;
     }
+}
+
+/// Stamp each change of the Snap HUD with the next generation. The generation
+/// only moves when the HUD actually changes, so a repeated `None` from the snap
+/// runtime does not wake observers. The task ends with the snap runtime.
+fn spawn_snap_overlay_feed(
+    mut source: watch::Receiver<Option<SnapOverlayState>>,
+) -> watch::Receiver<SnapOverlayObservation> {
+    let first = source.borrow_and_update().clone();
+    let (tx, rx) = watch::channel(SnapOverlayObservation {
+        generation: 1,
+        overlay: first,
+    });
+    tokio::spawn(async move {
+        let mut generation: Generation = 1;
+        while source.changed().await.is_ok() {
+            let overlay = source.borrow_and_update().clone();
+            if overlay == tx.borrow().overlay {
+                continue;
+            }
+            generation += 1;
+            tx.send_replace(SnapOverlayObservation {
+                generation,
+                overlay,
+            });
+        }
+    });
+    rx
 }
 
 #[cfg(test)]
