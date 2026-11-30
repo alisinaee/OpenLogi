@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, actions, div,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, actions, div,
     prelude::FluentBuilder as _,
 };
 use gpui_component::{
@@ -52,6 +52,115 @@ use crate::ui::theme::{self, Typography as _};
 /// Key context of the Workspace Studio root. The Studio's key bindings in
 /// `app/menu.rs` are scoped to it, so they only fire while focus is inside the view.
 pub(crate) const WORKSPACES_KEY_CONTEXT: &str = "Workspaces";
+
+/// A status-banner message. It is kept as data and turned into text at render time, so a live
+/// language change re-localizes a banner that is still on screen.
+#[derive(Clone)]
+pub(super) enum StatusBanner {
+    DiscardedDraft,
+    PlacedDesktop1,
+    CreatedDraft,
+    AppliedLayout(LayoutPreset),
+    AppliedAutoLayout,
+    Syncing,
+    Synced,
+    Scanning,
+    SelectOneWindow,
+    SavingSelective(usize),
+    SavedSelective(usize),
+    NoExternalWindow,
+    Capturing(String),
+    Captured,
+    CaptureFailed(String),
+    PreviewFailed,
+    Resolving,
+    RunFailed(String),
+    Restoring,
+    Restored {
+        name: String,
+        steps: usize,
+        settled: u32,
+    },
+    RestoreFailed(String),
+    Matches,
+    Drifted,
+    Saved,
+    SaveFailed(String),
+    Duplicated,
+    RestoredDeleted,
+    Importing,
+    ImportNone,
+    Imported(u32),
+    ImportFailed(String),
+    NotAppBundle(String),
+}
+
+impl StatusBanner {
+    fn text(&self) -> SharedString {
+        match self {
+            Self::DiscardedDraft => tr!("workspaces.status.discarded_draft"),
+            Self::PlacedDesktop1 => tr!("workspaces.status.placed_desktop_1"),
+            Self::CreatedDraft => tr!("workspaces.status.created_draft"),
+            Self::AppliedLayout(preset) => tr!(
+                "workspaces.status.applied_layout",
+                layout => layout_editor::preset_label(*preset).to_string()
+            ),
+            Self::AppliedAutoLayout => tr!("workspaces.status.applied_auto_layout"),
+            Self::Syncing => tr!("workspaces.status.syncing"),
+            Self::Synced => tr!("workspaces.status.synced"),
+            Self::Scanning => tr!("workspaces.status.scanning"),
+            Self::SelectOneWindow => tr!("workspaces.status.select_one_window"),
+            Self::SavingSelective(count) => {
+                tr!("workspaces.status.saving_selective", count => count.to_string())
+            }
+            Self::SavedSelective(count) => {
+                tr!("workspaces.status.saved_selective", count => count.to_string())
+            }
+            Self::NoExternalWindow => tr!("workspaces.status.no_external_window"),
+            Self::Capturing(name) => tr!("workspaces.status.capturing", name => name.clone()),
+            Self::Captured => tr!("workspaces.status.captured"),
+            Self::CaptureFailed(message) => {
+                tr!("workspaces.status.capture_failed", message => message.clone())
+            }
+            Self::PreviewFailed => tr!("workspaces.status.preview_failed"),
+            Self::Resolving => tr!("workspaces.status.resolving"),
+            Self::RunFailed(message) => {
+                tr!("workspaces.status.run_failed", message => message.clone())
+            }
+            Self::Restoring => tr!("workspaces.status.restoring"),
+            Self::Restored {
+                name,
+                steps,
+                settled,
+            } => tr!(
+                "workspaces.status.restored",
+                name => name.clone(),
+                steps => steps.to_string(),
+                settled => settled.to_string()
+            ),
+            Self::RestoreFailed(message) => {
+                tr!("workspaces.status.restore_failed", message => message.clone())
+            }
+            Self::Matches => tr!("workspaces.status.matches"),
+            Self::Drifted => tr!("workspaces.status.drifted"),
+            Self::Saved => tr!("workspaces.status.saved"),
+            Self::SaveFailed(message) => {
+                tr!("workspaces.status.save_failed", message => message.clone())
+            }
+            Self::Duplicated => tr!("workspaces.status.duplicated"),
+            Self::RestoredDeleted => tr!("workspaces.status.restored_deleted"),
+            Self::Importing => tr!("workspaces.status.importing"),
+            Self::ImportNone => tr!("workspaces.status.import_none"),
+            Self::Imported(count) => tr!("workspaces.status.imported", count => count.to_string()),
+            Self::ImportFailed(message) => {
+                tr!("workspaces.status.import_failed", message => message.clone())
+            }
+            Self::NotAppBundle(path) => {
+                tr!("workspaces.installed.not_app_bundle", path => path.clone())
+            }
+        }
+    }
+}
 
 actions!(
     workspaces,
@@ -191,7 +300,7 @@ pub struct WorkspacesView {
     pub(super) compare: Option<WorkspaceCompareReport>,
     pub(super) preview_plan: Option<RestorePlan>,
     pub(super) last_deleted_id: Option<Uuid>,
-    pub(super) status_banner: Option<String>,
+    pub(super) status_banner: Option<StatusBanner>,
     pub(super) active_layout: ZoneLayout,
     pub(super) selected_zone_id: Option<Uuid>,
     pub(super) active_drag: Option<ActiveTileDrag>,
@@ -205,11 +314,17 @@ pub struct WorkspacesView {
 impl WorkspacesView {
     /// Construct the inline Workspace Studio view and trigger an initial agent refresh.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "wires every studio entity, input subscription and the initial refresh in one constructor"
+    )]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let active_layout =
             ZoneLayout::from_preset(Uuid::nil(), LayoutPreset::Halves, "Halves", None, 8.0);
         let selected_zone_id = active_layout.zones.first().map(|z| z.id);
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
+        let name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.profile.name_placeholder"))
+        });
         let name_sub = cx.subscribe(&name_input, |this, input, event: &InputEvent, cx| {
             if matches!(
                 event,
@@ -230,8 +345,9 @@ impl WorkspacesView {
             }
         });
 
-        let capture_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
+        let capture_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.profile.name_placeholder"))
+        });
         let capture_name_sub =
             cx.subscribe(&capture_name_input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
@@ -247,7 +363,9 @@ impl WorkspacesView {
                 }
             });
 
-        let add_app_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search apps"));
+        let add_app_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.common.search_apps"))
+        });
         let add_app_search_sub = cx.subscribe(&add_app_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -443,7 +561,7 @@ impl WorkspacesView {
         if let Some(p) = self.loaded_profile.as_ref() {
             self.pending_name_sync = Some(p.name.clone());
         }
-        self.status_banner = Some("Discarded unsaved draft changes.".to_owned());
+        self.status_banner = Some(StatusBanner::DiscardedDraft);
         cx.notify();
     }
 
@@ -812,7 +930,7 @@ impl WorkspacesView {
                 },
                 cx,
             );
-            self.status_banner = Some("Placed window onto Desktop 1.".to_owned());
+            self.status_banner = Some(StatusBanner::PlacedDesktop1);
         } else {
             self.inspector_shown = true;
         }
@@ -1046,7 +1164,9 @@ impl WorkspacesView {
 
     pub(super) fn create_blank_profile(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
-        let name = format!("Workspace {}", self.profiles.len() + 1);
+        let name =
+            tr!("workspaces.profile.default_name", number => (self.profiles.len() + 1).to_string())
+                .to_string();
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
@@ -1062,16 +1182,13 @@ impl WorkspacesView {
         self.mode = StudioMode::Edit;
         self.inspector_tab = InspectorTab::Apps;
         self.inspector_shown = true;
-        self.status_banner = Some(
-            "Created new draft profile. Add apps via '+' or the Apps tab, then Save.".to_owned(),
-        );
+        self.status_banner = Some(StatusBanner::CreatedDraft);
         cx.notify();
     }
 
     pub(super) fn apply_layout_preset_to_active_monitor(
         &mut self,
         preset: LayoutPreset,
-        label: &'static str,
         cx: &mut Context<Self>,
     ) {
         self.close_popovers();
@@ -1087,7 +1204,13 @@ impl WorkspacesView {
                 let Some(disp) = disp else {
                     return;
                 };
-                let layout = ZoneLayout::from_preset(Uuid::nil(), preset, label, None, 10.0);
+                let layout = ZoneLayout::from_preset(
+                    Uuid::nil(),
+                    preset,
+                    layout_editor::preset_label(preset).to_string(),
+                    None,
+                    10.0,
+                );
                 if layout.zones.is_empty() {
                     return;
                 }
@@ -1118,7 +1241,7 @@ impl WorkspacesView {
             },
             cx,
         );
-        self.status_banner = Some(format!("Applied '{label}' layout to active monitor."));
+        self.status_banner = Some(StatusBanner::AppliedLayout(preset));
         cx.notify();
     }
 
@@ -1169,7 +1292,7 @@ impl WorkspacesView {
             },
             cx,
         );
-        self.status_banner = Some("Applied Auto layout to visible desktop windows.".to_owned());
+        self.status_banner = Some(StatusBanner::AppliedAutoLayout);
         cx.notify();
     }
 
@@ -1180,7 +1303,7 @@ impl WorkspacesView {
     )]
     pub(super) fn sync_draft_from_live(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
-        self.status_banner = Some("Syncing draft from live Mac desktop…".to_owned());
+        self.status_banner = Some(StatusBanner::Syncing);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let fetched = cx
@@ -1302,10 +1425,7 @@ impl WorkspacesView {
                     cx,
                 );
                 view.fetch_app_icons(bundle_ids, cx);
-                view.status_banner = Some(
-                    "Synced draft from live desktop. Press Save to keep or Undo to revert."
-                        .to_owned(),
-                );
+                view.status_banner = Some(StatusBanner::Synced);
                 cx.notify();
             });
         })
@@ -1495,13 +1615,19 @@ impl WorkspacesView {
     pub(super) fn capture_current(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
         let count = self.profiles.len() + 1;
-        self.capture_with_selectors(format!("Workspace {count}"), Vec::new(), cx);
+        self.capture_with_selectors(
+            tr!("workspaces.profile.default_name", number => count.to_string()).to_string(),
+            Vec::new(),
+            cx,
+        );
     }
 
-    /// Open the "Capture Current Workspace…" profile name prompt modal.
+    /// Open the tr!("workspaces.sidebar.menu_capture_all") profile name prompt modal.
     pub(crate) fn open_named_capture(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
-        let default_name = format!("Workspace {}", self.profiles.len() + 1);
+        let default_name =
+            tr!("workspaces.profile.default_name", number => (self.profiles.len() + 1).to_string())
+                .to_string();
         self.pending_capture_name_sync = Some(default_name);
         self.capture_modal = Some(capture_modal::CaptureModalState::NamedCapture);
         cx.notify();
@@ -1510,7 +1636,8 @@ impl WorkspacesView {
     pub(super) fn commit_named_capture(&mut self, cx: &mut Context<Self>) {
         let typed = self.capture_name_input.read(cx).value().trim().to_owned();
         let name = if typed.is_empty() {
-            format!("Workspace {}", self.profiles.len() + 1)
+            tr!("workspaces.profile.default_name", number => (self.profiles.len() + 1).to_string())
+                .to_string()
         } else {
             typed
         };
@@ -1518,13 +1645,15 @@ impl WorkspacesView {
         self.capture_with_selectors(name, Vec::new(), cx);
     }
 
-    /// Open the interactive "Choose What to Save…" selective capture checklist,
+    /// Open the interactive tr!("workspaces.common.choose_what_to_save") selective capture checklist,
     /// fetching fresh live monitors, Spaces, and windows from the agent.
     pub(crate) fn open_selective_capture(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
-        let default_name = format!("Workspace {}", self.profiles.len() + 1);
+        let default_name =
+            tr!("workspaces.profile.default_name", number => (self.profiles.len() + 1).to_string())
+                .to_string();
         self.pending_capture_name_sync = Some(default_name);
-        self.status_banner = Some("Scanning live monitors and windows…".to_owned());
+        self.status_banner = Some(StatusBanner::Scanning);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let fetched = cx
@@ -1654,13 +1783,14 @@ impl WorkspacesView {
             return;
         };
         if selected_wids.is_empty() {
-            self.status_banner = Some("Select at least one window to save.".to_owned());
+            self.status_banner = Some(StatusBanner::SelectOneWindow);
             cx.notify();
             return;
         }
         let typed = self.capture_name_input.read(cx).value().trim().to_owned();
         let name = if typed.is_empty() {
-            format!("Workspace {}", self.profiles.len() + 1)
+            tr!("workspaces.profile.default_name", number => (self.profiles.len() + 1).to_string())
+                .to_string()
         } else {
             typed
         };
@@ -1744,7 +1874,7 @@ impl WorkspacesView {
 
         let new_id = profile.id;
         let saved_count = profile.windows.len();
-        self.status_banner = Some(format!("Saving selective profile ({saved_count} windows)…"));
+        self.status_banner = Some(StatusBanner::SavingSelective(saved_count));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let ok = cx
@@ -1765,8 +1895,7 @@ impl WorkspacesView {
                 .await;
             if ok.is_some() {
                 let _ = this.update(cx, |view, cx| {
-                    view.status_banner =
-                        Some(format!("Saved selective profile ({saved_count} windows)."));
+                    view.status_banner = Some(StatusBanner::SavedSelective(saved_count));
                     view.refresh_from_agent(cx);
                     view.select_profile(new_id, cx);
                 });
@@ -1826,7 +1955,7 @@ impl WorkspacesView {
                 .is_some_and(|b| b.starts_with("org.openlogi."))
                 && !w.app.name.eq_ignore_ascii_case("OpenLogi")
         }) else {
-            self.status_banner = Some("No active external app window found to capture.".to_owned());
+            self.status_banner = Some(StatusBanner::NoExternalWindow);
             cx.notify();
             return;
         };
@@ -1835,7 +1964,7 @@ impl WorkspacesView {
             .bundle_id
             .clone()
             .unwrap_or_else(|| front.app.name.clone());
-        let name = format!("App: {}", front.app.name);
+        let name = tr!("workspaces.profile.app_name", name => front.app.name.clone()).to_string();
         self.capture_with_selectors(name, vec![CaptureSelector::App(key)], cx);
     }
 
@@ -1846,7 +1975,7 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         self.close_popovers();
-        self.status_banner = Some(format!("Capturing '{name}'…"));
+        self.status_banner = Some(StatusBanner::Capturing(name.clone()));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -1880,12 +2009,12 @@ impl WorkspacesView {
                         view.loaded_profile = Some(prof);
                         view.draft = None;
                         view.active_space_by_display.clear();
-                        view.status_banner = Some("Captured current workspace.".to_owned());
+                        view.status_banner = Some(StatusBanner::Captured);
                         view.fetch_app_icons(ids, cx);
                         view.refresh_from_agent(cx);
                     }
                     Err(msg) => {
-                        view.status_banner = Some(format!("Capture failed: {msg}"));
+                        view.status_banner = Some(StatusBanner::CaptureFailed(msg));
                     }
                 }
                 cx.notify();
@@ -1925,8 +2054,7 @@ impl WorkspacesView {
                 if let Some(plan) = plan {
                     view.preview_plan = Some(plan);
                 } else {
-                    view.status_banner =
-                        Some("Preview failed: could not plan the restore.".to_owned());
+                    view.status_banner = Some(StatusBanner::PreviewFailed);
                 }
                 cx.notify();
             });
@@ -1960,7 +2088,7 @@ impl WorkspacesView {
             desktops: desktop.into_iter().collect(),
             apps: app.into_iter().collect(),
         };
-        self.status_banner = Some("Resolving workspace…".to_owned());
+        self.status_banner = Some(StatusBanner::Resolving);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let resolved = cx
@@ -1983,14 +2111,14 @@ impl WorkspacesView {
                             .into_iter()
                             .find(|s| s.name.eq_ignore_ascii_case(&profile))
                             .map(|s| s.id)
-                            .ok_or_else(|| format!("no workspace named '{profile}'"))
+                            .ok_or_else(|| tr!("workspaces.profile.no_workspace_named", name => profile.clone()).to_string())
                     })
                 })
                 .await;
             let _ = this.update(cx, |view, cx| match resolved {
                 Ok(id) => view.run_profile_scoped(id, scope, cx),
                 Err(msg) => {
-                    view.status_banner = Some(format!("Run failed: {msg}"));
+                    view.status_banner = Some(StatusBanner::RunFailed(msg));
                     cx.notify();
                 }
             });
@@ -2000,7 +2128,7 @@ impl WorkspacesView {
 
     /// Restore `id` limited to `scope` and report the outcome in the status banner.
     fn run_profile_scoped(&mut self, id: Uuid, scope: RestoreScope, cx: &mut Context<Self>) {
-        self.status_banner = Some("Restoring workspace…".to_owned());
+        self.status_banner = Some(StatusBanner::Restoring);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -2022,13 +2150,12 @@ impl WorkspacesView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.status_banner = Some(match result {
-                    Ok(report) => format!(
-                        "Restored '{}' ({} steps, {} settled).",
-                        report.profile_name,
-                        report.steps.len(),
-                        report.settled_windows
-                    ),
-                    Err(msg) => format!("Restore failed: {msg}"),
+                    Ok(report) => StatusBanner::Restored {
+                        name: report.profile_name.clone(),
+                        steps: report.steps.len(),
+                        settled: report.settled_windows,
+                    },
+                    Err(msg) => StatusBanner::RestoreFailed(msg),
                 });
                 cx.notify();
             });
@@ -2064,9 +2191,9 @@ impl WorkspacesView {
                     let matched = report.all_matched;
                     view.compare = Some(report);
                     view.status_banner = Some(if matched {
-                        "Live desktop matches saved profile.".to_owned()
+                        StatusBanner::Matches
                     } else {
-                        "Live desktop drifted from saved profile (green = matched, amber = moved, red = missing).".to_owned()
+                        StatusBanner::Drifted
                     });
                     cx.notify();
                 });
@@ -2116,18 +2243,18 @@ impl WorkspacesView {
             let _ = this.update(cx, |view, cx| {
                 match saved {
                     Ok(()) => {
-                        view.status_banner = Some("Saved profile changes.".to_owned());
+                        view.status_banner = Some(StatusBanner::Saved);
                         view.refresh_from_agent(cx);
                     }
                     Err(msg) if view.selected_profile_id == Some(saved_id) => {
                         view.draft = Some(backup);
                         view.loaded_profile = previous_loaded;
                         view.mode = StudioMode::Edit;
-                        view.status_banner = Some(format!("Save failed: {msg}"));
+                        view.status_banner = Some(StatusBanner::SaveFailed(msg));
                     }
                     // The user moved to another profile; don't graft these edits onto it.
                     Err(msg) => {
-                        view.status_banner = Some(format!("Save failed: {msg}"));
+                        view.status_banner = Some(StatusBanner::SaveFailed(msg));
                     }
                 }
                 cx.notify();
@@ -2143,7 +2270,7 @@ impl WorkspacesView {
         };
         let new_id = Uuid::new_v4();
         copy.id = new_id;
-        copy.name = format!("{} Copy", copy.name);
+        copy.name = tr!("workspaces.profile.copy_name", name => copy.name.clone()).to_string();
         cx.spawn(async move |this, cx| {
             let ok = cx
                 .background_spawn(async move {
@@ -2163,7 +2290,7 @@ impl WorkspacesView {
                 .await;
             if ok.is_some() {
                 let _ = this.update(cx, |view, cx| {
-                    view.status_banner = Some("Duplicated profile.".to_owned());
+                    view.status_banner = Some(StatusBanner::Duplicated);
                     view.refresh_from_agent(cx);
                     view.select_profile(new_id, cx);
                 });
@@ -2176,13 +2303,12 @@ impl WorkspacesView {
     /// when the user confirms.
     pub(super) fn delete_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popovers();
-        let name = self
-            .profiles
-            .iter()
-            .find(|p| p.id == id)
-            .map_or_else(|| "this profile".to_owned(), |p| p.name.clone());
-        let title = format!("Delete \"{name}\"?");
-        let body = format!("\"{name}\" will be moved to Trash. You can undo this right after.");
+        let name = self.profiles.iter().find(|p| p.id == id).map_or_else(
+            || tr!("workspaces.profile.this_profile").to_string(),
+            |p| p.name.clone(),
+        );
+        let title = tr!("workspaces.profile.delete_title", name => name.clone());
+        let body = tr!("workspaces.profile.delete_body", name => name.clone());
         let view = cx.entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
             alert
@@ -2190,9 +2316,9 @@ impl WorkspacesView {
                 .description(body.clone())
                 .button_props(
                     DialogButtonProps::default()
-                        .ok_text("Move to Trash")
+                        .ok_text(tr!("workspaces.profile.move_to_trash"))
                         .ok_variant(ButtonVariant::Danger)
-                        .cancel_text("Cancel")
+                        .cancel_text(tr!("workspaces.common.cancel"))
                         .show_cancel(true),
                 )
                 .on_ok({
@@ -2273,7 +2399,7 @@ impl WorkspacesView {
                     view.selected_profile_id = Some(prof.id);
                     view.pending_name_sync = Some(prof.name.clone());
                     view.loaded_profile = Some(prof);
-                    view.status_banner = Some("Restored deleted profile.".to_owned());
+                    view.status_banner = Some(StatusBanner::RestoredDeleted);
                     view.refresh_from_agent(cx);
                     cx.notify();
                 });
@@ -2284,7 +2410,7 @@ impl WorkspacesView {
 
     pub(super) fn import_legacy(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
-        self.status_banner = Some("Importing from Windows Manager…".to_owned());
+        self.status_banner = Some(StatusBanner::Importing);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -2305,9 +2431,9 @@ impl WorkspacesView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.status_banner = Some(match res {
-                    Ok(0) => "All legacy Windows Manager profiles are already imported.".to_owned(),
-                    Ok(n) => format!("Imported {n} legacy Windows Manager profile(s)."),
-                    Err(msg) => format!("Legacy import failed: {msg}"),
+                    Ok(0) => StatusBanner::ImportNone,
+                    Ok(n) => StatusBanner::Imported(n),
+                    Err(msg) => StatusBanner::ImportFailed(msg),
                 });
                 view.refresh_from_agent(cx);
                 cx.notify();
@@ -2386,6 +2512,25 @@ impl Render for WorkspacesView {
         reason = "composes toolbar, 3s countdown banner, sidebar, canvas, inspector, and capture modal"
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Placeholders are cached on the inputs; re-stamp them so a live language change reaches them.
+        crate::ui::components::localize_placeholder(
+            &self.name_input,
+            tr!("workspaces.profile.name_placeholder"),
+            window,
+            cx,
+        );
+        crate::ui::components::localize_placeholder(
+            &self.capture_name_input,
+            tr!("workspaces.profile.name_placeholder"),
+            window,
+            cx,
+        );
+        crate::ui::components::localize_placeholder(
+            &self.add_app_search,
+            tr!("workspaces.common.search_apps"),
+            window,
+            cx,
+        );
         if let Some(next_name) = self.pending_name_sync.take() {
             let current = self.name_input.read(cx).value().to_string();
             if current != next_name {
@@ -2481,37 +2626,36 @@ impl Render for WorkspacesView {
                         .bg(gpui::rgba(0x5c6b_f033))
                         .border_b_1()
                         .border_color(gpui::rgba(0x6b7b_f5ff))
-                        .child(
-                            div()
-                                .text_caption()
-                                .text_color(pal.text_primary)
-                                .child(format!(
-                                    "⏱ Capturing workspace in {secs}s… switch to your target Space or app now"
-                                )),
-                        )
+                        .child(div().text_caption().text_color(pal.text_primary).child(tr!(
+                            "workspaces.profile.countdown",
+                            seconds => secs.to_string()
+                        )))
                         .child(
                             gpui_component::button::Button::new("ws-countdown-cancel")
                                 .outline()
                                 .xsmall()
-                                .label("Cancel")
+                                .label(tr!("workspaces.common.cancel"))
                                 .on_click(cx.listener(|v, _, _, cx| v.cancel_countdown(cx))),
                         ),
                 )
             })
-            .when_some(self.status_banner.clone(), |el, msg| {
-                el.child(
-                    div()
-                        .w_full()
-                        .px_4()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(pal.border)
-                        .bg(pal.control)
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child(msg),
-                )
-            })
+            .when_some(
+                self.status_banner.clone().map(|banner| banner.text()),
+                |el, msg| {
+                    el.child(
+                        div()
+                            .w_full()
+                            .px_4()
+                            .py_1()
+                            .border_b_1()
+                            .border_color(pal.border)
+                            .bg(pal.control)
+                            .text_caption()
+                            .text_color(pal.text_muted)
+                            .child(msg),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .flex_1()

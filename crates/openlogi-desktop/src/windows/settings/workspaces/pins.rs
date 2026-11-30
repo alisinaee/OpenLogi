@@ -1,4 +1,4 @@
-//! The "Space Pins" group: automatic placement rules for newly seen windows.
+//! The tr!("settings.workspaces.space_guard_pins_title") group: automatic placement rules for newly seen windows.
 //!
 //! Rules live in `WorkspaceSettings::pins`, read straight from `AppState` and
 //! written back through `commit_workspace_settings`. The add row keeps its
@@ -29,19 +29,19 @@ const DESKTOP_SLOTS: u32 = 16;
 
 /// The group rendered on the Workspaces settings page.
 pub(super) fn pins_group() -> SettingGroup {
-    SettingGroup::new().title("Space Pins").item(
-        SettingItem::new(
-            "Pin rules",
-            SettingField::render(|_, window, cx| pins_panel(window, cx)),
+    SettingGroup::new()
+        .title(tr!("settings.workspaces.space_guard_pins_title"))
+        .item(
+            SettingItem::new(
+                tr!("settings.workspaces.pins_rules"),
+                SettingField::render(|_, window, cx| pins_panel(window, cx)),
+            )
+            .description(tr!("settings.workspaces.pins_rules_desc"))
+            .layout(Axis::Vertical),
         )
-        .description(
-            "Send windows of an app (optionally only those whose title matches) to one Desktop or all Desktops when they first appear.",
-        )
-        .layout(Axis::Vertical),
-    )
 }
 
-/// One entry of the target select: `None` is "All Desktops", `Some(n)` is Desktop `n`.
+/// One entry of the target select: `None` is tr!("workspaces.common.all_desktops"), `Some(n)` is Desktop `n`.
 #[derive(Clone)]
 struct TargetOption {
     desktop: Option<u32>,
@@ -63,11 +63,11 @@ impl SelectItem for TargetOption {
 fn target_options() -> Vec<TargetOption> {
     std::iter::once(TargetOption {
         desktop: None,
-        label: "All Desktops".into(),
+        label: tr!("workspaces.common.all_desktops"),
     })
     .chain((1..=DESKTOP_SLOTS).map(|n| TargetOption {
         desktop: Some(n),
-        label: format!("Desktop {n}").into(),
+        label: tr!("workspaces.common.desktop", number => n.to_string()),
     }))
     .collect()
 }
@@ -81,10 +81,14 @@ pub(super) struct PinDraft {
 
 impl PinDraft {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bundle = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Bundle ID, e.g. com.apple.Safari"));
-        let title =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Title contains (optional)"));
+        let bundle = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("settings.workspaces.pins_placeholder_bundle"))
+        });
+        let title = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("settings.workspaces.pins_placeholder_title"))
+        });
         let target = cx.new(|cx| {
             SelectState::new(
                 target_options(),
@@ -103,6 +107,23 @@ impl PinDraft {
 
 fn pins_panel(window: &mut Window, cx: &mut App) -> gpui::Div {
     let draft = window.use_keyed_state("ws-pin-draft", cx, PinDraft::new);
+    // Placeholders are cached on the inputs; re-stamp them so a live language change reaches them.
+    let (bundle, title) = {
+        let draft = draft.read(cx);
+        (draft.bundle.clone(), draft.title.clone())
+    };
+    crate::ui::components::localize_placeholder(
+        &bundle,
+        tr!("settings.workspaces.pins_placeholder_bundle"),
+        window,
+        cx,
+    );
+    crate::ui::components::localize_placeholder(
+        &title,
+        tr!("settings.workspaces.pins_placeholder_title"),
+        window,
+        cx,
+    );
     let pins = AppState::global(cx)
         .read(cx)
         .workspace_settings()
@@ -116,7 +137,7 @@ fn pins_panel(window: &mut Window, cx: &mut App) -> gpui::Div {
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("No pin rules yet. Add one below."),
+                .child(tr!("settings.workspaces.pins_empty")),
         );
     } else {
         col = col.child(pin_list(&pins, cx));
@@ -165,7 +186,7 @@ fn pin_row(idx: usize, rule: &PinRule, cx: &mut App) -> gpui::Div {
                             .truncate()
                             .text_caption()
                             .text_color(pal.text_muted)
-                            .child(format!("Title contains \u{201c}{title}\u{201d}")),
+                            .child(tr!("settings.workspaces.pins_title_contains", title => title.clone())),
                     )
                 }),
         )
@@ -226,7 +247,7 @@ fn add_row(draft: &Entity<PinDraft>, cx: &mut App) -> gpui::Div {
         .child(
             control_button("ws-pin-add")
                 .outline()
-                .label("Add")
+                .label(tr!("workspaces.common.add"))
                 .on_click(move |_, window, cx| {
                     add_pin(&add_bundle, &add_title, &add_target, window, cx);
                 }),
@@ -267,8 +288,10 @@ fn add_pin(
 
 fn target_label(target: &PinTarget) -> String {
     match target {
-        PinTarget::AllDesktops => "All Desktops".to_owned(),
-        PinTarget::Desktop { number, .. } => format!("Desktop {number}"),
+        PinTarget::AllDesktops => tr!("workspaces.common.all_desktops").to_string(),
+        PinTarget::Desktop { number, .. } => {
+            tr!("workspaces.common.desktop", number => number.to_string()).to_string()
+        }
     }
 }
 

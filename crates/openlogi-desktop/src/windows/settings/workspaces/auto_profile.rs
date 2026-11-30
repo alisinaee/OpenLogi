@@ -33,7 +33,7 @@ const COOLDOWN_STEP: u16 = 5;
 /// How old the agent snapshot may get before the page asks again on render.
 const REFRESH_AFTER: Duration = Duration::from_secs(5);
 
-/// One saved profile offered in the "Map current displays to…" select.
+/// One saved profile offered in the tr!("settings.workspaces.auto_map_label") select.
 #[derive(Clone)]
 pub(super) struct ProfileOption {
     id: Uuid,
@@ -83,7 +83,7 @@ impl ProfileLookup {
 /// The cooldown stepper row of the Auto Profile group.
 pub(super) fn cooldown_item() -> SettingItem {
     SettingItem::new(
-        "Cooldown",
+        tr!("settings.workspaces.auto_cooldown"),
         SettingField::render(|_, _, cx| {
             let current = AppState::global(cx)
                 .read(cx)
@@ -92,7 +92,7 @@ pub(super) fn cooldown_item() -> SettingItem {
                 .cooldown_seconds;
             stepper_control(
                 "auto-profile-cooldown",
-                format!("{current} s"),
+                tr!("workspaces.common.seconds", value => current.to_string()).to_string(),
                 current >= COOLDOWN_STEP,
                 current < COOLDOWN_MAX,
                 |cx| {
@@ -124,16 +124,16 @@ pub(super) fn cooldown_item() -> SettingItem {
             )
         }),
     )
-    .description("Minimum time between two automatic restores.")
+    .description(tr!("settings.workspaces.auto_cooldown_desc"))
 }
 
-/// The mapping list and the "Map current displays to…" row.
+/// The mapping list and the tr!("settings.workspaces.auto_map_label") row.
 pub(super) fn mappings_item() -> SettingItem {
     SettingItem::new(
-        "Monitor-set mappings",
+        tr!("settings.workspaces.auto_mappings_title"),
         SettingField::render(|_, window, cx| mappings_panel(window, cx)),
     )
-    .description("Restore a chosen profile whenever that exact monitor set is connected.")
+    .description(tr!("settings.workspaces.auto_mappings_desc"))
     .layout(Axis::Vertical)
 }
 
@@ -165,7 +165,7 @@ fn mappings_panel(window: &mut Window, cx: &mut App) -> gpui::Div {
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("Reading profiles and connected displays from the agent…"),
+                .child(tr!("settings.workspaces.auto_loading")),
         );
     }
     col.child(add_row(&select, current_key, cx))
@@ -215,7 +215,7 @@ fn mapping_list(
         return div()
             .text_caption()
             .text_color(pal.text_muted)
-            .child("No mappings yet. Map the displays you have connected now to a profile below.");
+            .child(tr!("settings.workspaces.auto_empty"));
     }
     let mut list = v_flex()
         .w_full()
@@ -243,7 +243,10 @@ fn mapping_row(
     let profile_name = profiles
         .iter()
         .find(|profile| profile.id == mapping.profile_id)
-        .map_or_else(|| "Missing profile".to_owned(), |p| p.name.to_string());
+        .map_or_else(
+            || tr!("settings.workspaces.auto_missing_profile").to_string(),
+            |p| p.name.to_string(),
+        );
     let key = mapping.monitor_set_key.clone();
     h_flex()
         .w_full()
@@ -275,7 +278,7 @@ fn mapping_row(
                     .bg(pal.control)
                     .text_caption()
                     .text_color(pal.text_primary)
-                    .child("Connected"),
+                    .child(tr!("settings.workspaces.auto_connected")),
             )
         })
         .child(
@@ -294,7 +297,7 @@ fn mapping_row(
         )
 }
 
-/// The "Map current displays to…" row: a profile select and the button that maps the live monitor set.
+/// The tr!("settings.workspaces.auto_map_label") row: a profile select and the button that maps the live monitor set.
 fn add_row(
     select: &Entity<SelectState<Vec<ProfileOption>>>,
     current_key: Option<String>,
@@ -312,7 +315,7 @@ fn add_row(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("Map current displays to…"),
+                .child(tr!("settings.workspaces.auto_map_label")),
         )
         .child(
             div()
@@ -322,7 +325,7 @@ fn add_row(
         .child(
             control_button("ws-am-add")
                 .outline()
-                .label("Add mapping")
+                .label(tr!("settings.workspaces.auto_add"))
                 .disabled(!can_add)
                 .on_click(move |_, _, cx| {
                     let (Some(profile_id), Some(key)) = (selected, current_key.clone()) else {

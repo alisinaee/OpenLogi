@@ -107,8 +107,8 @@ pub(super) fn render_launch_order(
     let last = items.len().saturating_sub(1);
 
     let mode_label = match mode {
-        LaunchMode::Sequential => "Sequential",
-        LaunchMode::Parallel => "Parallel",
+        LaunchMode::Sequential => tr!("workspaces.launch.mode_sequential"),
+        LaunchMode::Parallel => tr!("workspaces.launch.mode_parallel"),
     };
     let mut col = v_flex()
         .w_full()
@@ -119,7 +119,7 @@ pub(super) fn render_launch_order(
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(div().text_body().child("Launch Order"))
+                .child(div().text_body().child(tr!("workspaces.launch.title")))
                 .child(
                     Button::new("launch-mode")
                         .outline()
@@ -134,9 +134,9 @@ pub(super) fn render_launch_order(
         )
         .child(div().text_caption().text_color(pal.text_muted).child(
             if mode == LaunchMode::Sequential {
-                "Apps launch one by one. Delay waits after each app."
+                tr!("workspaces.launch.sequential_desc")
             } else {
-                "Apps launch together. Delay is ignored."
+                tr!("workspaces.launch.parallel_desc")
             },
         ));
 
@@ -145,7 +145,7 @@ pub(super) fn render_launch_order(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("No apps in this profile yet."),
+                .child(tr!("workspaces.launch.empty")),
         );
     }
 
@@ -182,7 +182,7 @@ pub(super) fn render_launch_order(
                                 .xsmall()
                                 .when(enabled, Button::primary)
                                 .when(!enabled, Button::outline)
-                                .label(if enabled { "On" } else { "Off" })
+                                .label(if enabled { tr!("workspaces.common.on") } else { tr!("workspaces.common.off") })
                                 .when(is_edit, |b| {
                                     b.on_click(cx.listener(move |v, _, _, cx| {
                                         v.mutate_draft(
@@ -276,7 +276,7 @@ pub(super) fn render_launch_order(
                                         .min_w(px(46.0))
                                         .text_caption()
                                         .text_color(pal.text_muted)
-                                        .child(format!("{delay:.1} s")),
+                                        .child(tr!("workspaces.common.seconds", value => format!("{delay:.1}"))),
                                 )
                                 .child(
                                     Button::new(("launch-delay-plus", idx))

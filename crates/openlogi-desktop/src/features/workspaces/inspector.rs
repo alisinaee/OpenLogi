@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use gpui::SharedString;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px,
@@ -29,10 +30,30 @@ pub(super) fn render_inspector(
     let tab_bar = h_flex()
         .w_full()
         .gap_1()
-        .child(tab_btn("Sel", InspectorTab::Selection, tab, cx))
-        .child(tab_btn("Options", InspectorTab::Options, tab, cx))
-        .child(tab_btn("Apps", InspectorTab::Apps, tab, cx))
-        .child(tab_btn("Live", InspectorTab::Live, tab, cx));
+        .child(tab_btn(
+            tr!("workspaces.inspector.tab_selection"),
+            InspectorTab::Selection,
+            tab,
+            cx,
+        ))
+        .child(tab_btn(
+            tr!("workspaces.inspector.tab_options"),
+            InspectorTab::Options,
+            tab,
+            cx,
+        ))
+        .child(tab_btn(
+            tr!("workspaces.inspector.tab_apps"),
+            InspectorTab::Apps,
+            tab,
+            cx,
+        ))
+        .child(tab_btn(
+            tr!("workspaces.inspector.tab_live"),
+            InspectorTab::Live,
+            tab,
+            cx,
+        ));
 
     let body = match tab {
         InspectorTab::Selection => render_selection_tab(view, pal, cx).into_any_element(),
@@ -61,13 +82,14 @@ pub(super) fn render_inspector(
 }
 
 fn tab_btn(
-    label: &'static str,
+    label: impl Into<SharedString>,
     target: InspectorTab,
     current: InspectorTab,
     cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
     let active = target == current;
-    Button::new(label)
+    let label: SharedString = label.into();
+    Button::new(label.clone())
         .xsmall()
         .flex_1()
         .label(label)
@@ -93,7 +115,7 @@ fn render_selection_tab(
         return div()
             .text_caption()
             .text_color(pal.text_muted)
-            .child("Select a profile to inspect.")
+            .child(tr!("workspaces.inspector.select_profile"))
             .into_any_element();
     };
     let Some(win_id) = view.selected_window_id else {
@@ -101,21 +123,16 @@ fn render_selection_tab(
         return v_flex()
             .gap_2()
             .child(div().text_body().child(profile.name.clone()))
+            .child(div().text_caption().text_color(pal.text_muted).child(tr!(
+                "workspaces.inspector.windows_across",
+                windows => profile.windows.len().to_string(),
+                displays => profile.displays.len().to_string()
+            )))
             .child(
                 div()
                     .text_caption()
                     .text_color(pal.text_muted)
-                    .child(format!(
-                        "{} windows across {} display(s)",
-                        profile.windows.len(),
-                        profile.displays.len()
-                    )),
-            )
-            .child(
-                div()
-                    .text_caption()
-                    .text_color(pal.text_muted)
-                    .child("Click any window tile on the map to inspect or edit it."),
+                    .child(tr!("workspaces.inspector.click_tile")),
             )
             .when(!problems.is_empty(), |col| {
                 let mut p_col = col.gap_1();
@@ -136,21 +153,25 @@ fn render_selection_tab(
         return div()
             .text_caption()
             .text_color(pal.text_muted)
-            .child("Window not found.")
+            .child(tr!("workspaces.inspector.window_not_found"))
             .into_any_element();
     };
 
     let desktop_label = match win.placement {
-        SpacePlacement::Desktop { number } => format!("Desktop {number}"),
-        SpacePlacement::FullScreen { position } => format!("Full Screen #{position}"),
-        SpacePlacement::AllDesktops => "All Desktops".to_owned(),
-        SpacePlacement::Unknown => "Unknown Space".to_owned(),
+        SpacePlacement::Desktop { number } => {
+            tr!("workspaces.inspector.desktop_number", number => number.to_string())
+        }
+        SpacePlacement::FullScreen { position } => {
+            tr!("workspaces.inspector.full_screen_position", position => position.to_string())
+        }
+        SpacePlacement::AllDesktops => tr!("workspaces.common.all_desktops"),
+        SpacePlacement::Unknown => tr!("workspaces.inspector.unknown_space"),
     };
     let match_label = match &win.title_match {
-        TitleMatch::Any => "Any title",
-        TitleMatch::Exact(_) => "Exact title",
-        TitleMatch::Contains(_) => "Contains",
-        TitleMatch::Regex(_) => "Regex",
+        TitleMatch::Any => tr!("workspaces.inspector.title_any"),
+        TitleMatch::Exact(_) => tr!("workspaces.inspector.title_exact"),
+        TitleMatch::Contains(_) => tr!("workspaces.inspector.title_contains"),
+        TitleMatch::Regex(_) => tr!("workspaces.inspector.title_regex"),
     };
 
     let sel_icon = view
@@ -186,16 +207,19 @@ fn render_selection_tab(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!(
-                    "Frame: {:.0}×{:.0} @ ({:.0}, {:.0})",
-                    win.frame.width, win.frame.height, win.frame.x, win.frame.y
+                .child(tr!(
+                    "workspaces.inspector.frame",
+                    width => format!("{:.0}", win.frame.width),
+                    height => format!("{:.0}", win.frame.height),
+                    x => format!("{:.0}", win.frame.x),
+                    y => format!("{:.0}", win.frame.y)
                 )),
         )
         .child(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!("Space: {desktop_label} • Match: {match_label}")),
+                .child(tr!("workspaces.inspector.space_match", space => desktop_label.to_string(), rule => match_label.to_string())),
         );
 
     if is_edit {
@@ -205,18 +229,42 @@ fn render_selection_tab(
                     .pt_2()
                     .text_caption()
                     .text_color(pal.text_muted)
-                    .child("QUICK SNAP FRAME"),
+                    .child(tr!("workspaces.inspector.quick_snap")),
             )
             .child(
                 h_flex()
                     .gap_1()
                     .flex_wrap()
-                    .child(snap_btn("Left ½", (0.0, 0.0, 0.5, 1.0), cx))
-                    .child(snap_btn("Right ½", (0.5, 0.0, 0.5, 1.0), cx))
-                    .child(snap_btn("Full", (0.0, 0.0, 1.0, 1.0), cx))
-                    .child(snap_btn("Top ½", (0.0, 0.0, 1.0, 0.5), cx))
-                    .child(snap_btn("Bottom ½", (0.0, 0.5, 1.0, 0.5), cx))
-                    .child(snap_btn("Center", (0.15, 0.1, 0.7, 0.8), cx)),
+                    .child(snap_btn(
+                        tr!("workspaces.inspector.snap_left"),
+                        (0.0, 0.0, 0.5, 1.0),
+                        cx,
+                    ))
+                    .child(snap_btn(
+                        tr!("workspaces.inspector.snap_right"),
+                        (0.5, 0.0, 0.5, 1.0),
+                        cx,
+                    ))
+                    .child(snap_btn(
+                        tr!("workspaces.inspector.snap_full"),
+                        (0.0, 0.0, 1.0, 1.0),
+                        cx,
+                    ))
+                    .child(snap_btn(
+                        tr!("workspaces.inspector.snap_top"),
+                        (0.0, 0.0, 1.0, 0.5),
+                        cx,
+                    ))
+                    .child(snap_btn(
+                        tr!("workspaces.inspector.snap_bottom"),
+                        (0.0, 0.5, 1.0, 0.5),
+                        cx,
+                    ))
+                    .child(snap_btn(
+                        tr!("workspaces.inspector.snap_center"),
+                        (0.15, 0.1, 0.7, 0.8),
+                        cx,
+                    )),
             )
             .child(
                 h_flex()
@@ -316,7 +364,7 @@ fn render_selection_tab(
                         .pt_1()
                         .text_caption()
                         .text_color(pal.text_muted)
-                        .child("DISPLAY"),
+                        .child(tr!("workspaces.inspector.display_caps")),
                 )
                 .child(row)
             })
@@ -325,7 +373,7 @@ fn render_selection_tab(
                     .pt_1()
                     .text_caption()
                     .text_color(pal.text_muted)
-                    .child("DESKTOP & FLAGS"),
+                    .child(tr!("workspaces.inspector.desktop_flags")),
             )
             .child(
                 h_flex()
@@ -334,14 +382,14 @@ fn render_selection_tab(
                         Button::new("win-desk-prev")
                             .outline()
                             .xsmall()
-                            .label("Desktop -")
+                            .label(tr!("workspaces.inspector.desktop_prev"))
                             .on_click(cx.listener(|v, _, _, cx| v.shift_selected_desktop(-1, cx))),
                     )
                     .child(
                         Button::new("win-desk-next")
                             .outline()
                             .xsmall()
-                            .label("Desktop +")
+                            .label(tr!("workspaces.inspector.desktop_next"))
                             .on_click(cx.listener(|v, _, _, cx| v.shift_selected_desktop(1, cx))),
                     ),
             )
@@ -354,9 +402,9 @@ fn render_selection_tab(
                             .outline()
                             .xsmall()
                             .label(if win.restore {
-                                "Restore: ON"
+                                tr!("workspaces.inspector.restore_on")
                             } else {
-                                "Restore: OFF"
+                                tr!("workspaces.inspector.restore_off")
                             })
                             .on_click(cx.listener(|v, _, _, cx| v.toggle_selected_restore(cx))),
                     )
@@ -365,9 +413,9 @@ fn render_selection_tab(
                             .outline()
                             .xsmall()
                             .label(if win.is_full_screen {
-                                "Full Screen: ON"
+                                tr!("workspaces.inspector.full_screen_on")
                             } else {
-                                "Full Screen: OFF"
+                                tr!("workspaces.inspector.full_screen_off")
                             })
                             .on_click(cx.listener(|v, _, _, cx| v.toggle_selected_fullscreen(cx))),
                     )
@@ -375,7 +423,9 @@ fn render_selection_tab(
                         Button::new("win-title-match")
                             .outline()
                             .xsmall()
-                            .label(format!("Match: {match_label}"))
+                            .label(
+                                tr!("workspaces.inspector.match", rule => match_label.to_string()),
+                            )
                             .on_click(cx.listener(|v, _, _, cx| v.cycle_selected_title_match(cx))),
                     ),
             )
@@ -383,7 +433,7 @@ fn render_selection_tab(
                 Button::new("win-remove")
                     .ghost()
                     .small()
-                    .label("Remove Window from Profile")
+                    .label(tr!("workspaces.inspector.remove_window"))
                     .on_click(cx.listener(|v, _, _, cx| v.remove_selected_window(cx))),
             );
     } else {
@@ -391,7 +441,7 @@ fn render_selection_tab(
             Button::new("insp-enter-edit")
                 .outline()
                 .small()
-                .label("Edit This Profile")
+                .label(tr!("workspaces.inspector.edit_profile"))
                 .on_click(cx.listener(|v, _, _, cx| v.enter_edit_mode(cx))),
         );
     }
@@ -400,11 +450,12 @@ fn render_selection_tab(
 }
 
 fn snap_btn(
-    label: &'static str,
+    label: impl Into<SharedString>,
     frac: (f64, f64, f64, f64),
     cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
-    Button::new(label)
+    let label: SharedString = label.into();
+    Button::new(label.clone())
         .outline()
         .xsmall()
         .label(label)
@@ -420,22 +471,26 @@ fn render_options_tab(
         return div()
             .text_caption()
             .text_color(pal.text_muted)
-            .child("Select a profile first.")
+            .child(tr!("workspaces.common.select_profile_first"))
             .into_any_element();
     };
     let opts = &profile.options;
     let is_edit = view.mode == StudioMode::Edit;
     let other_label = match opts.other_apps {
-        OtherAppsPolicy::Leave => "Leave open",
-        OtherAppsPolicy::Hide => "Hide others",
-        OtherAppsPolicy::Quit => "Quit others",
+        OtherAppsPolicy::Leave => tr!("workspaces.inspector.policy_leave"),
+        OtherAppsPolicy::Hide => tr!("workspaces.inspector.policy_hide"),
+        OtherAppsPolicy::Quit => tr!("workspaces.inspector.policy_quit"),
     };
 
     v_flex()
         .gap_2()
-        .child(div().text_body().child("Restore Options"))
+        .child(
+            div()
+                .text_body()
+                .child(tr!("workspaces.inspector.restore_options")),
+        )
         .child(option_row(
-            "Launch missing apps",
+            tr!("workspaces.inspector.opt_launch"),
             opts.launch_missing_apps,
             is_edit,
             "opt-launch",
@@ -447,7 +502,7 @@ fn render_options_tab(
             }),
         ))
         .child(option_row(
-            "Restore Spaces",
+            tr!("workspaces.inspector.opt_spaces"),
             opts.restore_spaces,
             is_edit,
             "opt-spaces",
@@ -456,7 +511,7 @@ fn render_options_tab(
             }),
         ))
         .child(option_row(
-            "Restore Full Screen",
+            tr!("workspaces.inspector.opt_full_screen"),
             opts.restore_full_screen,
             is_edit,
             "opt-fs",
@@ -471,7 +526,11 @@ fn render_options_tab(
             h_flex()
                 .justify_between()
                 .items_center()
-                .child(div().text_caption().child("Other apps"))
+                .child(
+                    div()
+                        .text_caption()
+                        .child(tr!("workspaces.inspector.other_apps")),
+                )
                 .child(
                     Button::new("opt-other-apps")
                         .outline()
@@ -497,19 +556,20 @@ fn render_options_tab(
                     .pt_2()
                     .text_caption()
                     .text_color(pal.text_muted)
-                    .child("Switch to Edit mode to modify and save options."),
+                    .child(tr!("workspaces.inspector.options_hint")),
             )
         })
         .into_any_element()
 }
 
 fn option_row(
-    label: &'static str,
+    label: impl Into<SharedString>,
     enabled: bool,
     is_edit: bool,
     id: &'static str,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let label: SharedString = label.into();
     h_flex()
         .w_full()
         .justify_between()
@@ -520,7 +580,11 @@ fn option_row(
                 .xsmall()
                 .when(enabled, Button::primary)
                 .when(!enabled, Button::outline)
-                .label(if enabled { "On" } else { "Off" })
+                .label(if enabled {
+                    tr!("workspaces.common.on")
+                } else {
+                    tr!("workspaces.common.off")
+                })
                 .when(is_edit, |b| b.on_click(on_click)),
         )
 }
@@ -534,7 +598,7 @@ fn render_apps_tab(
         return div()
             .text_caption()
             .text_color(pal.text_muted)
-            .child("Select a profile first.")
+            .child(tr!("workspaces.common.select_profile_first"))
             .into_any_element();
     };
     let is_edit = view.mode == StudioMode::Edit;
@@ -548,7 +612,7 @@ fn render_apps_tab(
     let mut col = v_flex().gap_1().child(
         div()
             .text_body()
-            .child(format!("Profile Apps ({})", counts.len())),
+            .child(tr!("workspaces.inspector.profile_apps", count => counts.len().to_string())),
     );
     for (name, (count, bid)) in counts {
         let icon = view.icon_for_app(bid.as_deref(), &name).cloned();
@@ -576,7 +640,7 @@ fn render_apps_tab(
                     div()
                         .text_caption()
                         .text_color(pal.text_muted)
-                        .child(format!("{count} win")),
+                        .child(tr!("workspaces.inspector.win_count", count => count.to_string())),
                 ),
         );
     }
@@ -593,7 +657,7 @@ fn render_apps_tab(
                 .pt_2()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!("ADD FROM RUNNING APPS ({})", running.len())),
+                .child(tr!("workspaces.inspector.add_from_running", count => running.len().to_string())),
         );
         for (idx, (app_name, bundle_id)) in running.into_iter().take(12).enumerate() {
             let name_for_btn = app_name.clone();
@@ -613,7 +677,7 @@ fn render_apps_tab(
                         Button::new(("add-app", idx))
                             .outline()
                             .xsmall()
-                            .label("+ Add")
+                            .label(tr!("workspaces.inspector.add_app"))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.add_planned_window(
                                     name_for_btn.clone(),
@@ -645,12 +709,12 @@ fn render_live_tab(
             h_flex()
                 .justify_between()
                 .items_center()
-                .child(div().text_body().child("Live Mac Telemetry"))
+                .child(div().text_body().child(tr!("workspaces.inspector.live_telemetry")))
                 .child(
                     Button::new("live-refresh")
                         .outline()
                         .xsmall()
-                        .label("Refresh")
+                        .label(tr!("workspaces.common.refresh"))
                         .on_click(cx.listener(|v, _, _, cx| v.refresh_from_agent(cx))),
                 ),
         )
@@ -658,12 +722,12 @@ fn render_live_tab(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!(
-                    "Accessibility: {}",
-                    if view.accessibility_granted {
-                        "Granted"
+                .child(tr!(
+                    "workspaces.inspector.accessibility",
+                    state => if view.accessibility_granted {
+                        tr!("workspaces.inspector.granted").to_string()
                     } else {
-                        "Denied"
+                        tr!("workspaces.inspector.denied").to_string()
                     }
                 )),
         )
@@ -671,11 +735,11 @@ fn render_live_tab(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!(
-                    "SkyLight: {:?} (read={}, move={})",
-                    view.skylight.overall,
-                    view.skylight.can_read_spaces,
-                    view.skylight.can_move_windows
+                .child(tr!(
+                    "workspaces.inspector.skylight",
+                    overall => format!("{:?}", view.skylight.overall),
+                    reads => view.skylight.can_read_spaces.to_string(),
+                    moves => view.skylight.can_move_windows.to_string()
                 )),
         )
         .child(
@@ -683,7 +747,7 @@ fn render_live_tab(
                 .pt_1()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!("CONNECTED DISPLAYS ({})", view.live_displays.len())),
+                .child(tr!("workspaces.inspector.connected_displays", count => view.live_displays.len().to_string())),
         );
 
     for (di, d) in view.live_displays.iter().enumerate() {
@@ -708,10 +772,10 @@ fn render_live_tab(
                     Button::new(("cap-disp", di))
                         .outline()
                         .xsmall()
-                        .label("Capture")
+                        .label(tr!("workspaces.common.capture"))
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.capture_with_selectors(
-                                format!("Display: {disp_name}"),
+                                tr!("workspaces.inspector.display_named", name => disp_name.clone()).to_string(),
                                 vec![openlogi_workspaces_core::wire::CaptureSelector::Monitor(
                                     disp_uuid.clone(),
                                 )],
@@ -728,7 +792,7 @@ fn render_live_tab(
                 .pt_1()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("LIVE SPACES"),
+                .child(tr!("workspaces.inspector.live_spaces")),
         );
         for ds in &view.live_spaces {
             col = col.child(
@@ -740,10 +804,10 @@ fn render_live_tab(
                     .border_1()
                     .border_color(pal.border)
                     .text_caption()
-                    .child(format!(
-                        "{} spaces (active #{})",
-                        ds.spaces.len(),
-                        ds.current_space_id
+                    .child(tr!(
+                        "workspaces.inspector.spaces_active",
+                        count => ds.spaces.len().to_string(),
+                        active => ds.current_space_id.to_string()
                     )),
             );
         }
@@ -755,7 +819,7 @@ fn render_live_tab(
                 .pt_1()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!("LIVE WINDOWS ({})", view.live_windows.len())),
+                .child(tr!("workspaces.inspector.live_windows", count => view.live_windows.len().to_string())),
         );
         for lw in view.live_windows.iter().take(12) {
             let label = match &lw.title {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use gpui::{AppContext as _, Context, PathPromptOptions};
 use walkdir::WalkDir;
 
-use super::WorkspacesView;
+use super::{StatusBanner, WorkspacesView};
 
 /// One `.app` bundle found on disk.
 #[derive(Clone, Debug)]
@@ -139,7 +139,7 @@ impl WorkspacesView {
     /// Validate a picked path and add it through the running-app add path.
     fn add_picked_app(&mut self, path: &Path, cx: &mut Context<Self>) {
         if !is_app_bundle(path) {
-            self.status_banner = Some(format!("{} is not an .app bundle.", path.display()));
+            self.status_banner = Some(StatusBanner::NotAppBundle(path.display().to_string()));
             cx.notify();
             return;
         }

@@ -1,6 +1,7 @@
 //! Full inline Zone Layout Editor: preset gallery, interactive zone map,
 //! Vertical/Horizontal split, Delete Zone, and Gap controls.
 
+use gpui::SharedString;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, rgba,
@@ -17,6 +18,18 @@ use uuid::Uuid;
 use super::WorkspacesView;
 use crate::ui::theme::{Palette, Typography as _};
 
+/// The localized name of a built-in preset, shared by the layout menus and the applied-layout banner.
+pub(super) fn preset_label(preset: LayoutPreset) -> SharedString {
+    match preset {
+        LayoutPreset::Halves => tr!("workspaces.layout.preset_halves"),
+        LayoutPreset::Thirds => tr!("workspaces.layout.preset_thirds"),
+        LayoutPreset::TwoThirdsLeft => tr!("workspaces.layout.preset_two_thirds_left"),
+        LayoutPreset::TwoThirdsRight => tr!("workspaces.layout.preset_two_thirds_right"),
+        LayoutPreset::Quarters => tr!("workspaces.layout.preset_quarters"),
+        LayoutPreset::FocusCenter => tr!("workspaces.layout.preset_focus"),
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
@@ -30,30 +43,39 @@ pub(super) fn render_layout_editor(
     cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
     let presets = [
-        ("Halves", LayoutPreset::Halves),
-        ("Thirds", LayoutPreset::Thirds),
-        ("2/3 Left", LayoutPreset::TwoThirdsLeft),
-        ("2/3 Right", LayoutPreset::TwoThirdsRight),
-        ("Quarters", LayoutPreset::Quarters),
-        ("Focus", LayoutPreset::FocusCenter),
+        (preset_label(LayoutPreset::Halves), LayoutPreset::Halves),
+        (preset_label(LayoutPreset::Thirds), LayoutPreset::Thirds),
+        (
+            preset_label(LayoutPreset::TwoThirdsLeft),
+            LayoutPreset::TwoThirdsLeft,
+        ),
+        (
+            preset_label(LayoutPreset::TwoThirdsRight),
+            LayoutPreset::TwoThirdsRight,
+        ),
+        (preset_label(LayoutPreset::Quarters), LayoutPreset::Quarters),
+        (
+            preset_label(LayoutPreset::FocusCenter),
+            LayoutPreset::FocusCenter,
+        ),
     ];
     let mut preset_bar = h_flex().gap_1().flex_wrap().items_center().child(
         div()
             .text_caption()
             .text_color(pal.text_muted)
-            .child("Presets:"),
+            .child(tr!("workspaces.layout.presets")),
     );
     for (idx, (label, preset)) in presets.into_iter().enumerate() {
         preset_bar = preset_bar.child(
             Button::new(("preset", idx))
                 .outline()
                 .small()
-                .label(label)
+                .label(label.clone())
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.active_layout = ZoneLayout::from_preset(
                         Uuid::nil(),
                         preset,
-                        label,
+                        preset_label(preset).to_string(),
                         None,
                         v.active_layout.gap,
                     );
@@ -105,7 +127,9 @@ pub(super) fn render_layout_editor(
                     v.selected_zone_id = Some(zid);
                     cx.notify();
                 }))
-                .child(div().text_body().child(format!("Zone {}", z.index + 1)))
+                .child(div().text_body().child(
+                    tr!("workspaces.layout.zone_number", number => (z.index + 1).to_string()),
+                ))
                 .child(
                     div()
                         .text_caption()
@@ -131,7 +155,7 @@ pub(super) fn render_layout_editor(
             Button::new("zone-split-v")
                 .outline()
                 .small()
-                .label("Split Left | Right")
+                .label(tr!("workspaces.layout.split_vertical"))
                 .on_click(cx.listener(|v, _, _, cx| {
                     if let Some(zid) = v.selected_zone_id {
                         v.active_layout.split_zone(zid, SplitAxis::Vertical, 0.5);
@@ -143,7 +167,7 @@ pub(super) fn render_layout_editor(
             Button::new("zone-split-h")
                 .outline()
                 .small()
-                .label("Split Top / Bottom")
+                .label(tr!("workspaces.layout.split_horizontal"))
                 .on_click(cx.listener(|v, _, _, cx| {
                     if let Some(zid) = v.selected_zone_id {
                         v.active_layout.split_zone(zid, SplitAxis::Horizontal, 0.5);
@@ -155,7 +179,7 @@ pub(super) fn render_layout_editor(
             Button::new("zone-delete")
                 .ghost()
                 .small()
-                .label("Delete Zone")
+                .label(tr!("workspaces.layout.delete_zone"))
                 .on_click(cx.listener(|v, _, _, cx| {
                     if v.active_layout.zones.len() > 1
                         && let Some(zid) = v.selected_zone_id
@@ -174,7 +198,9 @@ pub(super) fn render_layout_editor(
                 .pl_2()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child(format!("Gap: {:.0}pt", view.active_layout.gap)),
+                .child(
+                    tr!("workspaces.layout.gap", value => format!("{:.0}", view.active_layout.gap)),
+                ),
         )
         .child(
             Button::new("zone-gap-dec")

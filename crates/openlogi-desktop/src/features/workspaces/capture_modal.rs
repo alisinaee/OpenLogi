@@ -66,11 +66,14 @@ pub(super) fn render_capture_modal(
                             .text_size(px(15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(pal.text_primary)
-                            .child("Capture Current Workspace"),
+                            .child(tr!("workspaces.capture.title")),
                     )
-                    .child(div().text_caption().text_color(pal.text_muted).child(
-                        "Name a new profile and save every open window, Space, and monitor.",
-                    )),
+                    .child(
+                        div()
+                            .text_caption()
+                            .text_color(pal.text_muted)
+                            .child(tr!("workspaces.capture.name_desc")),
+                    ),
             )
             .child(Input::new(&view.capture_name_input).small())
             .child(
@@ -83,7 +86,7 @@ pub(super) fn render_capture_modal(
                         Button::new("cap-named-switch-3s")
                             .ghost()
                             .small()
-                            .label("⏱ Capture in 3 Seconds")
+                            .label(tr!("workspaces.capture.switch_3s"))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 v.capture_modal = None;
                                 v.start_capture_in_3s(cx);
@@ -96,7 +99,7 @@ pub(super) fn render_capture_modal(
                                 Button::new("cap-named-cancel")
                                     .outline()
                                     .small()
-                                    .label("Cancel")
+                                    .label(tr!("workspaces.common.cancel"))
                                     .on_click(cx.listener(|v, _, _, cx| {
                                         v.capture_modal = None;
                                         cx.notify();
@@ -106,7 +109,7 @@ pub(super) fn render_capture_modal(
                                 Button::new("cap-named-save")
                                     .primary()
                                     .small()
-                                    .label("Capture & Save")
+                                    .label(tr!("workspaces.capture.capture_save"))
                                     .on_click(cx.listener(|v, _, _, cx| {
                                         v.commit_named_capture(cx);
                                     })),
@@ -193,17 +196,24 @@ pub(super) fn render_capture_modal(
                         .count();
                     let all_grp_on = grp_sel == grp_wids.len();
                     let grp_label = match kind {
-                        0 => format!(
-                            "Desktop {num}  ({} window{})",
-                            items.len(),
-                            if items.len() == 1 { "" } else { "s" }
-                        ),
+                        0 if items.len() == 1 => tr!(
+                            "workspaces.capture.desktop_windows_singular",
+                            number => num.to_string(),
+                            count => items.len().to_string()
+                        )
+                        .to_string(),
+                        0 => tr!(
+                            "workspaces.capture.desktop_windows_plural",
+                            number => num.to_string(),
+                            count => items.len().to_string()
+                        )
+                        .to_string(),
                         1 => {
-                            let app = items.first().map_or("App", |(w, _, _)| w.app.name.as_str());
-                            format!("Full-screen Space: {app}")
+                            let app = items.first().map_or_else(|| tr!("workspaces.capture.app_fallback").to_string(), |(w, _, _)| w.app.name.clone());
+                            tr!("workspaces.capture.fullscreen_space", app => app.clone()).to_string()
                         }
-                        2 => format!("All Desktops  ({})", items.len()),
-                        _ => format!("Other windows  ({})", items.len()),
+                        2 => tr!("workspaces.capture.all_desktops_count", count => items.len().to_string()).to_string(),
+                        _ => tr!("workspaces.capture.other_windows_count", count => items.len().to_string()).to_string(),
                     };
 
                     let mut grp_col = v_flex().pl_4().gap_1().child(
@@ -279,7 +289,7 @@ pub(super) fn render_capture_modal(
                         .p_4()
                         .text_caption()
                         .text_color(pal.text_muted)
-                        .child("No capturable windows found on your live displays."),
+                        .child(tr!("workspaces.capture.none_found")),
                 );
             }
 
@@ -306,10 +316,10 @@ pub(super) fn render_capture_modal(
                                         .text_size(px(15.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(pal.text_primary)
-                                        .child("Choose What to Save"),
+                                        .child(tr!("workspaces.capture.choose_title")),
                                 )
                                 .child(div().text_caption().text_color(pal.text_muted).child(
-                                    format!("{chosen_count} of {total_count} windows selected"),
+                                    tr!("workspaces.capture.selected_of", chosen => chosen_count.to_string(), total => total_count.to_string()),
                                 )),
                         )
                         .child(
@@ -319,7 +329,7 @@ pub(super) fn render_capture_modal(
                                     Button::new("cap-sel-all")
                                         .outline()
                                         .xsmall()
-                                        .label("Select All")
+                                        .label(tr!("workspaces.common.select_all"))
                                         .on_click(cx.listener(|v, _, _, cx| {
                                             v.set_all_selective(true, cx);
                                         })),
@@ -328,7 +338,7 @@ pub(super) fn render_capture_modal(
                                     Button::new("cap-sel-none")
                                         .ghost()
                                         .xsmall()
-                                        .label("Clear")
+                                        .label(tr!("workspaces.common.clear"))
                                         .on_click(cx.listener(|v, _, _, cx| {
                                             v.set_all_selective(false, cx);
                                         })),
@@ -355,7 +365,7 @@ pub(super) fn render_capture_modal(
                             Button::new("cap-sel-cancel")
                                 .outline()
                                 .small()
-                                .label("Cancel")
+                                .label(tr!("workspaces.common.cancel"))
                                 .on_click(cx.listener(|v, _, _, cx| {
                                     v.capture_modal = None;
                                     cx.notify();
@@ -365,7 +375,7 @@ pub(super) fn render_capture_modal(
                             Button::new("cap-sel-save")
                                 .primary()
                                 .small()
-                                .label(format!("Save Profile ({chosen_count}w)"))
+                                .label(tr!("workspaces.capture.save_profile", count => chosen_count.to_string()))
                                 .disabled(chosen_count == 0)
                                 .on_click(cx.listener(|v, _, _, cx| {
                                     v.commit_selective_capture(cx);

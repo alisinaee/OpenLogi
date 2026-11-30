@@ -2,6 +2,7 @@
 //! centered indigo pill + Edit/View mode actions) and Edit sub-header profile
 //! name editor with dirty indicator.
 
+use gpui::SharedString;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgba,
@@ -36,14 +37,18 @@ pub(super) fn render_toolbar(
     let (title_text, subtitle_text) = if let Some(prof) = view.active_profile() {
         (
             prof.name.clone(),
-            format!(
-                "{} windows · {} monitors",
-                prof.windows.len(),
-                prof.displays.len()
-            ),
+            tr!(
+                "workspaces.toolbar.summary",
+                windows => prof.windows.len().to_string(),
+                monitors => prof.displays.len().to_string()
+            )
+            .to_string(),
         )
     } else {
-        ("Workspaces".to_owned(), "No profile selected".to_owned())
+        (
+            tr!("nav.workspaces").to_string(),
+            tr!("workspaces.toolbar.no_profile").to_string(),
+        )
     };
 
     let problems = view
@@ -87,7 +92,7 @@ pub(super) fn render_toolbar(
         );
 
     // Center zone: Windows Manager segmented `[ View | Edit | Layouts ]` indigo pill.
-    let mode_btn = |id: &'static str, label: &'static str, active: bool| {
+    let mode_btn = |id: &'static str, label: SharedString, active: bool| {
         div()
             .id(id)
             .px_3()
@@ -122,25 +127,38 @@ pub(super) fn render_toolbar(
         .border_1()
         .border_color(rgba(0x2d2e_38ff))
         .child(
-            mode_btn("studio-mode-view", "View", is_view).on_click(cx.listener(|v, _, _, cx| {
+            mode_btn(
+                "studio-mode-view",
+                tr!("workspaces.toolbar.mode_view"),
+                is_view,
+            )
+            .on_click(cx.listener(|v, _, _, cx| {
                 v.close_popovers();
                 v.mode = StudioMode::View;
                 cx.notify();
             })),
         )
         .child(
-            mode_btn("studio-mode-edit", "Edit", is_edit).on_click(cx.listener(|v, _, _, cx| {
+            mode_btn(
+                "studio-mode-edit",
+                tr!("workspaces.toolbar.mode_edit"),
+                is_edit,
+            )
+            .on_click(cx.listener(|v, _, _, cx| {
                 v.enter_edit_mode(cx);
             })),
         )
         .child(
-            mode_btn("studio-mode-layouts", "Layouts", is_layouts).on_click(cx.listener(
-                |v, _, _, cx| {
-                    v.close_popovers();
-                    v.mode = StudioMode::Layouts;
-                    cx.notify();
-                },
-            )),
+            mode_btn(
+                "studio-mode-layouts",
+                tr!("workspaces.toolbar.mode_layouts"),
+                is_layouts,
+            )
+            .on_click(cx.listener(|v, _, _, cx| {
+                v.close_popovers();
+                v.mode = StudioMode::Layouts;
+                cx.notify();
+            })),
         );
 
     // Right zone: mode-specific actions matching Windows Manager.
@@ -154,7 +172,7 @@ pub(super) fn render_toolbar(
                 Button::new("studio-cancel-edit")
                     .ghost()
                     .small()
-                    .label("Cancel")
+                    .label(tr!("workspaces.common.cancel"))
                     .on_click(cx.listener(|v, _, _, cx| v.discard_draft(cx))),
             )
             .child(
@@ -204,7 +222,7 @@ pub(super) fn render_toolbar(
                     .text_size(px(12.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(gpui::white())
-                    .child("Save")
+                    .child(tr!("workspaces.common.save"))
                     .on_click(cx.listener(|v, _, _, cx| v.save_draft(cx))),
             )
         })
@@ -213,21 +231,21 @@ pub(super) fn render_toolbar(
                 Button::new("studio-capture")
                     .outline()
                     .small()
-                    .label("Capture…")
+                    .label(tr!("workspaces.toolbar.capture"))
                     .on_click(cx.listener(|v, _, _, cx| v.open_named_capture(cx))),
             )
             .child(
                 Button::new("studio-choose-save")
                     .outline()
                     .small()
-                    .label("Choose What to Save…")
+                    .label(tr!("workspaces.common.choose_what_to_save"))
                     .on_click(cx.listener(|v, _, _, cx| v.open_selective_capture(cx))),
             )
             .child(
                 Button::new("studio-capture-3s")
                     .outline()
                     .small()
-                    .label("⏱ 3s")
+                    .label(tr!("workspaces.toolbar.capture_3s"))
                     .on_click(cx.listener(|v, _, _, cx| v.start_capture_in_3s(cx))),
             )
             .when(has_profile, |r| {
@@ -235,14 +253,14 @@ pub(super) fn render_toolbar(
                     Button::new("studio-compare")
                         .outline()
                         .small()
-                        .label("Compare")
+                        .label(tr!("workspaces.common.compare"))
                         .on_click(cx.listener(|v, _, _, cx| v.verify_selected(cx))),
                 )
                 .child(
                     Button::new("studio-preview")
                         .outline()
                         .small()
-                        .label("Preview…")
+                        .label(tr!("workspaces.common.preview"))
                         .on_click(cx.listener(|v, _, _, cx| v.preview_selected(cx))),
                 )
                 .child(
@@ -258,7 +276,7 @@ pub(super) fn render_toolbar(
                         .text_size(px(12.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(gpui::white())
-                        .child("▶ Run")
+                        .child(tr!("workspaces.toolbar.run"))
                         .on_click(cx.listener(|v, _, _, cx| v.run_selected(cx))),
                 )
             })
@@ -297,7 +315,7 @@ pub(super) fn render_toolbar(
                         .text_caption()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(pal.text_primary)
-                        .child("Profile Issues"),
+                        .child(tr!("workspaces.toolbar.problems")),
                 );
             for prob in &problems {
                 pop = pop.child(

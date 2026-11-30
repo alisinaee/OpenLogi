@@ -36,7 +36,7 @@ pub(super) fn render_preview_modal(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("Nothing to do: every saved window is already in place."),
+                .child(tr!("workspaces.preview.nothing_to_do")),
         );
     }
     for (idx, step) in plan.steps.iter().enumerate() {
@@ -79,7 +79,7 @@ pub(super) fn render_preview_modal(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("Not running (no matching window, will not be placed):"),
+                .child(tr!("workspaces.preview.not_running")),
         );
         for id in &plan.unmatched_snapshots {
             unmatched = unmatched.child(
@@ -108,17 +108,12 @@ pub(super) fn render_preview_modal(
                         .text_size(px(15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(pal.text_primary)
-                        .child(format!("Restore Preview: {}", plan.profile_name)),
+                        .child(tr!("workspaces.preview.title", name => plan.profile_name.clone())),
                 )
-                .child(
-                    div()
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child(format!(
-                            "{} planned step(s). Nothing changes until you press Run.",
-                            plan.steps.len()
-                        )),
-                ),
+                .child(div().text_caption().text_color(pal.text_muted).child(tr!(
+                    "workspaces.preview.steps",
+                    count => plan.steps.len().to_string()
+                ))),
         )
         .child(
             div()
@@ -137,7 +132,7 @@ pub(super) fn render_preview_modal(
                     Button::new("ws-preview-cancel")
                         .outline()
                         .small()
-                        .label("Cancel")
+                        .label(tr!("workspaces.common.cancel"))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.preview_plan = None;
                             cx.notify();
@@ -147,7 +142,7 @@ pub(super) fn render_preview_modal(
                     Button::new("ws-preview-run")
                         .primary()
                         .small()
-                        .label("Run")
+                        .label(tr!("workspaces.common.run"))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.preview_plan = None;
                             v.run_selected(cx);
@@ -180,35 +175,43 @@ fn describe_step(step: &RestoreStep, profile: Option<&WorkspaceProfile>) -> Stri
         RestoreStep::AddDesktops {
             display_uuid,
             count,
-        } => format!(
-            "Add {count} Desktop{} on {}",
-            plural(*count),
-            display_label(profile, display_uuid)
-        ),
+        } => {
+            let display = display_label(profile, display_uuid);
+            if *count == 1 {
+                tr!("workspaces.preview.add_desktops_singular", count => count.to_string(), display => display).to_string()
+            } else {
+                tr!("workspaces.preview.add_desktops_plural", count => count.to_string(), display => display).to_string()
+            }
+        }
         RestoreStep::LaunchApp { app, min_windows } => {
             let name = &app.name;
             if *min_windows > 0 {
-                format!(
-                    "Launch {name} and wait for {min_windows} window{}",
-                    plural(*min_windows)
-                )
+                if *min_windows == 1 {
+                    tr!("workspaces.preview.launch_wait_singular", name => name.clone(), count => min_windows.to_string()).to_string()
+                } else {
+                    tr!("workspaces.preview.launch_wait_plural", name => name.clone(), count => min_windows.to_string()).to_string()
+                }
             } else {
-                format!("Launch {name}")
+                tr!("workspaces.preview.launch", name => name.clone()).to_string()
             }
         }
         RestoreStep::HandleOtherApp { app, policy } => {
             let name = &app.name;
             match policy {
-                OtherAppsPolicy::Hide => format!("Hide {name}"),
-                OtherAppsPolicy::Quit => format!("Quit {name}"),
-                OtherAppsPolicy::Leave => format!("Leave {name} open"),
+                OtherAppsPolicy::Hide => {
+                    tr!("workspaces.preview.hide", name => name.clone()).to_string()
+                }
+                OtherAppsPolicy::Quit => {
+                    tr!("workspaces.preview.quit", name => name.clone()).to_string()
+                }
+                OtherAppsPolicy::Leave => {
+                    tr!("workspaces.preview.leave_open", name => name.clone()).to_string()
+                }
             }
         }
         RestoreStep::MoveWindowToSpace { snapshot_id, .. } => {
-            format!(
-                "Move {} to its saved Space",
-                window_label(profile, *snapshot_id)
-            )
+            tr!("workspaces.preview.move_to_space", name => window_label(profile, *snapshot_id))
+                .to_string()
         }
         RestoreStep::PlaceWindow {
             snapshot_id,
@@ -220,11 +223,20 @@ fn describe_step(step: &RestoreStep, profile: Option<&WorkspaceProfile>) -> Stri
             let (x, y) = (target_frame.x, target_frame.y);
             let (w, h) = (target_frame.width, target_frame.height);
             let suffix = if *unminimize {
-                ", unminimized first"
+                tr!("workspaces.preview.unminimized").to_string()
             } else {
-                ""
+                String::new()
             };
-            format!("Place {label} at {x:.0}, {y:.0} ({w:.0}×{h:.0}){suffix}")
+            tr!(
+                "workspaces.preview.place",
+                label => label.clone(),
+                x => format!("{x:.0}"),
+                y => format!("{y:.0}"),
+                width => format!("{w:.0}"),
+                height => format!("{h:.0}"),
+                suffix => suffix
+            )
+            .to_string()
         }
         RestoreStep::SetFullScreen {
             snapshot_id,
@@ -233,19 +245,15 @@ fn describe_step(step: &RestoreStep, profile: Option<&WorkspaceProfile>) -> Stri
         } => {
             let label = window_label(profile, *snapshot_id);
             if *full_screen {
-                format!("Enter full screen: {label}")
+                tr!("workspaces.preview.enter_full_screen", label => label.clone()).to_string()
             } else {
-                format!("Exit full screen: {label}")
+                tr!("workspaces.preview.exit_full_screen", label => label.clone()).to_string()
             }
         }
         RestoreStep::RaiseWindow { window_id, .. } => {
-            format!("Raise window {window_id} in stacking order")
+            tr!("workspaces.preview.raise_window", window => window_id.to_string()).to_string()
         }
     }
-}
-
-fn plural(count: u32) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }
 
 fn display_label(profile: Option<&WorkspaceProfile>, uuid: &str) -> String {
@@ -259,7 +267,7 @@ fn window_label(profile: Option<&WorkspaceProfile>, id: Uuid) -> String {
     profile
         .and_then(|p| p.windows.iter().find(|w| w.id == id))
         .map_or_else(
-            || "a saved window".to_owned(),
+            || tr!("workspaces.preview.saved_window").to_string(),
             |w| match w.title.as_deref() {
                 Some(title) if !title.is_empty() => format!("{} \"{title}\"", w.app.name),
                 _ => w.app.name.clone(),

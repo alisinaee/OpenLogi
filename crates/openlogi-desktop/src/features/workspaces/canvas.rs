@@ -125,13 +125,16 @@ pub(super) fn render_canvas(
         let is_active_mon = is_edit && disp.uuid.eq_ignore_ascii_case(active_mon_uuid);
 
         let active_space_label = match active_sel {
-            SpaceSelection::Desktop(n) => format!("Desktop {n}"),
+            SpaceSelection::Desktop(n) => tr!("workspaces.common.desktop", number => n.to_string()),
             SpaceSelection::FullScreen(pos) => {
                 let fs_name = entries
                     .iter()
                     .find(|e| e.selection == SpaceSelection::FullScreen(pos))
-                    .map_or("Full screen", |e| e.label.as_str());
-                format!("Full screen: {fs_name}")
+                    .map_or_else(
+                        || tr!("workspaces.canvas.full_screen").to_string(),
+                        |e| e.label.clone(),
+                    );
+                tr!("workspaces.canvas.full_screen_named", name => fs_name.clone())
             }
         };
 
@@ -187,7 +190,7 @@ pub(super) fn render_canvas(
                 div()
                     .text_size(px(11.0))
                     .text_color(pal.text_muted)
-                    .child("No windows on this Space"),
+                    .child(tr!("workspaces.canvas.no_windows_on_space")),
             );
         } else {
             for win in &visible_windows {
@@ -661,7 +664,7 @@ fn render_window_tile(
                 .text_size(px(10.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(gpui::white().opacity(0.85))
-                .child("Full screen"),
+                .child(tr!("workspaces.canvas.full_screen")),
         );
     }
 
@@ -761,7 +764,10 @@ fn render_floating_edit_pill(
     let active_mon_name = displays
         .iter()
         .find(|d| d.uuid.eq_ignore_ascii_case(active_mon_uuid))
-        .map_or("Display", |d| d.name.as_str());
+        .map_or_else(
+            || tr!("workspaces.canvas.display").to_string(),
+            |d| d.name.clone(),
+        );
 
     let tool_btn = |id: &'static str, label: String, active: bool, warn: bool| {
         div()
@@ -858,7 +864,7 @@ fn render_floating_edit_pill(
         )
         // Magnetic snap toggle
         .child(
-            tool_btn("ws-pill-snap", "Snap".to_owned(), view.magnet_snap, false).on_click(
+            tool_btn("ws-pill-snap", tr!("workspaces.canvas.snap").to_string(), view.magnet_snap, false).on_click(
                 cx.listener(|v, _, _, cx| {
                     v.magnet_snap = !v.magnet_snap;
                     cx.notify();
@@ -867,7 +873,7 @@ fn render_floating_edit_pill(
         )
         // Linked resize toggle
         .child(
-            tool_btn("ws-pill-link", "Link".to_owned(), view.linked_resize, false).on_click(
+            tool_btn("ws-pill-link", tr!("workspaces.canvas.link").to_string(), view.linked_resize, false).on_click(
                 cx.listener(|v, _, _, cx| {
                     v.linked_resize = !v.linked_resize;
                     cx.notify();
@@ -879,9 +885,9 @@ fn render_floating_edit_pill(
             tool_btn(
                 "ws-pill-lock",
                 if view.lock_layout {
-                    "Locked".to_owned()
+                    tr!("workspaces.canvas.locked").to_string()
                 } else {
-                    "Lock".to_owned()
+                    tr!("workspaces.canvas.lock").to_string()
                 },
                 view.lock_layout,
                 true,
@@ -965,16 +971,12 @@ fn render_floating_edit_pill(
         // `•••` Overflow popover matching Windows Manager (Sync / Layout presets / Auto layout)
         .when(view.show_canvas_menu, |col| {
             let presets = [
-                ("Layout: Halves", LayoutPreset::Halves, "Halves"),
-                ("Layout: Thirds", LayoutPreset::Thirds, "Thirds"),
-                ("Layout: 2/3 Left", LayoutPreset::TwoThirdsLeft, "2/3 Left"),
-                (
-                    "Layout: 2/3 Right",
-                    LayoutPreset::TwoThirdsRight,
-                    "2/3 Right",
-                ),
-                ("Layout: Quarters", LayoutPreset::Quarters, "Quarters"),
-                ("Layout: Focus Center", LayoutPreset::FocusCenter, "Focus"),
+                (tr!("workspaces.canvas.layout_halves"), LayoutPreset::Halves),
+                (tr!("workspaces.canvas.layout_thirds"), LayoutPreset::Thirds),
+                (tr!("workspaces.canvas.layout_two_thirds_left"), LayoutPreset::TwoThirdsLeft),
+                (tr!("workspaces.canvas.layout_two_thirds_right"), LayoutPreset::TwoThirdsRight),
+                (tr!("workspaces.canvas.layout_quarters"), LayoutPreset::Quarters),
+                (tr!("workspaces.canvas.layout_focus"), LayoutPreset::FocusCenter),
             ];
             let mut pop = v_flex()
                 .w(px(210.0))
@@ -985,25 +987,25 @@ fn render_floating_edit_pill(
                 .border_1()
                 .border_color(rgba(0x3638_46ff))
                 .child(
-                    pop_row(("ws-ovf", 0), "Sync from Live Mac".to_owned()).on_click(cx.listener(
+                    pop_row(("ws-ovf", 0), tr!("workspaces.canvas.sync_live_mac").to_string()).on_click(cx.listener(
                         |v, _, _, cx| {
                             v.sync_draft_from_live(cx);
                         },
                     )),
                 )
                 .child(
-                    pop_row(("ws-ovf", 1), "Auto layout".to_owned()).on_click(cx.listener(
+                    pop_row(("ws-ovf", 1), tr!("workspaces.canvas.auto_layout").to_string()).on_click(cx.listener(
                         |v, _, _, cx| {
                             v.auto_layout_active_display(cx);
                         },
                     )),
                 )
                 .child(div().w_full().h(px(1.0)).my_0p5().bg(rgba(0x2e30_3dff)));
-            for (pi, (label, preset, short)) in presets.into_iter().enumerate() {
+            for (pi, (label, preset)) in presets.into_iter().enumerate() {
                 pop = pop.child(
-                    pop_row(("ws-ovf-lay", pi), label.to_owned()).on_click(cx.listener(
+                    pop_row(("ws-ovf-lay", pi), label.to_string()).on_click(cx.listener(
                         move |v, _, _, cx| {
-                            v.apply_layout_preset_to_active_monitor(preset, short, cx);
+                            v.apply_layout_preset_to_active_monitor(preset, cx);
                         },
                     )),
                 );
@@ -1035,7 +1037,7 @@ fn render_floating_edit_pill(
                         .py_1()
                         .text_size(px(10.5))
                         .text_color(pal.text_muted)
-                        .child(format!("Add Window to {active_mon_name}")),
+                        .child(tr!("workspaces.canvas.add_window_to", monitor => active_mon_name.clone())),
                 )
                 .child(
                     div()
@@ -1051,7 +1053,7 @@ fn render_floating_edit_pill(
                         .py_1()
                         .text_caption()
                         .text_color(pal.text_muted)
-                        .child("No running apps detected."),
+                        .child(tr!("workspaces.canvas.no_running_apps")),
                 );
             } else {
                 for (ai, (app_name, bundle_id)) in running.into_iter().enumerate() {
@@ -1093,7 +1095,7 @@ fn render_floating_edit_pill(
                     .pb_1()
                     .text_size(px(10.5))
                     .text_color(pal.text_muted)
-                    .child("Installed"),
+                    .child(tr!("workspaces.canvas.installed")),
             );
             match view.installed_apps.as_ref() {
                 None => {
@@ -1103,7 +1105,7 @@ fn render_floating_edit_pill(
                             .py_1()
                             .text_caption()
                             .text_color(pal.text_muted)
-                            .child("Scanning applications…"),
+                            .child(tr!("workspaces.canvas.scanning_apps")),
                     );
                 }
                 Some(apps) => {
@@ -1118,7 +1120,7 @@ fn render_floating_edit_pill(
                                 .py_1()
                                 .text_caption()
                                 .text_color(pal.text_muted)
-                                .child("No installed apps match."),
+                                .child(tr!("workspaces.canvas.no_installed_match")),
                         );
                     }
                     for (ii, app) in matches.iter().take(INSTALLED_LIST_LIMIT).enumerate() {
@@ -1158,9 +1160,9 @@ fn render_floating_edit_pill(
                                 .py_1()
                                 .text_caption()
                                 .text_color(pal.text_muted)
-                                .child(format!(
-                                    "{} more; type to narrow the list",
-                                    matches.len() - INSTALLED_LIST_LIMIT
+                                .child(tr!(
+                                    "workspaces.canvas.more_items",
+                                    count => (matches.len() - INSTALLED_LIST_LIMIT).to_string()
                                 )),
                         );
                     }
@@ -1172,7 +1174,7 @@ fn render_floating_edit_pill(
                         .outline()
                         .small()
                         .w_full()
-                        .label("Add app from disk…")
+                        .label(tr!("workspaces.canvas.add_from_disk"))
                         .on_click(cx.listener(|_, _, _, cx| WorkspacesView::pick_app_from_disk(cx))),
                 ),
             );
@@ -1209,12 +1211,12 @@ fn render_bottom_status_bar(
         left_strip = left_strip.child(div().text_size(px(11.0)).text_color(pal.text_muted).child(
             if is_edit {
                 if view.lock_layout {
-                    "Layout locked — unlock in toolbar to move or resize tiles"
+                    tr!("workspaces.canvas.hint_locked")
                 } else {
-                    "Drag tiles to move · 8 handles to resize · Click Space chips to switch Spaces"
+                    tr!("workspaces.canvas.hint_drag")
                 }
             } else {
-                "Click any Space chip to inspect Spaces · Switch to Edit for full layout control"
+                tr!("workspaces.canvas.hint_inspect")
             },
         ));
     } else {
@@ -1222,7 +1224,7 @@ fn render_bottom_status_bar(
             div()
                 .text_size(px(11.0))
                 .text_color(pal.text_muted)
-                .child("⊞ No place on a Space:"),
+                .child(tr!("workspaces.canvas.unplaced")),
         );
         for (ui, w) in unplaced.iter().take(5).enumerate() {
             let wid = w.id;
@@ -1614,12 +1616,16 @@ fn render_empty_canvas(pal: &Palette, cx: &mut Context<WorkspacesView>) -> impl 
         .justify_center()
         .gap_3()
         .bg(rgba(0x090a_0eff))
-        .child(div().text_body().child("No Workspace Profile Selected"))
+        .child(
+            div()
+                .text_body()
+                .child(tr!("workspaces.canvas.empty_title")),
+        )
         .child(
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("Capture your current Mac displays, create a new profile, or import from Windows Manager."),
+                .child(tr!("workspaces.canvas.empty_body")),
         )
         .child(
             h_flex()
@@ -1628,14 +1634,14 @@ fn render_empty_canvas(pal: &Palette, cx: &mut Context<WorkspacesView>) -> impl 
                     Button::new("ws-empty-capture")
                         .primary()
                         .small()
-                        .label("Capture Current Desktop")
+                        .label(tr!("workspaces.canvas.empty_capture"))
                         .on_click(cx.listener(|v, _, _, cx| v.capture_current(cx))),
                 )
                 .child(
                     Button::new("ws-empty-import")
                         .outline()
                         .small()
-                        .label("Import Windows Manager")
+                        .label(tr!("workspaces.canvas.empty_import"))
                         .on_click(cx.listener(|v, _, _, cx| v.import_legacy(cx))),
                 ),
         )

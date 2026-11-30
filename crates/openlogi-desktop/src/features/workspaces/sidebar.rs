@@ -3,6 +3,7 @@
 //! - Undo Trash recovery banner
 //! - Bottom-pinned `+ New Profile ⌄` popover (Capture Current / Capture App / New Blank / Import Legacy)
 
+use gpui::SharedString;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgba,
@@ -39,12 +40,16 @@ pub(super) fn render_sidebar(
                 .border_1()
                 .border_color(pal.border)
                 .bg(pal.page)
-                .child(div().text_body().child("No profiles yet"))
+                .child(
+                    div()
+                        .text_body()
+                        .child(tr!("workspaces.sidebar.empty_title")),
+                )
                 .child(
                     div()
                         .text_caption()
                         .text_color(pal.text_muted)
-                        .child("Capture your current desktop or import from Windows Manager."),
+                        .child(tr!("workspaces.sidebar.empty_body")),
                 ),
         );
     } else {
@@ -52,13 +57,12 @@ pub(super) fn render_sidebar(
             let id = prof.id;
             let selected = view.selected_profile_id == Some(id);
             let disp_count = prof.display_count.max(1);
-            let subtitle = format!(
-                "{} window{} · {} monitor{}",
-                prof.window_count,
-                if prof.window_count == 1 { "" } else { "s" },
-                disp_count,
-                if disp_count == 1 { "" } else { "s" },
-            );
+            let subtitle = tr!(
+                "workspaces.sidebar.window_monitor_counts",
+                windows => prof.window_count.to_string(),
+                monitors => disp_count.to_string()
+            )
+            .to_string();
 
             list = list.child(
                 div()
@@ -164,7 +168,7 @@ pub(super) fn render_sidebar(
                                             Button::new(("ws-dup", id.as_u128() as usize))
                                                 .outline()
                                                 .xsmall()
-                                                .label("Duplicate")
+                                                .label(tr!("workspaces.common.duplicate"))
                                                 .on_click(cx.listener(move |v, _, _, cx| {
                                                     v.duplicate_selected(cx);
                                                 })),
@@ -173,7 +177,7 @@ pub(super) fn render_sidebar(
                                             Button::new(("ws-del", id.as_u128() as usize))
                                                 .ghost()
                                                 .xsmall()
-                                                .label("Delete")
+                                                .label(tr!("workspaces.common.delete"))
                                                 .on_click(cx.listener(move |v, _, window, cx| {
                                                     v.delete_profile(id, window, cx);
                                                 })),
@@ -185,7 +189,7 @@ pub(super) fn render_sidebar(
         }
     }
 
-    let menu_item = |id: &'static str, label: &'static str| {
+    let menu_item = |id: &'static str, label: SharedString| {
         div()
             .id(id)
             .w_full()
@@ -220,12 +224,16 @@ pub(super) fn render_sidebar(
                     .bg(pal.control)
                     .justify_between()
                     .items_center()
-                    .child(div().text_caption().child("Moved to Trash"))
+                    .child(
+                        div()
+                            .text_caption()
+                            .child(tr!("workspaces.sidebar.moved_to_trash")),
+                    )
                     .child(
                         Button::new("ws-undo-delete")
                             .outline()
                             .xsmall()
-                            .label("Undo")
+                            .label(tr!("workspaces.common.undo"))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.undo_delete(deleted_id, cx);
                             })),
@@ -251,28 +259,40 @@ pub(super) fn render_sidebar(
                     .border_1()
                     .border_color(rgba(0x3436_44ff))
                     .child(
-                        menu_item("ws-menu-cap-all", "Capture Current Workspace…")
-                            .on_click(cx.listener(|v, _, _, cx| v.open_named_capture(cx))),
+                        menu_item(
+                            "ws-menu-cap-all",
+                            tr!("workspaces.sidebar.menu_capture_all"),
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| v.open_named_capture(cx))),
                     )
                     .child(
-                        menu_item("ws-menu-choose", "Choose What to Save…")
-                            .on_click(cx.listener(|v, _, _, cx| v.open_selective_capture(cx))),
+                        menu_item(
+                            "ws-menu-choose",
+                            tr!("workspaces.common.choose_what_to_save"),
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| v.open_selective_capture(cx))),
                     )
                     .child(
-                        menu_item("ws-menu-cap-3s", "Capture in 3 Seconds")
+                        menu_item("ws-menu-cap-3s", tr!("workspaces.common.capture_3s"))
                             .on_click(cx.listener(|v, _, _, cx| v.start_capture_in_3s(cx))),
                     )
                     .child(
-                        menu_item("ws-menu-cap-app", "Capture Active App")
-                            .on_click(cx.listener(|v, _, _, cx| v.capture_active_app(cx))),
+                        menu_item(
+                            "ws-menu-cap-app",
+                            tr!("workspaces.sidebar.menu_capture_app"),
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| v.capture_active_app(cx))),
                     )
                     .child(
-                        menu_item("ws-menu-blank", "New Blank Profile")
+                        menu_item("ws-menu-blank", tr!("workspaces.sidebar.menu_blank"))
                             .on_click(cx.listener(|v, _, _, cx| v.create_blank_profile(cx))),
                     )
                     .child(
-                        menu_item("ws-menu-import", "Import from Windows Manager")
-                            .on_click(cx.listener(|v, _, _, cx| v.import_legacy(cx))),
+                        menu_item(
+                            "ws-menu-import",
+                            tr!("workspaces.common.import_windows_manager"),
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| v.import_legacy(cx))),
                     ),
             )
         })
@@ -294,7 +314,7 @@ pub(super) fn render_sidebar(
                         .hover(|el| el.bg(rgba(0x1f20_2aff)))
                         .text_size(px(12.0))
                         .text_color(pal.text_muted)
-                        .child("+ New Profile ⌄")
+                        .child(tr!("workspaces.sidebar.new_profile"))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.show_new_profile_menu = !v.show_new_profile_menu;
                             cx.notify();

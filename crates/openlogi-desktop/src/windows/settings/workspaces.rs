@@ -20,9 +20,7 @@ use gpui::px;
 pub(super) fn workspaces_page() -> SettingPage {
     SettingPage::new(tr!("nav.workspaces"))
         .icon(IconName::LayoutDashboard)
-        .description(
-            "Configure Snap-on-Drag zones, profile capture and restore, Space Guard, Virtual Workspaces, hotkeys, and MCP access.",
-        )
+        .description(tr!("settings.workspaces.page_description"))
         .group(snap_group())
         .group(restore_group())
         .group(spaces_group())
@@ -40,10 +38,10 @@ pub(super) fn workspaces_page() -> SettingPage {
 )]
 fn snap_group() -> SettingGroup {
     SettingGroup::new()
-        .title("Snap-on-Drag")
+        .title(tr!("settings.workspaces.snap_title"))
         .item(
             SettingItem::new(
-                "Enable Snap-on-Drag",
+                tr!("settings.workspaces.snap_enable"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -61,18 +59,18 @@ fn snap_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Hold the modifier key while dragging a window to reveal Snap Zones."),
+            .description(tr!("settings.workspaces.snap_enable_desc")),
         )
         .item(
             SettingItem::new(
-                "Activation modifier",
+                tr!("settings.workspaces.snap_modifier"),
                 SettingField::render(|_, _, cx| modifier_picker(cx)),
             )
-            .description("Modifier key held during a drag to show zone targets."),
+            .description(tr!("settings.workspaces.snap_modifier_desc")),
         )
         .item(
             SettingItem::new(
-                "Minimum drag distance",
+                tr!("settings.workspaces.snap_min_distance"),
                 SettingField::render(|_, _, cx| {
                     let current = AppState::global(cx)
                         .read(cx)
@@ -81,7 +79,7 @@ fn snap_group() -> SettingGroup {
                         .minimum_drag_distance_px;
                     stepper_control(
                         "snap-dist",
-                        format!("{current} px"),
+                        tr!("workspaces.common.pixels", value => current.to_string()).to_string(),
                         current > 2,
                         current < 64,
                         |cx| {
@@ -111,11 +109,11 @@ fn snap_group() -> SettingGroup {
                     )
                 }),
             )
-            .description("Pointer travel required before a drag activates the snap overlay."),
+            .description(tr!("settings.workspaces.snap_min_distance_desc")),
         )
         .item(
             SettingItem::new(
-                "Highlight debounce",
+                tr!("settings.workspaces.snap_debounce"),
                 SettingField::render(|_, _, cx| {
                     let current = AppState::global(cx)
                         .read(cx)
@@ -124,7 +122,8 @@ fn snap_group() -> SettingGroup {
                         .debounce_ms;
                     stepper_control(
                         "snap-debounce",
-                        format!("{current} ms"),
+                        tr!("workspaces.common.milliseconds", value => current.to_string())
+                            .to_string(),
                         current > 0,
                         current < 500,
                         |cx| {
@@ -150,11 +149,11 @@ fn snap_group() -> SettingGroup {
                     )
                 }),
             )
-            .description("Dwell time before switching the active zone highlight."),
+            .description(tr!("settings.workspaces.snap_debounce_desc")),
         )
         .item(
             SettingItem::new(
-                "Window gap",
+                tr!("settings.workspaces.snap_gap"),
                 SettingField::render(|_, _, cx| {
                     let current = AppState::global(cx)
                         .read(cx)
@@ -163,7 +162,7 @@ fn snap_group() -> SettingGroup {
                         .gap_px;
                     stepper_control(
                         "snap-gap",
-                        format!("{current} px"),
+                        tr!("workspaces.common.pixels", value => current.to_string()).to_string(),
                         current > 0,
                         current < 32,
                         |cx| {
@@ -188,16 +187,16 @@ fn snap_group() -> SettingGroup {
                     )
                 }),
             )
-            .description("Padding between snapped windows and display edges."),
+            .description(tr!("settings.workspaces.snap_gap_desc")),
         )
 }
 
 fn restore_group() -> SettingGroup {
     SettingGroup::new()
-        .title("Profile Capture & Restore")
+        .title(tr!("settings.workspaces.capture_title"))
         .item(
             SettingItem::new(
-                "Add missing Desktops during restore",
+                tr!("settings.workspaces.capture_add_desktops"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -216,13 +215,11 @@ fn restore_group() -> SettingGroup {
                     },
                 ),
             )
-            .description(
-                "Automatically create missing macOS Desktops via Mission Control (capped at 8 per restore).",
-            ),
+            .description(tr!("settings.workspaces.capture_add_desktops_desc")),
         )
         .item(
             SettingItem::new(
-                "Capture browser tab URLs",
+                tr!("settings.workspaces.capture_tab_urls"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -241,13 +238,11 @@ fn restore_group() -> SettingGroup {
                     },
                 ),
             )
-            .description(
-                "Opt-in Safari and Chrome tab URL capture during workspace snapshots.",
-            ),
+            .description(tr!("settings.workspaces.capture_tab_urls_desc")),
         )
         .item(
             SettingItem::new(
-                "Show Workspaces page in Overlay",
+                tr!("settings.workspaces.capture_overlay_page"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -266,18 +261,16 @@ fn restore_group() -> SettingGroup {
                     },
                 ),
             )
-            .description(
-                "Add a dedicated Workspaces page to the Overlay for one-click profile restore and capture.",
-            ),
+            .description(tr!("settings.workspaces.capture_overlay_page_desc")),
         )
 }
 
 fn spaces_group() -> SettingGroup {
     SettingGroup::new()
-        .title("Spaces & Space Guard")
+        .title(tr!("settings.workspaces.spaces_title"))
         .item(
             SettingItem::new(
-                "Watch for Space order drift",
+                tr!("settings.workspaces.spaces_watch"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -297,11 +290,11 @@ fn spaces_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Monitor macOS Desktop ordering and alert when displays reorder Spaces."),
+            .description(tr!("settings.workspaces.spaces_watch_desc")),
         )
         .item(
             SettingItem::new(
-                "Auto-repair Space drift",
+                tr!("settings.workspaces.spaces_repair"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -321,16 +314,16 @@ fn spaces_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Automatically restore saved Desktop ordering when drift is confirmed."),
+            .description(tr!("settings.workspaces.spaces_repair_desc")),
         )
 }
 
 fn auto_profile_group() -> SettingGroup {
     SettingGroup::new()
-        .title("Auto Profile")
+        .title(tr!("settings.workspaces.auto_title"))
         .item(
             SettingItem::new(
-                "Enable Auto Profile",
+                tr!("settings.workspaces.auto_enable"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -348,11 +341,11 @@ fn auto_profile_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Restore a mapped Workspace profile automatically when conditions match."),
+            .description(tr!("settings.workspaces.auto_enable_desc")),
         )
         .item(
             SettingItem::new(
-                "Restore on monitor change",
+                tr!("settings.workspaces.auto_on_monitor"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -372,11 +365,11 @@ fn auto_profile_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Check the monitor set when displays are connected or disconnected."),
+            .description(tr!("settings.workspaces.auto_on_monitor_desc")),
         )
         .item(
             SettingItem::new(
-                "Stable delay",
+                tr!("settings.workspaces.auto_delay"),
                 SettingField::render(|_, _, cx| {
                     let current = AppState::global(cx)
                         .read(cx)
@@ -385,7 +378,7 @@ fn auto_profile_group() -> SettingGroup {
                         .delay_seconds;
                     stepper_control(
                         "auto-profile-delay",
-                        format!("{current} s"),
+                        tr!("workspaces.common.seconds", value => current.to_string()).to_string(),
                         current > 0,
                         current < 30,
                         |cx| {
@@ -412,7 +405,7 @@ fn auto_profile_group() -> SettingGroup {
                     )
                 }),
             )
-            .description("How long a changed monitor set must stay stable before restoring."),
+            .description(tr!("settings.workspaces.auto_delay_desc")),
         )
         .item(auto_profile::cooldown_item())
         .item(auto_profile::mappings_item())
@@ -420,10 +413,10 @@ fn auto_profile_group() -> SettingGroup {
 
 fn virtual_workspaces_group() -> SettingGroup {
     SettingGroup::new()
-        .title("Virtual Workspaces")
+        .title(tr!("settings.workspaces.vw_title"))
         .item(
             SettingItem::new(
-                "Enable Virtual Workspaces",
+                tr!("settings.workspaces.vw_enable"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -443,13 +436,11 @@ fn virtual_workspaces_group() -> SettingGroup {
                     },
                 ),
             )
-            .description(
-                "Instant hide/corner-park workspace switching with automatic crash recovery on startup.",
-            ),
+            .description(tr!("settings.workspaces.vw_enable_desc")),
         )
         .item(
             SettingItem::new(
-                "Natural trackpad swipe",
+                tr!("settings.workspaces.vw_natural"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -469,11 +460,11 @@ fn virtual_workspaces_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Match macOS natural scrolling direction when swiping between workspaces."),
+            .description(tr!("settings.workspaces.vw_natural_desc")),
         )
         .item(
             SettingItem::new(
-                "Follow app switch",
+                tr!("settings.workspaces.vw_follow"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -493,68 +484,68 @@ fn virtual_workspaces_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Automatically switch to the workspace owning a newly focused application."),
+            .description(tr!("settings.workspaces.vw_follow_desc")),
         )
 }
 
 fn hotkeys_group() -> SettingGroup {
-    SettingGroup::new().title("Workspace Hotkeys").item(
-        SettingItem::new(
-            "Global window & workspace shortcuts",
-            SettingField::render(|_, _, cx| hotkeys_panel(cx)),
+    SettingGroup::new()
+        .title(tr!("settings.workspaces.hotkeys_title"))
+        .item(
+            SettingItem::new(
+                tr!("settings.workspaces.hotkeys_global"),
+                SettingField::render(|_, _, cx| hotkeys_panel(cx)),
+            )
+            .description(tr!("settings.workspaces.hotkeys_desc"))
+            .layout(Axis::Vertical),
         )
-        .description(
-            "Bind keyboard shortcuts for Snap Zones, cyclic window sizing, display moves, and Virtual Workspaces.",
-        )
-        .layout(Axis::Vertical),
-    )
 }
 
 fn mcp_group() -> SettingGroup {
-    SettingGroup::new().title("AI Agent & MCP Server").item(
-        SettingItem::new(
-            "Local MCP server command",
-            SettingField::render(|_, _, cx| {
-                let pal = crate::ui::theme::palette(cx);
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .px_2p5()
-                            .py_1()
-                            .rounded(px(6.0))
-                            .bg(pal.page)
-                            .border_1()
-                            .border_color(pal.border)
-                            .text_caption()
-                            .child("openlogi mcp"),
-                    )
-                    .child(
-                        Button::new("ws-copy-mcp")
-                            .outline()
-                            .xsmall()
-                            .label("Copy")
-                            .on_click(|_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    "openlogi mcp".to_owned(),
-                                ));
-                            }),
-                    )
-            }),
+    SettingGroup::new()
+        .title(tr!("settings.workspaces.mcp_title"))
+        .item(
+            SettingItem::new(
+                tr!("settings.workspaces.mcp_command"),
+                SettingField::render(|_, _, cx| {
+                    let pal = crate::ui::theme::palette(cx);
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(6.0))
+                                .bg(pal.page)
+                                .border_1()
+                                .border_color(pal.border)
+                                .text_caption()
+                                .child("openlogi mcp"),
+                        )
+                        .child(
+                            Button::new("ws-copy-mcp")
+                                .outline()
+                                .xsmall()
+                                .label(tr!("settings.workspaces.copy"))
+                                .on_click(|_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        "openlogi mcp".to_owned(),
+                                    ));
+                                }),
+                        )
+                }),
+            )
+            .description(tr!("settings.workspaces.mcp_desc")),
         )
-        .description(
-            "Exposes workspace profiles, Spaces, snap, and restore tools over stdio JSON-RPC 2.0 (mutating calls require confirm: true).",
-        ),
-    )
 }
 
 fn diagnostics_group() -> SettingGroup {
     SettingGroup::new()
-        .title("Diagnostics & Debug")
+        .title(tr!("settings.workspaces.debug_title"))
         .item(
             SettingItem::new(
-                "Workspace Debug Mode",
+                tr!("settings.workspaces.debug_mode"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -574,11 +565,11 @@ fn diagnostics_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Expose the live Workspace debug scenario runner in Diagnostics."),
+            .description(tr!("settings.workspaces.debug_mode_desc")),
         )
         .item(
             SettingItem::new(
-                "Verbose workspace engine log",
+                tr!("settings.workspaces.debug_verbose"),
                 SettingField::switch(
                     |cx| {
                         AppState::global(cx)
@@ -598,7 +589,7 @@ fn diagnostics_group() -> SettingGroup {
                     },
                 ),
             )
-            .description("Write detailed AX and SkyLight restore diagnostics to the local log."),
+            .description(tr!("settings.workspaces.debug_verbose_desc")),
         )
 }
 
@@ -612,10 +603,10 @@ fn modifier_picker(cx: &mut App) -> gpui::Div {
     for (idx, modifier) in SnapModifier::ALL.into_iter().enumerate() {
         let active = modifier == current;
         let label = match modifier {
-            SnapModifier::Option => "Option",
-            SnapModifier::Control => "Control",
-            SnapModifier::Command => "Command",
-            SnapModifier::Shift => "Shift",
+            SnapModifier::Option => tr!("settings.workspaces.mod_option"),
+            SnapModifier::Control => tr!("settings.workspaces.mod_control"),
+            SnapModifier::Command => tr!("settings.workspaces.mod_command"),
+            SnapModifier::Shift => tr!("settings.workspaces.mod_shift"),
         };
         row = row.child(
             Button::new(("ws-mod", idx))
@@ -693,7 +684,7 @@ fn hotkeys_panel(cx: &mut App) -> gpui::Div {
                 Button::new("ws-hk-defaults")
                     .outline()
                     .xsmall()
-                    .label("Load Recommended Defaults")
+                    .label(tr!("settings.workspaces.hotkeys_load_defaults"))
                     .on_click(|_, _, cx| {
                         AppState::global(cx).update(cx, |state, cx| {
                             state
@@ -708,7 +699,7 @@ fn hotkeys_panel(cx: &mut App) -> gpui::Div {
                 Button::new("ws-hk-clear")
                     .ghost()
                     .xsmall()
-                    .label("Clear All")
+                    .label(tr!("settings.workspaces.hotkeys_clear_all"))
                     .disabled(hotkeys.is_empty())
                     .on_click(|_, _, cx| {
                         AppState::global(cx).update(cx, |state, cx| {
@@ -725,7 +716,7 @@ fn hotkeys_panel(cx: &mut App) -> gpui::Div {
             div()
                 .text_caption()
                 .text_color(pal.text_muted)
-                .child("No workspace hotkeys configured yet. Load recommended defaults or bind actions to mouse buttons in the Devices tab."),
+                .child(tr!("settings.workspaces.hotkeys_empty")),
         );
     } else {
         let mut list = v_flex()
@@ -789,20 +780,26 @@ fn hotkeys_panel(cx: &mut App) -> gpui::Div {
 
 fn slot_label(slot: WorkspaceHotkeySlot) -> String {
     match slot {
-        WorkspaceHotkeySlot::WorkspaceNext => "Next Virtual Workspace".to_owned(),
-        WorkspaceHotkeySlot::WorkspacePrevious => "Previous Virtual Workspace".to_owned(),
-        WorkspaceHotkeySlot::WorkspaceIndex(n) => format!("Virtual Workspace {n}"),
-        WorkspaceHotkeySlot::SnapZone(n) => format!("Snap Window to Zone {n}"),
+        WorkspaceHotkeySlot::WorkspaceNext => tr!("settings.workspaces.slot_next").to_string(),
+        WorkspaceHotkeySlot::WorkspacePrevious => {
+            tr!("settings.workspaces.slot_previous").to_string()
+        }
+        WorkspaceHotkeySlot::WorkspaceIndex(n) => {
+            tr!("settings.workspaces.slot_workspace", number => n.to_string()).to_string()
+        }
+        WorkspaceHotkeySlot::SnapZone(n) => {
+            tr!("settings.workspaces.slot_snap_zone", number => n.to_string()).to_string()
+        }
         WorkspaceHotkeySlot::WindowSize(dir) => match dir {
-            WindowSizeDirection::Left => "Size Cycle Left (½ → ⅔ → ⅓)".to_owned(),
-            WindowSizeDirection::Right => "Size Cycle Right (½ → ⅔ → ⅓)".to_owned(),
-            WindowSizeDirection::Top => "Size Cycle Top".to_owned(),
-            WindowSizeDirection::Bottom => "Size Cycle Bottom".to_owned(),
-            WindowSizeDirection::Center => "Size Cycle Center".to_owned(),
+            WindowSizeDirection::Left => tr!("settings.workspaces.size_left").to_string(),
+            WindowSizeDirection::Right => tr!("settings.workspaces.size_right").to_string(),
+            WindowSizeDirection::Top => tr!("settings.workspaces.size_top").to_string(),
+            WindowSizeDirection::Bottom => tr!("settings.workspaces.size_bottom").to_string(),
+            WindowSizeDirection::Center => tr!("settings.workspaces.size_center").to_string(),
         },
         WorkspaceHotkeySlot::MoveDisplay(dir) => match dir {
-            DisplayDirection::Next => "Move Window to Next Display".to_owned(),
-            DisplayDirection::Previous => "Move Window to Previous Display".to_owned(),
+            DisplayDirection::Next => tr!("settings.workspaces.display_next").to_string(),
+            DisplayDirection::Previous => tr!("settings.workspaces.display_previous").to_string(),
         },
     }
 }
