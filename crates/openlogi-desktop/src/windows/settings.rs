@@ -80,8 +80,8 @@ pub enum SettingsPage {
     #[default]
     General,
     Updates,
-    /// Where Linux shows input-device access, which the agent needs to run.
-    #[cfg(target_os = "linux")]
+    /// Privacy permissions / setup page (Accessibility, Input Monitoring, etc.).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Permissions,
     About,
 }
@@ -92,7 +92,7 @@ impl SettingsPage {
         match self {
             Self::General => 0,
             Self::Updates => 2,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Permissions => 3,
             // One lower on Windows: the Permissions page isn't registered
             // there (see the `mod permissions` cfg).

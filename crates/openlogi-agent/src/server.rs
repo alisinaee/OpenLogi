@@ -940,6 +940,10 @@ impl Agent for AgentServer {
         self.observable.workspaces().observe(since).await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches every SwitcherWorkspaceAction variant from the Overlay to WorkspaceRuntime"
+    )]
     async fn switcher_workspace_action(
         self,
         _: Context,

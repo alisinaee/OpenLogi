@@ -403,6 +403,10 @@ fn persisted_name(action: Action) -> String {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustively pins the serialized wire name of every persisted Action variant"
+)]
 fn persisted_action_variant_names_are_stable() {
     let mut actions = Action::catalog();
     actions.extend([

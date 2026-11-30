@@ -31,10 +31,10 @@ use objc2::runtime::{AnyObject, NSObject};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
 };
-use objc2_app_kit::NSStatusItem;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSImage, NSRunningApplication, NSWorkspace,
-    NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
+    NSApplication, NSApplicationActivationPolicy, NSImage, NSMenuItem, NSRunningApplication,
+    NSStatusItem, NSWorkspace, NSWorkspaceSessionDidBecomeActiveNotification,
+    NSWorkspaceSessionDidResignActiveNotification,
 };
 use objc2_foundation::{NSNotification, NSString};
 use openlogi_agent_core::clipboard::ClipboardManager;
@@ -43,7 +43,10 @@ use openlogi_core::brand::{self, DeeplinkCommand};
 use openlogi_core::clipboard::ClearScope;
 use openlogi_core::config::AppIcon;
 use openlogi_hid::DeviceIoSignal;
+use openlogi_workspaces_core::profile::WorkspaceProfileSummary;
+use openlogi_workspaces_core::restore::RestoreScope;
 use tracing::{info, warn};
+use uuid::Uuid;
 
 use crate::activity_macos::{self, ActivityGate};
 use crate::clipboard;
@@ -66,6 +69,8 @@ thread_local! {
     static TRAY: RefCell<Option<TrayState>> = const { RefCell::new(None) };
     /// The clipboard items' state, once the agent is armed.
     static CLIPBOARD: RefCell<Option<ClipboardMenu>> = const { RefCell::new(None) };
+    /// The workspaces items' state, once the agent is armed.
+    static WORKSPACES: RefCell<Option<WorkspacesMenu>> = const { RefCell::new(None) };
     /// Where menu actions hand process termination to the async lifecycle.
     /// Kept separately because the AppKit loop still exists when the status
     /// item is hidden by preference.
@@ -185,6 +190,171 @@ pub fn follow_clipboard(observable: Arc<ObservableState>) {
                 return;
             }
         }
+    });
+}
+
+/// What the menu shows of the Workspaces subsystem (Accessibility status + saved profiles).
+struct WorkspacesMenu {
+    observable: Arc<ObservableState>,
+    accessibility_granted: bool,
+    profiles: Vec<WorkspaceProfileSummary>,
+    last_restored: Option<Uuid>,
+    capturing_in_3s: bool,
+}
+
+/// Keep the menu's Workspaces items (Accessibility status + saved profiles) in
+/// step with live changes. Must be called inside a Tokio runtime.
+pub fn follow_workspaces(observable: Arc<ObservableState>) {
+    tokio::spawn(async move {
+        let mut generation = 0_u64;
+        loop {
+            let obs = observable.workspaces().observe(generation).await;
+            let changed = obs.generation != generation;
+            generation = obs.generation;
+            if changed {
+                let acc = obs.snapshot.accessibility_granted;
+                let profiles = obs.snapshot.profiles.clone();
+                let last_restored = obs.snapshot.last_restored_profile;
+                let obs_clone = Arc::clone(&observable);
+                DispatchQueue::main().exec_async(move || {
+                    let prev_countdown =
+                        WORKSPACES.with_borrow(|s| s.as_ref().is_some_and(|w| w.capturing_in_3s));
+                    WORKSPACES.set(Some(WorkspacesMenu {
+                        observable: obs_clone,
+                        accessibility_granted: acc,
+                        profiles,
+                        last_restored,
+                        capturing_in_3s: prev_countdown,
+                    }));
+                });
+                relocalize();
+            }
+        }
+    });
+}
+
+/// Run `work` with the workspaces observable state, once the agent is armed.
+fn with_workspaces(work: impl FnOnce(&WorkspacesMenu)) {
+    WORKSPACES.with_borrow(|state| {
+        if let Some(state) = state {
+            work(state);
+        }
+    });
+}
+
+fn add_workspace_items(menu: &objc2_app_kit::NSMenu, mtm: MainThreadMarker, target: &MenuTarget) {
+    WORKSPACES.with_borrow(|state| {
+        let Some(ws) = state.as_ref() else {
+            return;
+        };
+
+        // Accessibility status row (mirrors Windows Manager's top status row).
+        if ws.accessibility_granted {
+            let acc_item = status_item::new_info_item(mtm, "Accessibility access allowed");
+            status_item::set_sf_symbol(&acc_item, "checkmark.circle.fill");
+            menu.addItem(&acc_item);
+        } else {
+            let acc_item = status_item::new_action_item(
+                mtm,
+                "Accessibility access needed — Open Setup…",
+                sel!(openSetup:),
+                target,
+                "",
+            );
+            status_item::set_sf_symbol(&acc_item, "exclamationmark.triangle.fill");
+            menu.addItem(&acc_item);
+        }
+        status_item::add_separator(menu, mtm);
+
+        // Saved Workspace profiles (1-click restore straight from the menu bar).
+        if ws.profiles.is_empty() {
+            let empty = status_item::new_info_item(mtm, "No saved workspace profiles yet");
+            menu.addItem(&empty);
+        } else {
+            for (idx, prof) in ws.profiles.iter().enumerate() {
+                let disp_count = prof.display_count.max(1);
+                let title = format!(
+                    "Run {}  ({}w · {}m)",
+                    prof.name, prof.window_count, disp_count
+                );
+                let tag = isize::try_from(idx).unwrap_or(isize::MAX);
+                let item = status_item::new_tagged_action_item(
+                    mtm,
+                    &title,
+                    sel!(runWorkspaceProfile:),
+                    target,
+                    tag,
+                );
+                status_item::set_sf_symbol(&item, "play.fill");
+                if ws.last_restored == Some(prof.id) {
+                    item.setState(objc2_app_kit::NSControlStateValueOn);
+                }
+                if !ws.accessibility_granted {
+                    item.setEnabled(false);
+                }
+                menu.addItem(&item);
+            }
+        }
+        status_item::add_separator(menu, mtm);
+
+        // Capture actions matching Windows Manager's menu bar exactly:
+        // 1. Capture Current Workspace…
+        // 2. Choose What to Save…
+        // 3. Capture in 3 Seconds
+        let cap_now = status_item::new_action_item(
+            mtm,
+            "Capture Current Workspace…",
+            sel!(captureCurrentWorkspace:),
+            target,
+            "",
+        );
+        status_item::set_sf_symbol(&cap_now, "camera.viewfinder");
+        cap_now.setEnabled(ws.accessibility_granted);
+        menu.addItem(&cap_now);
+
+        let cap_choose = status_item::new_action_item(
+            mtm,
+            "Choose What to Save…",
+            sel!(chooseWhatToSave:),
+            target,
+            "",
+        );
+        status_item::set_sf_symbol(&cap_choose, "checklist");
+        cap_choose.setEnabled(ws.accessibility_granted);
+        menu.addItem(&cap_choose);
+
+        let cap_3s_label = if ws.capturing_in_3s {
+            "Capturing in 3 Seconds…"
+        } else {
+            "Capture in 3 Seconds"
+        };
+        let cap_3s = status_item::new_action_item(
+            mtm,
+            cap_3s_label,
+            sel!(captureInThreeSeconds:),
+            target,
+            "",
+        );
+        status_item::set_sf_symbol(&cap_3s, "timer");
+        cap_3s.setEnabled(ws.accessibility_granted && !ws.capturing_in_3s);
+        menu.addItem(&cap_3s);
+        status_item::add_separator(menu, mtm);
+
+        // Open Profile Studio + Setup…
+        let open_studio = status_item::new_action_item(
+            mtm,
+            "Open Workspaces Studio",
+            sel!(openWorkspacesStudio:),
+            target,
+            "",
+        );
+        status_item::set_sf_symbol(&open_studio, "rectangle.3.group");
+        menu.addItem(&open_studio);
+
+        let setup = status_item::new_action_item(mtm, "Setup…", sel!(openSetup:), target, "");
+        status_item::set_sf_symbol(&setup, "sparkles");
+        menu.addItem(&setup);
+        status_item::add_separator(menu, mtm);
     });
 }
 
@@ -310,6 +480,66 @@ define_class!(
             });
         }
 
+        #[unsafe(method(openWorkspacesStudio:))]
+        fn open_workspaces_studio(&self, _sender: Option<&AnyObject>) {
+            open_command(&DeeplinkCommand::OpenWorkspaces);
+        }
+
+        #[unsafe(method(openSetup:))]
+        fn open_setup(&self, _sender: Option<&AnyObject>) {
+            open_command(&DeeplinkCommand::OpenSetup);
+        }
+
+        #[unsafe(method(captureCurrentWorkspace:))]
+        fn capture_current_workspace(&self, _sender: Option<&AnyObject>) {
+            open_command(&DeeplinkCommand::CaptureWorkspace { name: None });
+        }
+
+        #[unsafe(method(chooseWhatToSave:))]
+        fn choose_what_to_save(&self, _sender: Option<&AnyObject>) {
+            open_command(&DeeplinkCommand::ChooseWorkspaceCapture);
+        }
+
+        #[unsafe(method(captureInThreeSeconds:))]
+        fn capture_in_three_seconds(&self, _sender: Option<&AnyObject>) {
+            trigger_delayed_capture_3s();
+        }
+
+        #[unsafe(method(runWorkspaceProfile:))]
+        fn run_workspace_profile(&self, sender: Option<&AnyObject>) {
+            let Some(sender) = sender else {
+                return;
+            };
+            let Some(item) = sender.downcast_ref::<NSMenuItem>() else {
+                return;
+            };
+            let Ok(idx) = usize::try_from(item.tag()) else {
+                return;
+            };
+            with_workspaces(|ws| {
+                if let Some(prof) = ws.profiles.get(idx) {
+                    let id = prof.id;
+                    let obs = Arc::clone(&ws.observable);
+                    let _ = std::thread::Builder::new()
+                        .name("tray-ws-run".into())
+                        .spawn(move || {
+                            if let Ok(rt) = openlogi_core::worker::runtime() {
+                                let _ = rt.block_on(obs.workspaces().profile_run(
+                                    id,
+                                    RestoreScope::whole(),
+                                    false,
+                                ));
+                            }
+                        });
+                }
+            });
+        }
+
+        #[unsafe(method(reportBug:))]
+        fn report_bug(&self, _sender: Option<&AnyObject>) {
+            open_url("https://github.com/openlogi/openlogi/issues/new");
+        }
+
         #[unsafe(method(quitOpenLogi:))]
         fn quit_openlogi(&self, _sender: Option<&AnyObject>) {
             quit_agent();
@@ -324,6 +554,41 @@ impl MenuTarget {
         // returns it (the two-phase construction objc2's `define_class!` uses).
         unsafe { msg_send![super(this), init] }
     }
+}
+
+fn trigger_delayed_capture_3s() {
+    let observable = WORKSPACES.with_borrow_mut(|slot| {
+        let ws = slot.as_mut()?;
+        if ws.capturing_in_3s {
+            return None;
+        }
+        ws.capturing_in_3s = true;
+        Some((Arc::clone(&ws.observable), ws.profiles.len() + 1))
+    });
+    let Some((observable, next_num)) = observable else {
+        return;
+    };
+    relocalize();
+    let _ = std::thread::Builder::new()
+        .name("tray-ws-capture-3s".into())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let name = format!("Workspace {next_num}");
+            let created = observable.workspaces().profile_capture(name, &[]);
+            DispatchQueue::main().exec_async(move || {
+                WORKSPACES.with_borrow_mut(|slot| {
+                    if let Some(ws) = slot.as_mut() {
+                        ws.capturing_in_3s = false;
+                    }
+                });
+                relocalize();
+                if let Ok(prof) = created {
+                    open_command(&DeeplinkCommand::OpenWorkspaceProfile {
+                        id: prof.id.to_string(),
+                    });
+                }
+            });
+        });
 }
 
 fn open_url(url: &str) {
@@ -483,6 +748,8 @@ fn install_status_item(mtm: MainThreadMarker, app_icon: AppIcon) {
 fn build_menu(mtm: MainThreadMarker, target: &MenuTarget) -> Retained<objc2_app_kit::NSMenu> {
     let menu = status_item::new_menu(mtm);
 
+    add_workspace_items(&menu, mtm, target);
+
     let show = status_item::new_action_item(
         mtm,
         &rust_i18n::t!("app.show_main_window"),
@@ -501,7 +768,11 @@ fn build_menu(mtm: MainThreadMarker, target: &MenuTarget) -> Retained<objc2_app_
         target,
         ",",
     );
+    status_item::set_sf_symbol(&settings, "gearshape");
     menu.addItem(&settings);
+    let bug = status_item::new_action_item(mtm, "Report a Bug…", sel!(reportBug:), target, "");
+    status_item::set_sf_symbol(&bug, "ladybug");
+    menu.addItem(&bug);
     let about = status_item::new_action_item(
         mtm,
         &rust_i18n::t!("about.about_openlogi"),

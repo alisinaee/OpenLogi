@@ -109,3 +109,20 @@ pub fn open_section(section: crate::app::MainSection, cx: &mut App) {
         });
     }
 }
+
+/// Open or focus the main window on `MainSection::Workspaces`, then run `f`
+/// against the mounted [`crate::features::workspaces::WorkspacesView`].
+pub fn with_workspaces_view(
+    f: impl FnOnce(
+        &mut crate::features::workspaces::WorkspacesView,
+        &mut gpui::Context<crate::features::workspaces::WorkspacesView>,
+    ),
+    cx: &mut App,
+) {
+    open_section(crate::app::MainSection::Workspaces, cx);
+    let view = cx.default_global::<WindowRegistry>().main_view.clone();
+    if let Some(app_view) = view {
+        let ws = app_view.read(cx).workspaces_view();
+        ws.update(cx, f);
+    }
+}

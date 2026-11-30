@@ -213,15 +213,22 @@ pub(super) fn render_toolbar(
                 Button::new("studio-capture")
                     .outline()
                     .small()
-                    .label("Capture All")
-                    .on_click(cx.listener(|v, _, _, cx| v.capture_current(cx))),
+                    .label("Capture…")
+                    .on_click(cx.listener(|v, _, _, cx| v.open_named_capture(cx))),
             )
             .child(
-                Button::new("studio-capture-app")
+                Button::new("studio-choose-save")
                     .outline()
                     .small()
-                    .label("Capture App")
-                    .on_click(cx.listener(|v, _, _, cx| v.capture_active_app(cx))),
+                    .label("Choose What to Save…")
+                    .on_click(cx.listener(|v, _, _, cx| v.open_selective_capture(cx))),
+            )
+            .child(
+                Button::new("studio-capture-3s")
+                    .outline()
+                    .small()
+                    .label("⏱ 3s")
+                    .on_click(cx.listener(|v, _, _, cx| v.start_capture_in_3s(cx))),
             )
             .when(has_profile, |r| {
                 r.child(

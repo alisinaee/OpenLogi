@@ -39,11 +39,46 @@ pub fn dispatch(command: &DeeplinkCommand, cx: &mut gpui::App) {
             windows::main_window::ensure(cx);
             app::menu::check_for_updates(cx);
         }
-        Cmd::OpenWorkspaces
-        | Cmd::RunWorkspace { .. }
-        | Cmd::CaptureWorkspace { .. }
-        | Cmd::OpenWorkspaceProfile { .. } => {
+        Cmd::OpenWorkspaces | Cmd::RunWorkspace { .. } => {
             windows::main_window::open_section(app::MainSection::Workspaces, cx);
+        }
+        Cmd::CaptureWorkspace { name } => {
+            let name = name.clone();
+            windows::main_window::with_workspaces_view(
+                move |ws, cx| {
+                    if let Some(name) = name {
+                        ws.capture_with_selectors(name, Vec::new(), cx);
+                    } else {
+                        ws.open_named_capture(cx);
+                    }
+                },
+                cx,
+            );
+        }
+        Cmd::ChooseWorkspaceCapture => {
+            windows::main_window::with_workspaces_view(
+                crate::features::workspaces::WorkspacesView::open_selective_capture,
+                cx,
+            );
+        }
+        Cmd::OpenWorkspaceProfile { id } => {
+            let parsed = uuid::Uuid::parse_str(id).ok();
+            windows::main_window::with_workspaces_view(
+                move |ws, cx| {
+                    ws.refresh_from_agent(cx);
+                    if let Some(uuid) = parsed {
+                        ws.select_profile(uuid, cx);
+                    }
+                },
+                cx,
+            );
+        }
+        Cmd::OpenSetup => {
+            windows::main_window::ensure(cx);
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            windows::settings::open_at(windows::settings::SettingsPage::Permissions, cx);
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            windows::settings::open_at(windows::settings::SettingsPage::General, cx);
         }
         Cmd::OpenSwitcher => {
             windows::main_window::open_section(app::MainSection::Switcher, cx);

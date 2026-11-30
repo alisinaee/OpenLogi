@@ -347,6 +347,10 @@ pub enum DeeplinkCommand {
         /// Profile UUID or name.
         id: String,
     },
+    /// Open Workspace Studio directly into the "Choose What to Save…" selective capture picker.
+    ChooseWorkspaceCapture,
+    /// Open Settings directly to the Permissions / Setup page.
+    OpenSetup,
 }
 
 impl DeeplinkCommand {
@@ -365,9 +369,11 @@ impl DeeplinkCommand {
             Self::OpenWorkspaces
             | Self::RunWorkspace { .. }
             | Self::CaptureWorkspace { .. }
-            | Self::OpenWorkspaceProfile { .. } => "workspaces",
+            | Self::OpenWorkspaceProfile { .. }
+            | Self::ChooseWorkspaceCapture => "workspaces",
             Self::OpenSwitcher => "switcher",
             Self::OpenClipboard => "clipboard",
+            Self::OpenSetup => "open-setup",
         }
     }
 
@@ -382,7 +388,11 @@ impl DeeplinkCommand {
             | Self::Quit
             | Self::OpenWorkspaces
             | Self::OpenSwitcher
-            | Self::OpenClipboard => format!("{}://{}", Self::SCHEME, self.as_name()),
+            | Self::OpenClipboard
+            | Self::OpenSetup => format!("{}://{}", Self::SCHEME, self.as_name()),
+            Self::ChooseWorkspaceCapture => {
+                format!("{}://workspaces/choose-capture", Self::SCHEME)
+            }
             Self::RunWorkspace {
                 profile,
                 monitor,
@@ -431,6 +441,7 @@ impl DeeplinkCommand {
             "workspaces" => Some(Self::OpenWorkspaces),
             "switcher" => Some(Self::OpenSwitcher),
             "clipboard" => Some(Self::OpenClipboard),
+            "open-setup" => Some(Self::OpenSetup),
             _ => None,
         }
     }
@@ -469,6 +480,7 @@ impl DeeplinkCommand {
                         name: query.get("name").cloned().filter(|s| !s.is_empty()),
                     })
                 }
+                Some("choose-capture") => Some(Self::ChooseWorkspaceCapture),
                 Some("profile") => {
                     let id = percent_decode(segments.next()?);
                     (!id.is_empty()).then_some(Self::OpenWorkspaceProfile { id })
@@ -590,6 +602,8 @@ mod tests {
             DeeplinkCommand::OpenWorkspaceProfile {
                 id: "01234567-89ab-cdef-0123-456789abcdef".into(),
             },
+            DeeplinkCommand::ChooseWorkspaceCapture,
+            DeeplinkCommand::OpenSetup,
         ];
         for cmd in cases {
             assert_eq!(DeeplinkCommand::parse_url(&cmd.to_url()), Some(cmd));

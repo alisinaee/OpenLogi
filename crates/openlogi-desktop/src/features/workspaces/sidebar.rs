@@ -251,8 +251,16 @@ pub(super) fn render_sidebar(
                     .border_1()
                     .border_color(rgba(0x3436_44ff))
                     .child(
-                        menu_item("ws-menu-cap-all", "Capture Current Desktop")
-                            .on_click(cx.listener(|v, _, _, cx| v.capture_current(cx))),
+                        menu_item("ws-menu-cap-all", "Capture Current Workspace…")
+                            .on_click(cx.listener(|v, _, _, cx| v.open_named_capture(cx))),
+                    )
+                    .child(
+                        menu_item("ws-menu-choose", "Choose What to Save…")
+                            .on_click(cx.listener(|v, _, _, cx| v.open_selective_capture(cx))),
+                    )
+                    .child(
+                        menu_item("ws-menu-cap-3s", "Capture in 3 Seconds")
+                            .on_click(cx.listener(|v, _, _, cx| v.start_capture_in_3s(cx))),
                     )
                     .child(
                         menu_item("ws-menu-cap-app", "Capture Active App")

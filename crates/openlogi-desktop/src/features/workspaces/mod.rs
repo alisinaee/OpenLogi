@@ -5,6 +5,7 @@
 //! touches Accessibility/SkyLight directly.
 
 mod canvas;
+mod capture_modal;
 mod inspector;
 mod layout_editor;
 mod sidebar;
@@ -139,6 +140,16 @@ pub struct WorkspacesView {
     )]
     name_sub: Subscription,
     pub(super) pending_name_sync: Option<String>,
+    pub(super) capture_name_input: Entity<InputState>,
+    #[expect(
+        dead_code,
+        reason = "held to keep the capture-name InputState subscription alive"
+    )]
+    capture_name_sub: Subscription,
+    pub(super) pending_capture_name_sync: Option<String>,
+    capture_modal: Option<capture_modal::CaptureModalState>,
+    pub(super) countdown_secs: Option<u8>,
+    pub(super) countdown_token: u64,
     /// Pre-resolved `.color.png` / `.png` app icon files keyed by lowercase bundle_id or app name.
     pub(super) app_icons: BTreeMap<String, PathBuf>,
     pub(super) live_displays: Vec<DisplayIdentity>,
@@ -183,6 +194,23 @@ impl WorkspacesView {
             }
         });
 
+        let capture_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
+        let capture_name_sub =
+            cx.subscribe(&capture_name_input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    match &this.capture_modal {
+                        Some(capture_modal::CaptureModalState::NamedCapture) => {
+                            this.commit_named_capture(cx);
+                        }
+                        Some(capture_modal::CaptureModalState::SelectiveCapture { .. }) => {
+                            this.commit_selective_capture(cx);
+                        }
+                        None => {}
+                    }
+                }
+            });
+
         let view = Self {
             mode: StudioMode::View,
             inspector_tab: InspectorTab::Selection,
@@ -209,6 +237,12 @@ impl WorkspacesView {
             name_input,
             name_sub,
             pending_name_sync: None,
+            capture_name_input,
+            capture_name_sub,
+            pending_capture_name_sync: None,
+            capture_modal: None,
+            countdown_secs: None,
+            countdown_token: 0,
             app_icons: BTreeMap::new(),
             live_displays: Vec::new(),
             live_spaces: Vec::new(),
@@ -1342,7 +1376,7 @@ impl WorkspacesView {
         .detach();
     }
 
-    pub(super) fn select_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    pub(crate) fn select_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.close_popovers();
         self.selected_profile_id = Some(id);
         self.selected_window_id = None;
@@ -1395,6 +1429,325 @@ impl WorkspacesView {
         self.capture_with_selectors(format!("Workspace {count}"), Vec::new(), cx);
     }
 
+    /// Open the "Capture Current Workspace…" profile name prompt modal.
+    pub(crate) fn open_named_capture(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
+        let default_name = format!("Workspace {}", self.profiles.len() + 1);
+        self.pending_capture_name_sync = Some(default_name);
+        self.capture_modal = Some(capture_modal::CaptureModalState::NamedCapture);
+        cx.notify();
+    }
+
+    pub(super) fn commit_named_capture(&mut self, cx: &mut Context<Self>) {
+        let typed = self.capture_name_input.read(cx).value().trim().to_owned();
+        let name = if typed.is_empty() {
+            format!("Workspace {}", self.profiles.len() + 1)
+        } else {
+            typed
+        };
+        self.capture_modal = None;
+        self.capture_with_selectors(name, Vec::new(), cx);
+    }
+
+    /// Open the interactive "Choose What to Save…" selective capture checklist,
+    /// fetching fresh live monitors, Spaces, and windows from the agent.
+    pub(crate) fn open_selective_capture(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
+        let default_name = format!("Workspace {}", self.profiles.len() + 1);
+        self.pending_capture_name_sync = Some(default_name);
+        self.status_banner = Some("Scanning live monitors and windows…".to_owned());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let fetched = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        let snap = client
+                            .workspace_status(tarpc::context::current())
+                            .await
+                            .ok()?;
+                        let spaces = client
+                            .workspace_spaces(tarpc::context::current())
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default();
+                        let live_windows = client
+                            .workspace_windows_list(tarpc::context::current())
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default();
+                        Some((snap.live_displays, spaces, live_windows))
+                    })
+                })
+                .await;
+            let Some((displays, spaces, live_windows)) = fetched else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                let mut rows = Vec::with_capacity(live_windows.len());
+                let mut selected = BTreeSet::new();
+                let mut icon_ids = Vec::new();
+                for lw in live_windows {
+                    if let Some(b) = lw.app.bundle_id.clone() {
+                        icon_ids.push(b);
+                    }
+                    let (placement, space_disp) =
+                        openlogi_workspaces_core::model::resolve_space_and_display(
+                            &lw.space_ids,
+                            &spaces,
+                            &displays,
+                        );
+                    let disp_uuid = space_disp
+                        .or_else(|| lw.display_uuid.clone())
+                        .or_else(|| displays.first().map(|d| d.uuid.clone()))
+                        .unwrap_or_default();
+                    selected.insert(lw.window_id);
+                    rows.push((lw, placement, disp_uuid));
+                }
+                view.fetch_app_icons(icon_ids, cx);
+                view.status_banner = None;
+                view.capture_modal = Some(capture_modal::CaptureModalState::SelectiveCapture {
+                    displays,
+                    spaces,
+                    windows: rows,
+                    selected_wids: selected,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_selective_window(&mut self, wid: u32, cx: &mut Context<Self>) {
+        if let Some(capture_modal::CaptureModalState::SelectiveCapture { selected_wids, .. }) =
+            self.capture_modal.as_mut()
+        {
+            if !selected_wids.remove(&wid) {
+                selected_wids.insert(wid);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_selective_group(&mut self, wids: &[u32], cx: &mut Context<Self>) {
+        if let Some(capture_modal::CaptureModalState::SelectiveCapture { selected_wids, .. }) =
+            self.capture_modal.as_mut()
+        {
+            let all_on = wids.iter().all(|id| selected_wids.contains(id));
+            if all_on {
+                for id in wids {
+                    selected_wids.remove(id);
+                }
+            } else {
+                for id in wids {
+                    selected_wids.insert(*id);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_all_selective(&mut self, select: bool, cx: &mut Context<Self>) {
+        if let Some(capture_modal::CaptureModalState::SelectiveCapture {
+            windows,
+            selected_wids,
+            ..
+        }) = self.capture_modal.as_mut()
+        {
+            selected_wids.clear();
+            if select {
+                for (w, _, _) in windows.iter() {
+                    selected_wids.insert(w.window_id);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builds and persists the filtered selective-capture WorkspaceProfile with Space links"
+    )]
+    pub(super) fn commit_selective_capture(&mut self, cx: &mut Context<Self>) {
+        let Some(capture_modal::CaptureModalState::SelectiveCapture {
+            displays,
+            spaces,
+            windows,
+            selected_wids,
+        }) = self.capture_modal.take()
+        else {
+            return;
+        };
+        if selected_wids.is_empty() {
+            self.status_banner = Some("Select at least one window to save.".to_owned());
+            cx.notify();
+            return;
+        }
+        let typed = self.capture_name_input.read(cx).value().trim().to_owned();
+        let name = if typed.is_empty() {
+            format!("Workspace {}", self.profiles.len() + 1)
+        } else {
+            typed
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let mut profile =
+            WorkspaceProfile::new(Uuid::new_v4(), name, monitor_set_key(&displays), now_ms);
+        profile.displays.clone_from(&displays);
+
+        for ds in &spaces {
+            let mut desk_idx = 0_u32;
+            let resolved_disp = if ds.display_identifier.eq_ignore_ascii_case("Main") {
+                displays
+                    .iter()
+                    .find(|d| d.is_main)
+                    .map_or_else(|| ds.display_identifier.clone(), |d| d.uuid.clone())
+            } else {
+                ds.display_identifier.clone()
+            };
+            for sp in &ds.spaces {
+                let desk_num = if sp.kind == SpaceKind::Desktop {
+                    desk_idx += 1;
+                    Some(desk_idx)
+                } else {
+                    None
+                };
+                profile.spaces.push(SpaceSnapshot {
+                    display_uuid: resolved_disp.clone(),
+                    position: sp.index,
+                    kind: SavedSpaceKind::from(sp.kind),
+                    desktop_number: desk_num,
+                    full_screen_window_ids: Vec::new(),
+                });
+            }
+        }
+
+        let mut z_index = 0_u32;
+        for (lw, placement, disp_uuid) in windows {
+            if !selected_wids.contains(&lw.window_id) {
+                continue;
+            }
+            let vis = displays
+                .iter()
+                .find(|d| d.uuid.eq_ignore_ascii_case(&disp_uuid))
+                .or_else(|| displays.first())
+                .map_or(lw.frame, |d| d.visible_frame);
+            let is_fs = lw.is_full_screen || matches!(placement, SpacePlacement::FullScreen { .. });
+            let snap_id = Uuid::new_v4();
+            if let SpacePlacement::FullScreen { position } = placement
+                && let Some(sp) = profile.spaces.iter_mut().find(|s| {
+                    s.display_uuid.eq_ignore_ascii_case(&disp_uuid) && s.position == position
+                })
+            {
+                sp.full_screen_window_ids.push(snap_id);
+            }
+            let mut snap = WindowSnapshot {
+                id: snap_id,
+                app: lw.app,
+                title: lw.title,
+                title_match: TitleMatch::Any,
+                document_path: lw.document_path,
+                index_in_app: lw.index_in_app,
+                display_uuid: disp_uuid,
+                frame: lw.frame,
+                relative_frame: Rect::new(0.0, 0.0, 1.0, 1.0),
+                placement,
+                is_full_screen: is_fs,
+                is_minimized: lw.is_minimized,
+                z_index,
+                restore: true,
+                origin: WindowOrigin::Captured,
+                zone_name: None,
+                stage: None,
+                resize_limits: None,
+            };
+            apply_frame_with_relative(&mut snap, lw.frame, vis);
+            profile.windows.push(snap);
+            z_index += 1;
+        }
+
+        let new_id = profile.id;
+        let saved_count = profile.windows.len();
+        self.status_banner = Some(format!("Saving selective profile ({saved_count} windows)…"));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let ok = cx
+                .background_spawn(async move {
+                    let rt = openlogi_core::worker::runtime().ok()?;
+                    rt.block_on(async {
+                        let client =
+                            openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
+                                .await
+                                .ok()?;
+                        client
+                            .workspace_profile_save(tarpc::context::current(), Box::new(profile))
+                            .await
+                            .ok()?
+                            .ok()
+                    })
+                })
+                .await;
+            if ok.is_some() {
+                let _ = this.update(cx, |view, cx| {
+                    view.status_banner =
+                        Some(format!("Saved selective profile ({saved_count} windows)."));
+                    view.refresh_from_agent(cx);
+                    view.select_profile(new_id, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Start a 3-second countdown before capturing the live desktop so the user
+    /// can switch Spaces or arrange apps cleanly.
+    pub(crate) fn start_capture_in_3s(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
+        self.countdown_token = self.countdown_token.wrapping_add(1);
+        let token = self.countdown_token;
+        self.countdown_secs = Some(3);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            for remaining in [2_u8, 1, 0] {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if view.countdown_token != token {
+                            return false;
+                        }
+                        if remaining == 0 {
+                            view.countdown_secs = None;
+                            view.capture_current(cx);
+                        } else {
+                            view.countdown_secs = Some(remaining);
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn cancel_countdown(&mut self, cx: &mut Context<Self>) {
+        self.countdown_token = self.countdown_token.wrapping_add(1);
+        self.countdown_secs = None;
+        cx.notify();
+    }
+
     pub(super) fn capture_active_app(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
         let Some(front) = self.live_windows.iter().find(|w| {
@@ -1417,7 +1770,7 @@ impl WorkspacesView {
         self.capture_with_selectors(name, vec![CaptureSelector::App(key)], cx);
     }
 
-    pub(super) fn capture_with_selectors(
+    pub(crate) fn capture_with_selectors(
         &mut self,
         name: String,
         selectors: Vec<CaptureSelector>,
@@ -1845,6 +2198,10 @@ fn find_linked_neighbor(
 }
 
 impl Render for WorkspacesView {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "composes toolbar, 3s countdown banner, sidebar, canvas, inspector, and capture modal"
+    )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(next_name) = self.pending_name_sync.take() {
             let current = self.name_input.read(cx).value().to_string();
@@ -1852,6 +2209,10 @@ impl Render for WorkspacesView {
                 self.name_input
                     .update(cx, |input, cx| input.set_value(next_name, window, cx));
             }
+        }
+        if let Some(next_cap) = self.pending_capture_name_sync.take() {
+            self.capture_name_input
+                .update(cx, |input, cx| input.set_value(next_cap, window, cx));
         }
 
         let pal = theme::palette(cx);
@@ -1888,9 +2249,39 @@ impl Render for WorkspacesView {
         let (sidebar_w, inspector_w) = (cols.sidebar_w as f32, cols.inspector_w as f32);
 
         v_flex()
+            .relative()
             .flex_1()
             .size_full()
             .child(toolbar::render_toolbar(self, &pal, cx))
+            .when_some(self.countdown_secs, |el, secs| {
+                use gpui_component::Sizable as _;
+                el.child(
+                    h_flex()
+                        .w_full()
+                        .px_4()
+                        .py_1p5()
+                        .justify_between()
+                        .items_center()
+                        .bg(gpui::rgba(0x5c6b_f033))
+                        .border_b_1()
+                        .border_color(gpui::rgba(0x6b7b_f5ff))
+                        .child(
+                            div()
+                                .text_caption()
+                                .text_color(pal.text_primary)
+                                .child(format!(
+                                    "⏱ Capturing workspace in {secs}s… switch to your target Space or app now"
+                                )),
+                        )
+                        .child(
+                            gpui_component::button::Button::new("ws-countdown-cancel")
+                                .outline()
+                                .xsmall()
+                                .label("Cancel")
+                                .on_click(cx.listener(|v, _, _, cx| v.cancel_countdown(cx))),
+                        ),
+                )
+            })
             .when_some(self.status_banner.clone(), |el, msg| {
                 el.child(
                     div()
@@ -1929,5 +2320,8 @@ impl Render for WorkspacesView {
                         row.child(inspector::render_inspector(self, &pal, inspector_w, cx))
                     }),
             )
+            .when_some(self.capture_modal.as_ref(), |root, modal| {
+                root.child(capture_modal::render_capture_modal(self, modal, &pal, cx))
+            })
     }
 }

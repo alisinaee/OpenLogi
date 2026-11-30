@@ -445,6 +445,11 @@ impl AppView {
         cx.notify();
     }
 
+    /// Handle to the inline Workspace Studio view (used by `openlogi://workspaces/*` deep links).
+    pub(crate) fn workspaces_view(&self) -> Entity<WorkspacesView> {
+        self.workspaces_view.clone()
+    }
+
     fn main_section_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = theme::palette(cx);
         let active = self.active_section;

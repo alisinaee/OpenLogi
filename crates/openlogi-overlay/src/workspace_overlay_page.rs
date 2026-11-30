@@ -170,6 +170,36 @@ pub(crate) fn render_workspaces_page(
                     SwitcherWorkspaceAction::CaptureActiveApp,
                     commands.clone(),
                 ))
+                .child({
+                    let cmd_tx = commands.clone();
+                    div()
+                        .id(("ws-top", 3_usize))
+                        .px(px(8.5 * scale))
+                        .py(px(4.0 * scale))
+                        .rounded(px(6.5 * scale))
+                        .bg(palette.tile)
+                        .border_1()
+                        .border_color(palette.tile_border)
+                        .cursor_pointer()
+                        .hover(|el| el.bg(palette.tile_selected))
+                        .text_size(px(11.0 * scale))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.text)
+                        .child("⏱ 3s")
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = cmd_tx.send(OverlayCommand::CloseSwitcher);
+                            let delayed = cmd_tx.clone();
+                            let _ = std::thread::Builder::new()
+                                .name("overlay-capture-3s".into())
+                                .spawn(move || {
+                                    std::thread::sleep(std::time::Duration::from_secs(3));
+                                    let _ = delayed.send(OverlayCommand::SwitcherWorkspace(
+                                        SwitcherWorkspaceAction::CaptureCurrent,
+                                    ));
+                                });
+                        })
+                })
                 .child(cmd_button(
                     ("ws-top", 2),
                     "Open Studio ↗",

@@ -243,7 +243,10 @@ impl Wanted {
         observable.set_virtual_keyboard(virtual_keyboard.status());
         crate::clipboard::apply_saved(&observable);
         #[cfg(target_os = "macos")]
-        crate::tray::follow_clipboard(Arc::clone(&observable));
+        {
+            crate::tray::follow_clipboard(Arc::clone(&observable));
+            crate::tray::follow_workspaces(Arc::clone(&observable));
+        }
         // Closing the channel turns post-arming declarations into no-ops in
         // the server's `declare_client` handler.
         drop(demand);
@@ -305,6 +308,10 @@ struct Running {
 impl Armed {
     /// Start the watcher fleets, then drain every control-plane source until
     /// told to leave (low-frequency by contract — [`startup::WatcherEvent`]).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "drives the agent's main select loop across HID, hook, action ring, and workspace events"
+    )]
     async fn run(self) {
         let Self { mut running } = self;
         #[cfg(target_os = "macos")]
@@ -372,39 +379,39 @@ impl Armed {
                     }
                     ActionRequest::CaptureWorkspace => {
                         let ws = running.observable.workspaces().clone();
-                        let _ = tokio::task::spawn_blocking(move || {
+                        drop(tokio::task::spawn_blocking(move || {
                             if let Err(err) = ws.profile_capture("Captured Workspace".to_owned(), &[]) {
                                 tracing::warn!(?err, "workspace capture from button failed");
                             }
-                        });
+                        }));
                     }
                     ActionRequest::SnapWindowToZone(zone_index) => {
                         let snap = running.observable.workspaces().snap().clone();
-                        let _ = tokio::task::spawn_blocking(move || {
+                        drop(tokio::task::spawn_blocking(move || {
                             if let Err(err) = snap.snap_frontmost_to_zone(zone_index) {
                                 tracing::warn!(zone_index, ?err, "snap frontmost to zone failed");
                             }
-                        });
+                        }));
                     }
                     ActionRequest::CycleWindowSize(dir) => {
                         let snap = running.observable.workspaces().snap().clone();
-                        let _ = tokio::task::spawn_blocking(move || {
+                        drop(tokio::task::spawn_blocking(move || {
                             if let Err(err) = snap.cycle_frontmost_size(dir) {
                                 tracing::warn!(?dir, ?err, "cycle frontmost window size failed");
                             }
-                        });
+                        }));
                     }
                     ActionRequest::MoveWindowToDisplay(dir) => {
                         let snap = running.observable.workspaces().snap().clone();
-                        let _ = tokio::task::spawn_blocking(move || {
+                        drop(tokio::task::spawn_blocking(move || {
                             if let Err(err) = snap.move_frontmost_to_display(dir) {
                                 tracing::warn!(?dir, ?err, "move frontmost window to display failed");
                             }
-                        });
+                        }));
                     }
                     ActionRequest::SwitchVirtualWorkspace(idx) => {
                         let vws = running.observable.workspaces().virtual_ws().clone();
-                        let _ = tokio::task::spawn_blocking(move || {
+                        drop(tokio::task::spawn_blocking(move || {
                             let now_ms = i64::try_from(
                                 std::time::SystemTime::now()
                                     .duration_since(std::time::UNIX_EPOCH)
@@ -413,11 +420,11 @@ impl Armed {
                             )
                             .unwrap_or(i64::MAX);
                             let _ = vws.switch_to(idx, now_ms);
-                        });
+                        }));
                     }
                     ActionRequest::StepVirtualWorkspace(delta) => {
                         let vws = running.observable.workspaces().virtual_ws().clone();
-                        let _ = tokio::task::spawn_blocking(move || {
+                        drop(tokio::task::spawn_blocking(move || {
                             let now_ms = i64::try_from(
                                 std::time::SystemTime::now()
                                     .duration_since(std::time::UNIX_EPOCH)
@@ -426,7 +433,7 @@ impl Armed {
                             )
                             .unwrap_or(i64::MAX);
                             let _ = vws.step(delta, now_ms);
-                        });
+                        }));
                     }
                 },
                 Ok(()) = ring.changed() => {

@@ -106,6 +106,45 @@ pub(crate) fn set_png_icon(
     }
 }
 
+/// Create a non-clickable informational row (e.g. Accessibility status).
+pub(crate) fn new_info_item(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
+    // SAFETY: `initWithTitle:action:keyEquivalent:` with `None` action builds a disabled info row.
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(title),
+            None,
+            &NSString::from_str(""),
+        )
+    };
+    item.setEnabled(false);
+    item
+}
+
+/// Create a tagged action item so dynamic rows (such as saved Workspace
+/// profiles) share one Objective-C selector and identify themselves via `tag`.
+pub(crate) fn new_tagged_action_item(
+    mtm: MainThreadMarker,
+    title: &str,
+    action: Sel,
+    target: &AnyObject,
+    tag: isize,
+) -> Retained<NSMenuItem> {
+    let item = new_action_item(mtm, title, action, target, "");
+    item.setTag(tag);
+    item
+}
+
+/// Attach a macOS SF Symbol icon (`14pt` monochrome template) to `item`, when
+/// the symbol exists on this macOS version.
+pub(crate) fn set_sf_symbol(item: &NSMenuItem, symbol_name: &str) {
+    let name = NSString::from_str(symbol_name);
+    if let Some(img) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None) {
+        img.setTemplate(true);
+        item.setImage(Some(&img));
+    }
+}
+
 /// Append a separator to `menu`.
 pub(crate) fn add_separator(menu: &NSMenu, mtm: MainThreadMarker) {
     menu.addItem(&NSMenuItem::separatorItem(mtm));
