@@ -12,6 +12,7 @@ use openlogi_core::switcher_layout::{
 use openlogi_ipc::{Generation, OBSERVE_HOLD, WorkspaceObservation};
 use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::host_platform;
+use openlogi_workspaces::platform::WorkspacePlatform;
 use openlogi_workspaces::snap::SnapRuntime;
 use openlogi_workspaces::store::WorkspaceStore;
 use openlogi_workspaces::virtual_ws::VirtualWorkspaceController;
@@ -27,16 +28,20 @@ use openlogi_workspaces_core::wire::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
+mod services;
+
 /// Agent-side runtime facade around [`WorkspaceManager`] with reactive
 /// [`WorkspaceObservation`] broadcasting.
 pub struct WorkspaceRuntime {
     manager: Arc<WorkspaceManager>,
+    platform: Arc<dyn WorkspacePlatform>,
     snap: Arc<SnapRuntime>,
     virtual_ws: Arc<VirtualWorkspaceController>,
     tx: watch::Sender<WorkspaceObservation>,
     generation: AtomicU64,
     data_revision: AtomicU64,
     last_restored: Mutex<Option<Uuid>>,
+    services: Mutex<Option<services::Services>>,
 }
 
 impl WorkspaceRuntime {
@@ -57,7 +62,7 @@ impl WorkspaceRuntime {
                 "recovered stranded virtual-workspace windows on startup"
             );
         }
-        let manager = Arc::new(WorkspaceManager::new(store, platform));
+        let manager = Arc::new(WorkspaceManager::new(store, platform.clone()));
         let initial_snapshot = compose_snapshot(&manager, 1, None, None);
         let (tx, _) = watch::channel(WorkspaceObservation {
             generation: 1,
@@ -65,13 +70,23 @@ impl WorkspaceRuntime {
         });
         Self {
             manager,
+            platform,
             snap,
             virtual_ws,
             tx,
             generation: AtomicU64::new(1),
             data_revision: AtomicU64::new(1),
             last_restored: Mutex::new(None),
+            services: Mutex::new(None),
         }
+    }
+
+    /// Start the background loop that applies persisted Space Guard settings.
+    /// Must run inside the tokio runtime. A second call replaces the first loop,
+    /// which stops when its handle is dropped.
+    pub fn start_services(&self) {
+        let services = services::Services::spawn(Arc::clone(&self.platform));
+        *self.services.lock().unwrap_or_else(PoisonError::into_inner) = Some(services);
     }
 
     /// Snap-on-drag and frontmost window geometry controller.

@@ -242,6 +242,7 @@ impl Wanted {
         } = core;
         observable.set_virtual_keyboard(virtual_keyboard.status());
         crate::clipboard::apply_saved(&observable);
+        observable.workspaces().start_services();
         #[cfg(target_os = "macos")]
         {
             crate::tray::follow_clipboard(Arc::clone(&observable));
