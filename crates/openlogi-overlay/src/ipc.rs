@@ -29,7 +29,7 @@ use tracing::{debug, info, warn};
 use crate::clipboard;
 use crate::session::allegiance;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OverlayCommand {
     Hover {
         session_id: u64,
@@ -55,10 +55,12 @@ pub(crate) enum OverlayCommand {
     },
     /// An interactive clipboard action inside a `RowKind::Clipboard` section.
     SwitcherClipboard(openlogi_ipc::SwitcherClipboardAction),
+    /// An interactive workspace or display-placement action from the App Switcher.
+    SwitcherWorkspace(openlogi_ipc::SwitcherWorkspaceAction),
 }
 
 impl OverlayCommand {
-    pub(crate) const fn is_terminal(self) -> bool {
+    pub(crate) const fn is_terminal(&self) -> bool {
         matches!(self, Self::Activate { .. } | Self::Cancel { .. })
     }
 }
@@ -470,7 +472,7 @@ async fn observe<T: Stamped, C: Future<Output = Option<AgentClient>>>(
 /// hover when the hovered slot changes, so swallowing the new ring's first
 /// hover loses it for as long as the pointer stays where it is.
 fn coalesce_command(current: OverlayCommand, next: OverlayCommand) -> OverlayCommand {
-    match (next, current) {
+    match (&next, &current) {
         (
             OverlayCommand::Hover { session_id, .. },
             OverlayCommand::Activate {
@@ -509,6 +511,9 @@ async fn send_command(client: &AgentClient, command: OverlayCommand) -> bool {
         OverlayCommand::SwitcherClipboard(action) => {
             client.switcher_clipboard_action(ctx, action).await.is_ok()
         }
+        OverlayCommand::SwitcherWorkspace(action) => {
+            client.switcher_workspace_action(ctx, action).await.is_ok()
+        }
     }
 }
 
@@ -531,13 +536,13 @@ async fn send_commands_with<C>(
         while let Ok(next) = rx.try_recv() {
             command = coalesce_command(command, next);
         }
-        let mut deadline = command_deadline(command);
+        let mut deadline = command_deadline(&command);
         loop {
             while let Ok(next) = rx.try_recv() {
                 (command, deadline) = merge_pending(command, deadline, next);
             }
             if client.is_none() {
-                match await_command_attempt(rx, command, deadline, connect_client()).await {
+                match await_command_attempt(rx, command.clone(), deadline, connect_client()).await {
                     CommandAttempt::Completed(connected) => client = connected,
                     CommandAttempt::Superseded(next, next_deadline) => {
                         command = next;
@@ -549,7 +554,8 @@ async fn send_commands_with<C>(
                 }
             }
             let Some(active) = client.as_ref() else {
-                let Some((next, next_deadline)) = wait_for_retry(rx, command, deadline).await
+                let Some((next, next_deadline)) =
+                    wait_for_retry(rx, command.clone(), deadline).await
                 else {
                     break;
                 };
@@ -557,7 +563,14 @@ async fn send_commands_with<C>(
                 deadline = next_deadline;
                 continue;
             };
-            match await_command_attempt(rx, command, deadline, send(active, command)).await {
+            match await_command_attempt(
+                rx,
+                command.clone(),
+                deadline,
+                send(active, command.clone()),
+            )
+            .await
+            {
                 CommandAttempt::Completed(false) => client = None,
                 CommandAttempt::Superseded(next, next_deadline) => {
                     command = next;
@@ -567,7 +580,8 @@ async fn send_commands_with<C>(
                 CommandAttempt::Completed(true) | CommandAttempt::Expired => break,
                 CommandAttempt::Closed => return,
             }
-            let Some((next, next_deadline)) = wait_for_retry(rx, command, deadline).await else {
+            let Some((next, next_deadline)) = wait_for_retry(rx, command.clone(), deadline).await
+            else {
                 break;
             };
             command = next;
@@ -598,7 +612,7 @@ async fn await_command_attempt<T>(
                 let Some(next) = next else {
                     return CommandAttempt::Closed;
                 };
-                let mut pending = merge_pending(command, deadline, next);
+                let mut pending = merge_pending(command.clone(), deadline, next);
                 while let Ok(next) = rx.try_recv() {
                     pending = merge_pending(pending.0, pending.1, next);
                 }
@@ -619,7 +633,7 @@ async fn deadline_elapsed(deadline: Option<Instant>) {
     }
 }
 
-fn command_deadline(command: OverlayCommand) -> Option<Instant> {
+fn command_deadline(command: &OverlayCommand) -> Option<Instant> {
     command
         .is_terminal()
         .then(|| Instant::now() + DISPLAY_LIFETIME)
@@ -630,11 +644,11 @@ fn merge_pending(
     deadline: Option<Instant>,
     next: OverlayCommand,
 ) -> (OverlayCommand, Option<Instant>) {
-    let pending = coalesce_command(command, next);
+    let pending = coalesce_command(command.clone(), next);
     let deadline = if pending == command {
         deadline
     } else {
-        command_deadline(pending)
+        command_deadline(&pending)
     };
     (pending, deadline)
 }

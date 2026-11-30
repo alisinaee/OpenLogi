@@ -456,7 +456,6 @@ fn paste_aborts_when_front_app_changed_or_accessibility_missing_or_secure_input_
         Some(&expected),
         Duration::from_millis(400),
         || true,
-        || false,
         || front_seq.pop_front().flatten(),
         || {},
         || injected.set(injected.get() + 1),
@@ -479,7 +478,6 @@ fn paste_aborts_when_front_app_changed_or_accessibility_missing_or_secure_input_
         Some(&expected),
         Duration::from_millis(400),
         || false,
-        || false,
         || Some(expected.clone()),
         || {},
         || injected.set(injected.get() + 1),
@@ -490,29 +488,12 @@ fn paste_aborts_when_front_app_changed_or_accessibility_missing_or_secure_input_
     );
     assert_eq!(injected.get(), 0);
 
-    // 3. While Secure Event Input is active -> copy only, never synthesize Cmd+V.
-    let outcome = coordinate_paste_with(
-        Some(&expected),
-        Duration::from_millis(400),
-        || true,
-        || true,
-        || Some(expected.clone()),
-        || {},
-        || injected.set(injected.get() + 1),
-    );
-    assert_eq!(
-        outcome,
-        PasteOutcome::CopiedOnly(CopyOnlyReason::SecureInputActive)
-    );
-    assert_eq!(injected.get(), 0);
-
-    // 4. Overlay yields focus back to Notes within 400 ms -> synthesizes Cmd+V once!
+    // 3. Overlay yields focus back to Notes within 400 ms -> synthesizes Cmd+V once!
     let mut ok_seq = VecDeque::from([Some(overlay_app), Some(expected.clone())]);
     let outcome = coordinate_paste_with(
         Some(&expected),
         Duration::from_millis(400),
         || true,
-        || false,
         || ok_seq.pop_front().flatten(),
         || {},
         || injected.set(injected.get() + 1),

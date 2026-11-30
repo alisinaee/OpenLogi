@@ -1062,7 +1062,7 @@ pub struct WorkspaceObservation {
 /// An action triggered directly from the App Switcher's Workspaces section.
 ///
 /// Append-only: crosses positional bincode IPC.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SwitcherWorkspaceAction {
     /// Restore profile `id` and close the click-mode switcher.
     RunProfile {
@@ -1073,6 +1073,18 @@ pub enum SwitcherWorkspaceAction {
     CaptureCurrent,
     /// Open the main app directly to the Workspaces tab.
     OpenWorkspaces,
+    /// Capture only the frontmost application's windows into a new profile.
+    CaptureActiveApp,
+    /// Launch or focus `app_id`, move its frontmost window to `display_uuid`,
+    /// and optionally enter native full-screen mode.
+    OpenAppOnDisplay {
+        /// Bundle ID or application name.
+        app_id: String,
+        /// Target display UUID.
+        display_uuid: String,
+        /// Whether to enter native full-screen (`AXFullScreen = true`).
+        full_screen: bool,
+    },
 }
 
 /// Why an Actions Ring interaction command was rejected.

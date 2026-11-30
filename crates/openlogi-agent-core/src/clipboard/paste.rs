@@ -4,8 +4,10 @@
 //! 1. Caller already wrote the selected item's representations (or plain text)
 //!    to `NSPasteboard` and closed the overlay panel, obtaining the exact
 //!    `ForegroundApp` the panel had been opened over.
-//! 2. Verify Accessibility permission and that macOS Secure Event Input is off;
-//!    otherwise return [`PasteOutcome::CopiedOnly`] without synthesizing keys.
+//! 2. Verify Accessibility permission; otherwise return
+//!    [`PasteOutcome::CopiedOnly`] without synthesizing keys. Secure Event Input
+//!    (a focused password field) does not block the paste: choosing an item is
+//!    an explicit request to paste it, password fields included.
 //! 3. Confirm within a bounded `400 ms` window that the exact application the
 //!    panel opened over is frontmost again. If a **different** non-OpenLogi app
 //!    is frontmost at any point, abort immediately without sending `Cmd+V`.
@@ -48,7 +50,6 @@ pub fn finish_paste_to_target(
             Duration::ZERO
         }),
         Hook::has_accessibility,
-        openlogi_hook::secure_input_enabled,
         openlogi_hook::frontmost_application,
         || std::thread::sleep(PASTE_POLL_INTERVAL),
         || openlogi_inject::execute(&Action::Paste),
@@ -60,7 +61,6 @@ pub fn coordinate_paste_with(
     expected_target: Option<&ForegroundApp>,
     budget: Duration,
     mut has_accessibility: impl FnMut() -> bool,
-    mut is_secure_input: impl FnMut() -> bool,
     mut current_frontmost: impl FnMut() -> Option<ForegroundApp>,
     mut sleep_step: impl FnMut(),
     mut inject_paste: impl FnMut(),
@@ -68,20 +68,12 @@ pub fn coordinate_paste_with(
     if !has_accessibility() {
         return PasteOutcome::CopiedOnly(CopyOnlyReason::AccessibilityMissing);
     }
-    if is_secure_input() {
-        return PasteOutcome::CopiedOnly(CopyOnlyReason::SecureInputActive);
-    }
-
     let Some(expected) = expected_target.filter(|app| !is_openlogi_app_id(&app.id)) else {
         return PasteOutcome::CopiedOnly(CopyOnlyReason::NoTargetApp);
     };
 
     let started = Instant::now();
     loop {
-        if is_secure_input() {
-            return PasteOutcome::CopiedOnly(CopyOnlyReason::SecureInputActive);
-        }
-
         match current_frontmost() {
             Some(front) if front.id == expected.id => {
                 inject_paste();

@@ -565,16 +565,18 @@ fn switcher_canvas() {
                         app_statuses: std::collections::BTreeMap::new(),
                         window_scale: openlogi_core::switcher_layout::DEFAULT_WINDOW_SCALE,
                         clipboard_page: None,
+                        workspaces_page: None,
+                        displays: Vec::new(),
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b00640000",
+        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b006400000000",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),
-        "00000000000000000000000000000000",
+        "0000000000000000000000000000000000",
     );
 }
 
@@ -2008,6 +2010,7 @@ fn workspaces_wire_round_trip() {
             is_active: true,
         }],
         active_run_label: None,
+        displays: Vec::new(),
     });
     assert_round_trip(&WorkspaceObservation {
         generation: 1,
@@ -2018,5 +2021,11 @@ fn workspaces_wire_round_trip() {
     });
     assert_round_trip(&SwitcherWorkspaceAction::CaptureCurrent);
     assert_round_trip(&SwitcherWorkspaceAction::OpenWorkspaces);
+    assert_round_trip(&SwitcherWorkspaceAction::CaptureActiveApp);
+    assert_round_trip(&SwitcherWorkspaceAction::OpenAppOnDisplay {
+        app_id: "com.apple.Safari".to_owned(),
+        display_uuid: "main-display".to_owned(),
+        full_screen: true,
+    });
     assert!(!wire_bytes(&AgentRequest::ObserveWorkspaces { since: 1 }).is_empty());
 }

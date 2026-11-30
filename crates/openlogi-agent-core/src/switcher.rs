@@ -177,6 +177,8 @@ impl SwitcherPort for NoSwitcherOverlay {
             app_statuses: std::collections::BTreeMap::new(),
             window_scale: openlogi_core::switcher_layout::DEFAULT_WINDOW_SCALE,
             clipboard_page: None,
+            workspaces_page: None,
+            displays: Vec::new(),
         }
     }
 
@@ -565,6 +567,7 @@ impl SwitcherPort for ObservableSwitcher {
         let clipboard_page = self
             .has_clipboard_page()
             .then(|| self.observable.clipboard().pinned_count());
+        let workspaces_page = true;
         let (layouts, names, page, appearance) = self.observable.read_switcher(|inputs| {
             let layouts: Vec<SwitcherLayout> = std::iter::once(inputs.layout.clone())
                 .chain(inputs.pages.iter().map(|page| {
@@ -580,6 +583,10 @@ impl SwitcherPort for ObservableSwitcher {
             if let Some(pinned) = clipboard_page {
                 layouts.push(SwitcherLayout::clipboard_page(&inputs.layout, pinned));
                 names.push(String::new());
+            }
+            if workspaces_page {
+                layouts.push(SwitcherLayout::workspaces_page(&inputs.layout));
+                names.push("Workspaces".to_owned());
             }
             let page = usize::from(page).min(layouts.len() - 1);
             (layouts, names, page, inputs.appearance.clone())
@@ -616,16 +623,27 @@ impl SwitcherPort for ObservableSwitcher {
         // Every page is drawn at one size, so the card does not change when the
         // user moves between pages. A card already on show never shrinks either,
         // even when a window closed or the app in front changed since it opened.
-        // The clipboard page has no size of its own: it fills the card the
-        // user's pages make, rather than growing it.
-        let own = layouts.len() - usize::from(clipboard_page.is_some());
+        // The clipboard & workspaces pages have no size of their own: they fill
+        // the card the user's pages make, rather than growing it.
+        let synthetic_count = usize::from(clipboard_page.is_some()) + usize::from(workspaces_page);
+        let own = layouts.len() - synthetic_count;
         let size = shared_size(&layouts[..own], RowFilter::Enabled, names.len())
             .max(on_show.unwrap_or_default());
         let mut view =
             layouts[page].view_page(&sources, &names, u8::try_from(page).unwrap_or_default());
-        view.clipboard_page = clipboard_page.and_then(|_| u8::try_from(names.len() - 1).ok());
+        let ws_idx = workspaces_page
+            .then(|| u8::try_from(names.len() - 1).ok())
+            .flatten();
+        let clip_idx = clipboard_page.and_then(|_| {
+            let offset = 1 + usize::from(workspaces_page);
+            u8::try_from(names.len() - offset).ok()
+        });
+        view.clipboard_page = clip_idx;
+        view.workspaces_page = ws_idx;
         if view.clipboard_page == Some(view.page) {
             view.finish_clipboard_page(size);
+        } else if view.workspaces_page == Some(view.page) {
+            view.finish_workspaces_page(size);
         } else {
             view.expand_to(size);
         }

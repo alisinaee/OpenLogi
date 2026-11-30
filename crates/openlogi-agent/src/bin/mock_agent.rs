@@ -1228,6 +1228,17 @@ impl Agent for MockAgent {
                 Ok(())
             }
             openlogi_ipc::SwitcherWorkspaceAction::OpenWorkspaces => Ok(()),
+            openlogi_ipc::SwitcherWorkspaceAction::CaptureActiveApp => {
+                let _ = self.workspaces.capture_active_app()?;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::OpenAppOnDisplay {
+                app_id,
+                display_uuid,
+                full_screen,
+            } => self
+                .workspaces
+                .open_app_on_display(&app_id, &display_uuid, full_screen),
         }
     }
 

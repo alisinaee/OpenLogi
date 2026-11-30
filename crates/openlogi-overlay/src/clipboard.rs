@@ -103,7 +103,6 @@ struct Menu {
 #[derive(Clone, Copy)]
 enum MenuItem {
     Copy,
-    Paste,
     PastePlain,
     Pin,
     Rename,
@@ -432,7 +431,6 @@ impl Panel {
         cx.notify();
         match item {
             MenuItem::Copy => self.finish(id, false, None, window),
-            MenuItem::Paste => self.finish(id, true, None, window),
             MenuItem::PastePlain => self.finish(id, true, Some(true), window),
             MenuItem::Pin => self.send(Request::TogglePin(id)),
             MenuItem::Rename => {
@@ -630,9 +628,12 @@ impl Panel {
                             cx.notify();
                         }),
                     )
+                    // A click always pastes; Option-click only copies.
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, _| {
-                        if this.menu.is_none() {
-                            this.choose(index, event.modifiers().alt, None, window);
+                        if this.menu.is_none()
+                            && let Some(id) = this.page.items.get(index).map(|item| item.id)
+                        {
+                            this.finish(id, !event.modifiers().alt, None, window);
                         }
                     }))
                     .child(self.row_icon(item, &palette))
@@ -832,7 +833,6 @@ impl Panel {
         let has_app = item.is_some_and(|item| item.source_app_id.is_some());
         let entries: Vec<(MenuItem, &'static str)> = [
             (MenuItem::Copy, "clipboard.copy"),
-            (MenuItem::Paste, "clipboard.paste"),
             (MenuItem::PastePlain, "clipboard.paste_plain"),
             (
                 MenuItem::Pin,

@@ -129,8 +129,15 @@ pub(super) fn render_toolbar(
                         Button::new("studio-capture")
                             .outline()
                             .small()
-                            .label("Capture")
+                            .label("Capture All")
                             .on_click(cx.listener(|v, _, _, cx| v.capture_current(cx))),
+                    )
+                    .child(
+                        Button::new("studio-capture-app")
+                            .outline()
+                            .small()
+                            .label("Capture App")
+                            .on_click(cx.listener(|v, _, _, cx| v.capture_active_app(cx))),
                     )
                     .when(has_profile, |r| {
                         r.child(

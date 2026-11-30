@@ -633,20 +633,39 @@ fn render_live_tab(
                 .child(format!("CONNECTED DISPLAYS ({})", view.live_displays.len())),
         );
 
-    for d in &view.live_displays {
+    for (di, d) in view.live_displays.iter().enumerate() {
+        let disp_uuid = d.uuid.clone();
+        let disp_name = d.name.clone();
         col = col.child(
-            div()
+            h_flex()
+                .w_full()
                 .px_2()
                 .py_1()
                 .rounded(px(6.0))
                 .bg(pal.page)
                 .border_1()
                 .border_color(pal.border)
-                .text_caption()
-                .child(format!(
+                .justify_between()
+                .items_center()
+                .child(div().text_caption().truncate().child(format!(
                     "{} — {:.0}×{:.0}",
                     d.name, d.frame.width, d.frame.height
-                )),
+                )))
+                .child(
+                    Button::new(("cap-disp", di))
+                        .outline()
+                        .xsmall()
+                        .label("Capture")
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.capture_with_selectors(
+                                format!("Display: {disp_name}"),
+                                vec![openlogi_workspaces_core::wire::CaptureSelector::Monitor(
+                                    disp_uuid.clone(),
+                                )],
+                                cx,
+                            );
+                        })),
+                ),
         );
     }
 

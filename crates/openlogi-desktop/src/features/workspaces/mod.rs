@@ -27,7 +27,7 @@ use openlogi_workspaces_core::profile::{
 };
 use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
 use openlogi_workspaces_core::studio_map::{DraftSession, auto_layout_grid, compute_column_widths};
-use openlogi_workspaces_core::wire::{SkyLightHealth, WorkspaceCompareReport};
+use openlogi_workspaces_core::wire::{CaptureSelector, SkyLightHealth, WorkspaceCompareReport};
 use uuid::Uuid;
 
 use crate::ui::theme::{self, Typography as _};
@@ -550,7 +550,36 @@ impl WorkspacesView {
 
     pub(super) fn capture_current(&mut self, cx: &mut Context<Self>) {
         let count = self.profiles.len() + 1;
-        let name = format!("Workspace {count}");
+        self.capture_with_selectors(format!("Workspace {count}"), Vec::new(), cx);
+    }
+
+    pub(super) fn capture_active_app(&mut self, cx: &mut Context<Self>) {
+        let Some(front) = self.live_windows.iter().find(|w| {
+            !w.app
+                .bundle_id
+                .as_deref()
+                .is_some_and(|b| b.starts_with("org.openlogi."))
+                && !w.app.name.eq_ignore_ascii_case("OpenLogi")
+        }) else {
+            self.status_banner = Some("No active external app window found to capture.".to_owned());
+            cx.notify();
+            return;
+        };
+        let key = front
+            .app
+            .bundle_id
+            .clone()
+            .unwrap_or_else(|| front.app.name.clone());
+        let name = format!("App: {}", front.app.name);
+        self.capture_with_selectors(name, vec![CaptureSelector::App(key)], cx);
+    }
+
+    pub(super) fn capture_with_selectors(
+        &mut self,
+        name: String,
+        selectors: Vec<CaptureSelector>,
+        cx: &mut Context<Self>,
+    ) {
         self.status_banner = Some(format!("Capturing '{name}'…"));
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -563,7 +592,7 @@ impl WorkspacesView {
                                 .await
                                 .map_err(|e| e.to_string())?;
                         client
-                            .workspace_profile_capture(tarpc::context::current(), name, Vec::new())
+                            .workspace_profile_capture(tarpc::context::current(), name, selectors)
                             .await
                             .map_err(|e| e.to_string())?
                             .map(|b| *b)

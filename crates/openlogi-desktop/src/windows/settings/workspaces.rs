@@ -236,6 +236,31 @@ fn restore_group() -> SettingGroup {
                 "Opt-in Safari and Chrome tab URL capture during workspace snapshots.",
             ),
         )
+        .item(
+            SettingItem::new(
+                "Show Workspaces page in App Switcher overlay",
+                SettingField::switch(
+                    |cx| {
+                        AppState::global(cx)
+                            .read(cx)
+                            .workspace_settings()
+                            .switcher_page
+                    },
+                    |val, cx| {
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    ws.switcher_page = val;
+                                })
+                                .emit(cx);
+                        });
+                    },
+                ),
+            )
+            .description(
+                "Add a dedicated Workspaces tab to the App Switcher overlay for one-click restore and capture.",
+            ),
+        )
 }
 
 fn spaces_group() -> SettingGroup {

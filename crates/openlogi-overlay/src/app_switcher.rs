@@ -73,6 +73,14 @@ pub(crate) fn split(notices: Vec<Notice>) -> (Option<CanvasView>, Vec<Notice>) {
 const BACKDROP_DARK: f32 = 0.50;
 const BACKDROP_LIGHT: f32 = 0.28;
 
+/// Right-click context menu opened on an app tile in the click-mode switcher.
+#[derive(Clone, Debug)]
+struct AppContextMenu {
+    app_id: String,
+    app_name: String,
+    at: gpui::Point<Pixels>,
+}
+
 /// The switcher window's view: the canvas, the scale it is drawn at, the
 /// window it sits in, and the channel a click on it is sent to the agent through.
 pub(crate) struct Panel {
@@ -96,6 +104,8 @@ pub(crate) struct Panel {
     clip_scroll: BTreeMap<u16, f32>,
     /// The clipboard labels, rebuilt when the active locale changes.
     clipboard_labels: CachedLabels,
+    /// Right-click display placement menu for an app tile, when open.
+    app_menu: Option<AppContextMenu>,
 }
 
 impl Render for Panel {
@@ -107,6 +117,9 @@ impl Render for Panel {
         if self.view.interactive {
             layers.extend(self.pick_targets(cx));
             layers.push(self.close_button(&palette, cx));
+            if let Some(menu) = self.app_menu.clone() {
+                layers.push(self.app_menu_layer(&menu, &palette, size, cx));
+            }
         }
         let full = self.frame != size;
         let commands = self.commands.clone();
@@ -114,6 +127,7 @@ impl Render for Panel {
         let wheel = cx.listener(|this, event: &ScrollWheelEvent, _, _| this.scroll_page(event));
         let view = self.effective_view();
         let clipboard_page = view.clipboard_page;
+        let workspaces_page = view.workspaces_page;
         let hovered = self.hovered;
         let settling = self.settling;
         let scale = self.scale;
@@ -166,7 +180,7 @@ impl Render for Panel {
                         &row_title,
                         &widget_title,
                         &widget_note,
-                        &|index, name| page_title(index, name, clipboard_page),
+                        &|index, name| page_title(index, name, clipboard_page, workspaces_page),
                         &tile_z_tier,
                         &wrap_tile,
                         &self.clipboard_labels.labels,
@@ -508,12 +522,17 @@ impl Panel {
             );
         }
         let scrolled = self.effective_view();
+        let palette = Palette::of(&self.view.appearance);
         for row in &self.view.rows {
             if row.kind == RowKind::Clipboard {
                 let shown = scrolled.rows.iter().find(|r| r.id == row.id).unwrap_or(row);
                 if let Some(clip_layout) = clipboard_section_layout(shown) {
                     targets.extend(self.clipboard_targets(shown, clip_layout, cx));
                 }
+                continue;
+            }
+            if row.kind == RowKind::Workspaces {
+                targets.push(self.workspace_targets(row, &palette, cx));
                 continue;
             }
             for (index, tile) in row.tiles.iter().enumerate() {
@@ -525,6 +544,13 @@ impl Panel {
                 };
                 let key = (row.id, slot);
                 let commands = self.commands.clone();
+                let app_target = match &tile.entry {
+                    ViewEntry::Window(win) => {
+                        Some((win.app.id.clone(), win.app.display_name.clone()))
+                    }
+                    ViewEntry::App(app) => Some((app.app.id.clone(), app.app.display_name.clone())),
+                    _ => None,
+                };
                 targets.push(
                     div()
                         .id(("switcher-tile", u32::from(row.id) << 16 | u32::from(slot)))
@@ -559,11 +585,334 @@ impl Panel {
                                 slot: key.1,
                             });
                         })
+                        .when_some(app_target, |el, (app_id, app_name)| {
+                            el.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.app_menu = Some(AppContextMenu {
+                                        app_id: app_id.clone(),
+                                        app_name: app_name.clone(),
+                                        at: event.position,
+                                    });
+                                    cx.notify();
+                                }),
+                            )
+                        })
                         .into_any_element(),
                 );
             }
         }
         targets
+    }
+
+    /// Interactive Workspaces page layer inside `row.body`: quick capture
+    /// actions, clickable profile cards, and live display summary.
+    fn workspace_targets(
+        &self,
+        row: &openlogi_core::switcher_layout::ViewRow,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use openlogi_ipc::SwitcherWorkspaceAction;
+        let scale = self.scale;
+        let at = |v: u32| px(logical_px(v) * scale);
+        let ws = row.workspaces.clone().unwrap_or_default();
+        let solid = hsla(palette.card.h, palette.card.s, palette.card.l, 0.96);
+
+        let action_btn = |id: (&'static str, usize),
+                          label: &'static str,
+                          action: SwitcherWorkspaceAction,
+                          commands: UnboundedSender<OverlayCommand>| {
+            div()
+                .id(id)
+                .px(px(10.0 * scale))
+                .py(px(5.0 * scale))
+                .rounded(px(7.0 * scale))
+                .bg(palette.tile)
+                .border_1()
+                .border_color(palette.tile_border)
+                .cursor_pointer()
+                .hover(|el| el.bg(palette.tile_selected))
+                .text_size(px(11.0 * scale))
+                .text_color(palette.text)
+                .child(label)
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = commands.send(OverlayCommand::SwitcherWorkspace(action.clone()));
+                })
+        };
+
+        let mut header = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0 * scale))
+            .child(action_btn(
+                ("ws-ov-act", 0),
+                "Capture All Displays",
+                SwitcherWorkspaceAction::CaptureCurrent,
+                self.commands.clone(),
+            ))
+            .child(action_btn(
+                ("ws-ov-act", 1),
+                "Capture Active App",
+                SwitcherWorkspaceAction::CaptureActiveApp,
+                self.commands.clone(),
+            ))
+            .child(action_btn(
+                ("ws-ov-act", 2),
+                "Open Studio",
+                SwitcherWorkspaceAction::OpenWorkspaces,
+                self.commands.clone(),
+            ));
+
+        if let Some(run_label) = ws.active_run_label {
+            header = header.child(
+                div()
+                    .px(px(8.0 * scale))
+                    .py(px(4.0 * scale))
+                    .rounded(px(6.0 * scale))
+                    .bg(palette.accent)
+                    .text_size(px(10.0 * scale))
+                    .text_color(palette.text)
+                    .child(format!("Running: {run_label}")),
+            );
+        }
+
+        let mut grid = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(8.0 * scale))
+            .w_full();
+        if ws.profiles.is_empty() {
+            grid = grid.child(
+                div()
+                    .text_size(px(12.0 * scale))
+                    .text_color(palette.text.opacity(0.65))
+                    .child("No workspace profiles yet. Click Capture All Displays or Capture Active App."),
+            );
+        } else {
+            for (idx, prof) in ws.profiles.iter().enumerate() {
+                let id = prof.id;
+                let commands = self.commands.clone();
+                let bg = if prof.is_active {
+                    palette.accent
+                } else {
+                    palette.tile
+                };
+                grid = grid.child(
+                    div()
+                        .id(("ws-ov-prof", idx))
+                        .min_w(px(140.0 * scale))
+                        .px(px(12.0 * scale))
+                        .py(px(9.0 * scale))
+                        .rounded(px(9.0 * scale))
+                        .bg(bg)
+                        .border_1()
+                        .border_color(palette.tile_border)
+                        .cursor_pointer()
+                        .hover(|el| el.bg(palette.tile_selected))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0 * scale))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = commands.send(OverlayCommand::SwitcherWorkspace(
+                                SwitcherWorkspaceAction::RunProfile { id },
+                            ));
+                        })
+                        .child(
+                            div()
+                                .text_size(px(12.0 * scale))
+                                .text_color(palette.text)
+                                .child(prof.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.0 * scale))
+                                .text_color(palette.text.opacity(0.68))
+                                .child(if prof.is_active {
+                                    format!("{} windows • Active", prof.window_count)
+                                } else {
+                                    format!("{} windows • Click to restore", prof.window_count)
+                                }),
+                        ),
+                );
+            }
+        }
+
+        let displays_text = if self.view.displays.is_empty() {
+            "Displays: detecting…".to_owned()
+        } else {
+            let names: Vec<String> = self
+                .view
+                .displays
+                .iter()
+                .map(|d| {
+                    if d.is_main {
+                        format!("{} (Main)", d.name)
+                    } else {
+                        d.name.clone()
+                    }
+                })
+                .collect();
+            format!("{} Display(s): {}", names.len(), names.join(" • "))
+        };
+
+        let _ = cx;
+        div()
+            .id(("ws-ov-section", u32::from(row.id)))
+            .absolute()
+            .left(at(row.body.x))
+            .top(at(row.body.y))
+            .w(at(row.body.w))
+            .h(at(row.body.h))
+            .p(px(10.0 * scale))
+            .rounded(px(10.0 * scale))
+            .bg(solid)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(10.0 * scale))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0 * scale))
+                    .child(header)
+                    .child(grid),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0 * scale))
+                    .text_color(palette.text.opacity(0.62))
+                    .child(displays_text),
+            )
+            .into_any_element()
+    }
+
+    /// Floating right-click context menu for an app tile: lets the user open or
+    /// full-screen the app directly on the main display or any connected monitor.
+    fn app_menu_layer(
+        &self,
+        menu: &AppContextMenu,
+        palette: &Palette,
+        card_size: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use openlogi_ipc::SwitcherWorkspaceAction;
+        let scale = self.scale;
+        let menu_w = px(240.0 * scale);
+        let item_h = px(26.0 * scale);
+        let displays = if self.view.displays.is_empty() {
+            vec![openlogi_core::switcher_layout::SwitcherDisplayItem {
+                uuid: String::new(),
+                name: "Main Display".to_owned(),
+                is_main: true,
+            }]
+        } else {
+            self.view.displays.clone()
+        };
+        let row_count = 1 + displays.len() * 2;
+        let est_h = px((26.0 * row_count as f32 + 16.0) * scale);
+        let left = menu
+            .at
+            .x
+            .min((card_size.width - menu_w - px(8.0 * scale)).max(px(0.0)))
+            .max(px(0.0));
+        let top = menu
+            .at
+            .y
+            .min((card_size.height - est_h - px(8.0 * scale)).max(px(0.0)))
+            .max(px(0.0));
+        let solid = hsla(palette.card.h, palette.card.s, palette.card.l, 0.98);
+
+        let mut list = div()
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(menu_w)
+            .p(px(5.0 * scale))
+            .rounded(px(9.0 * scale))
+            .bg(solid)
+            .border_1()
+            .border_color(palette.tile_border)
+            .shadow_lg()
+            .occlude()
+            .text_size(px(12.0 * scale))
+            .text_color(palette.text)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .h(px(22.0 * scale))
+                    .px(px(8.0 * scale))
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.0 * scale))
+                    .text_color(palette.text.opacity(0.6))
+                    .child(menu.app_name.clone()),
+            );
+
+        let mut idx = 0usize;
+        for disp in displays {
+            let tag = if disp.is_main {
+                format!("{} (Main)", disp.name)
+            } else {
+                disp.name.clone()
+            };
+            for (full_screen, prefix) in [(true, "Full Screen on"), (false, "Open on")] {
+                let app_id = menu.app_id.clone();
+                let display_uuid = disp.uuid.clone();
+                let label = format!("{prefix} {tag}");
+                list = list.child(
+                    div()
+                        .id(("switcher-app-menu", idx))
+                        .h(item_h)
+                        .px(px(8.0 * scale))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.0 * scale))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(palette.tile_selected))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.app_menu = None;
+                            let _ = this.commands.send(OverlayCommand::SwitcherWorkspace(
+                                SwitcherWorkspaceAction::OpenAppOnDisplay {
+                                    app_id: app_id.clone(),
+                                    display_uuid: display_uuid.clone(),
+                                    full_screen,
+                                },
+                            ));
+                            cx.notify();
+                        })),
+                );
+                idx += 1;
+            }
+        }
+
+        div()
+            .absolute()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.app_menu = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.app_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(list)
+            .into_any_element()
     }
     /// The Close button of a click-mode card, in its top-right corner.
     fn close_button(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -807,11 +1156,18 @@ fn clipboard_labels() -> ClipboardLabels {
 
 /// The text of a page tab: the first page has no name of its own and shows
 /// "Main" in the overlay's language.
-fn page_title(index: usize, name: &str, clipboard_page: Option<u8>) -> SharedString {
+fn page_title(
+    index: usize,
+    name: &str,
+    clipboard_page: Option<u8>,
+    workspaces_page: Option<u8>,
+) -> SharedString {
     if index == 0 && name.is_empty() {
         tr("app_switcher.page_main")
     } else if clipboard_page.is_some_and(|page| usize::from(page) == index) {
         tr("app_switcher.clipboard")
+    } else if workspaces_page.is_some_and(|page| usize::from(page) == index) {
+        SharedString::from("Workspaces")
     } else {
         SharedString::from(name.to_owned())
     }
@@ -1005,6 +1361,7 @@ pub(crate) fn present(
                 page_step_at: None,
                 clip_scroll: BTreeMap::new(),
                 clipboard_labels: CachedLabels::current(),
+                app_menu: None,
             })
         })
     });
@@ -1129,6 +1486,7 @@ mod tests {
             page_step_at: None,
             clip_scroll: BTreeMap::new(),
             clipboard_labels: CachedLabels::current(),
+            app_menu: None,
         }
     }
 

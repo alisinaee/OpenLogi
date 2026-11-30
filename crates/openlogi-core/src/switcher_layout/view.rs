@@ -48,6 +48,19 @@ pub struct WorkspaceRowItem {
     pub is_active: bool,
 }
 
+/// Connected display summary carried in [`CanvasView::displays`] and
+/// [`WorkspaceRowData::displays`] for overlay right-click display actions and
+/// the Workspaces switcher page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitcherDisplayItem {
+    /// Stable display UUID (matching `DisplayIdentity::uuid`).
+    pub uuid: String,
+    /// User-visible display name (e.g. "Built-in Retina Display").
+    pub name: String,
+    /// Whether this is the primary/main display.
+    pub is_main: bool,
+}
+
 /// Live workspace profiles and status carried in [`SwitcherSources`] for
 /// [`RowKind::Workspaces`] sections.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +69,9 @@ pub struct WorkspaceRowData {
     pub profiles: Vec<WorkspaceRowItem>,
     /// Active restore progress message when a profile restore is in flight.
     pub active_run_label: Option<String>,
+    /// Connected displays for quick visibility on the Workspaces page.
+    #[serde(default)]
+    pub displays: Vec<SwitcherDisplayItem>,
 }
 
 /// Resolved clipboard section payload inside [`ViewRow::clipboard`].
@@ -317,6 +333,13 @@ pub struct CanvasView {
     /// one. The overlay names its tab.
     #[serde(default)]
     pub clipboard_page: Option<u8>,
+    /// The dedicated Workspaces page index, when enabled. The overlay names its tab.
+    #[serde(default)]
+    pub workspaces_page: Option<u8>,
+    /// Live connected displays, used by the overlay's right-click app context
+    /// menu ("Open / Full Screen on <Display>").
+    #[serde(default)]
+    pub displays: Vec<SwitcherDisplayItem>,
 }
 
 const fn default_view_window_scale() -> u8 {
@@ -414,6 +437,35 @@ impl CanvasView {
             if row.id == CLIPBOARD_PAGE_HISTORY_ROW {
                 // Exactly to the bottom edge, longer or shorter than laid out.
                 row.body.h = h.saturating_sub(body_y + pad).max(least);
+            }
+        }
+    }
+
+    /// Finish the view of [`SwitcherLayout::workspaces_page`] for a card of
+    /// `size`: stretches the Workspaces section down to the card's bottom edge.
+    pub fn finish_workspaces_page(&mut self, size: CardSize) {
+        use super::WORKSPACES_PAGE_ROW;
+        let natural: Vec<(Option<u32>, u32)> = self
+            .rows
+            .iter()
+            .map(|row| (row.title.map(|title| title.y), row.body.y))
+            .collect();
+        let pad = self.tabs.first().map_or(0, |tab| tab.y);
+        let ws_y = self
+            .rows
+            .iter()
+            .find(|row| row.id == WORKSPACES_PAGE_ROW)
+            .map_or(0, |row| row.body.y);
+        self.expand_to(size);
+        let h = size.h.max(ws_y + 180 + pad);
+        self.h = h;
+        for (row, (title_y, body_y)) in self.rows.iter_mut().zip(natural) {
+            if let (Some(title), Some(y)) = (row.title.as_mut(), title_y) {
+                title.y = y;
+            }
+            row.body.y = body_y;
+            if row.id == WORKSPACES_PAGE_ROW {
+                row.body.h = h.saturating_sub(body_y + pad).max(160);
             }
         }
     }
@@ -698,6 +750,8 @@ impl SwitcherLayout {
             app_statuses: sources.app_statuses.clone(),
             window_scale: self.window_scale,
             clipboard_page: None,
+            workspaces_page: None,
+            displays: sources.workspaces.displays.clone(),
         }
     }
 

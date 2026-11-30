@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openlogi_core::switcher_layout::{
-    Freshness, Reading, ReadingRow, WorkspaceRowData, WorkspaceRowItem,
+    Freshness, Reading, ReadingRow, SwitcherDisplayItem, WorkspaceRowData, WorkspaceRowItem,
 };
 use openlogi_ipc::{Generation, OBSERVE_HOLD, WorkspaceObservation};
 use openlogi_workspaces::engine::WorkspaceManager;
@@ -15,7 +15,7 @@ use openlogi_workspaces::snap::SnapRuntime;
 use openlogi_workspaces::store::WorkspaceStore;
 use openlogi_workspaces::virtual_ws::VirtualWorkspaceController;
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
-use openlogi_workspaces_core::model::DisplaySpaces;
+use openlogi_workspaces_core::model::{AppRef, DisplaySpaces};
 use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
 use openlogi_workspaces_core::restore::{
     LiveWindow, RestorePlan, RestoreReport, RestoreScope, RunProgress,
@@ -156,10 +156,101 @@ impl WorkspaceRuntime {
             .snapshot
             .active_run
             .map(|r| format!("{} ({}/{})", r.profile_name, r.current_step, r.total_steps));
+        let mut displays: Vec<SwitcherDisplayItem> = obs
+            .snapshot
+            .live_displays
+            .into_iter()
+            .map(|d| SwitcherDisplayItem {
+                uuid: d.uuid,
+                name: d.name,
+                is_main: d.is_main,
+            })
+            .collect();
+        displays.sort_by_key(|d| !d.is_main);
         WorkspaceRowData {
             profiles,
             active_run_label,
+            displays,
         }
+    }
+
+    /// Launch or focus `app_id`, move its frontmost window onto `display_uuid`,
+    /// and optionally enter native full-screen mode (`AXFullScreen = true`).
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if the target display or window cannot be found.
+    pub fn open_app_on_display(
+        &self,
+        app_id: &str,
+        display_uuid: &str,
+        full_screen: bool,
+    ) -> Result<(), WorkspaceError> {
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let target = displays
+            .iter()
+            .find(|d| d.uuid.eq_ignore_ascii_case(display_uuid))
+            .or_else(|| displays.iter().find(|d| d.is_main))
+            .or_else(|| displays.first())
+            .ok_or_else(|| WorkspaceError::NotFound("no connected display found".into()))?;
+
+        let app_ref = AppRef {
+            bundle_id: app_id.contains('.').then(|| app_id.to_owned()),
+            name: app_id.to_owned(),
+            path: None,
+        };
+        let _ = platform.launch_app(&app_ref, 1);
+
+        let windows = platform
+            .live_windows()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let matched = windows.into_iter().find(|w| {
+            w.app
+                .bundle_id
+                .as_deref()
+                .is_some_and(|b| b.eq_ignore_ascii_case(app_id))
+                || w.app.name.eq_ignore_ascii_case(app_id)
+        });
+        let Some(win) = matched else {
+            return Err(WorkspaceError::NotFound(format!(
+                "no live window found for '{app_id}'"
+            )));
+        };
+
+        let _ = platform.place_window(win.pid, win.window_id, target.visible_frame, true);
+        let _ = platform.raise_window(win.pid, win.window_id);
+        if full_screen {
+            let _ = platform.set_full_screen(win.pid, win.window_id, true);
+        }
+        Ok(())
+    }
+
+    /// Capture only the currently frontmost (non-OpenLogi) application's windows
+    /// into a new saved Workspace profile.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if no live app window is found or capture fails.
+    pub fn capture_active_app(&self) -> Result<WorkspaceProfile, WorkspaceError> {
+        let windows = self.windows_list()?;
+        let front = windows
+            .into_iter()
+            .find(|w| {
+                !w.app
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|b| b.starts_with("org.openlogi."))
+                    && !w.app.name.eq_ignore_ascii_case("OpenLogi")
+            })
+            .ok_or_else(|| WorkspaceError::NotFound("no active application window found".into()))?;
+        let selector_key = front
+            .app
+            .bundle_id
+            .clone()
+            .unwrap_or_else(|| front.app.name.clone());
+        let name = format!("App: {}", front.app.name);
+        self.profile_capture(name, &[CaptureSelector::App(selector_key)])
     }
 
     /// Live tile reading for App Switcher [`openlogi_core::switcher_layout::Widget::Workspace`].

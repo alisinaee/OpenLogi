@@ -30,8 +30,8 @@ pub use appearance::{
 pub use templates::Template;
 pub use view::{
     COUNTS_PER_TILE, CanvasSelection, CanvasView, ClipboardRowData, ClipboardViewData, Fit, Pick,
-    SwitcherSources, ViewEntry, ViewRow, ViewScope, ViewTile, WorkspaceRowData, WorkspaceRowItem,
-    centre_shown, centres_shown, fit, fit_fill,
+    SwitcherDisplayItem, SwitcherSources, ViewEntry, ViewRow, ViewScope, ViewTile,
+    WorkspaceRowData, WorkspaceRowItem, centre_shown, centres_shown, fit, fit_fill,
 };
 pub use widget::{
     AiTool, ClockStyle, Freshness, MonthGrid, NetworkTarget, Reading, ReadingRow, ScriptWidget,
@@ -976,6 +976,8 @@ pub const MAX_CLIPBOARD_VISIBLE_GRID_LINES: u32 = 4;
 pub const CLIPBOARD_PAGE_PINNED_ROW: u16 = 1;
 /// The row id of the rest of the history on [`SwitcherLayout::clipboard_page`].
 pub const CLIPBOARD_PAGE_HISTORY_ROW: u16 = 2;
+/// The row id of the workspaces section on [`SwitcherLayout::workspaces_page`].
+pub const WORKSPACES_PAGE_ROW: u16 = 3;
 /// Height of a clipboard section's footer: the item range and Show more.
 pub const CLIPBOARD_FOOTER_H: u32 = 24;
 
@@ -1041,6 +1043,19 @@ impl SwitcherLayout {
             MAX_CLIPBOARD_ROWS,
             false,
         ));
+        page
+    }
+
+    /// The dedicated page that shows saved Workspace profiles, capture actions,
+    /// and live displays inside the App Switcher overlay. Not stored: the agent
+    /// appends it when `workspaces.switcher_page` is enabled.
+    #[must_use]
+    pub fn workspaces_page(first: &Self) -> Self {
+        let mut page = first.clone();
+        page.rows = vec![Row {
+            name: "Workspaces".to_owned(),
+            ..Row::automatic(WORKSPACES_PAGE_ROW, RowKind::Workspaces)
+        }];
         page
     }
 

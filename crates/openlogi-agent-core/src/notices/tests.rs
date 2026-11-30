@@ -377,5 +377,7 @@ fn empty_canvas() -> openlogi_core::switcher_layout::CanvasView {
         app_statuses: std::collections::BTreeMap::new(),
         window_scale: openlogi_core::switcher_layout::DEFAULT_WINDOW_SCALE,
         clipboard_page: None,
+        workspaces_page: None,
+        displays: Vec::new(),
     }
 }

@@ -201,7 +201,7 @@ pub struct WorkspaceDebugSettings {
 
 /// App-wide native Workspaces & Window Management preferences stored in
 /// `config.toml` under `[app_settings.workspaces]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSettings {
     /// Option-drag snap overlay settings.
     #[serde(default)]
@@ -227,6 +227,25 @@ pub struct WorkspaceSettings {
     /// Opt-in AppleScript capture of Safari/Chrome tab URLs during profile capture.
     #[serde(default)]
     pub capture_browser_tabs: bool,
+    /// Show a dedicated Workspaces page inside the App Switcher overlay.
+    #[serde(default = "default_true")]
+    pub switcher_page: bool,
+}
+
+impl Default for WorkspaceSettings {
+    fn default() -> Self {
+        Self {
+            snap: SnapSettings::default(),
+            space_guard: SpaceGuardSettings::default(),
+            virtual_workspaces: VirtualWorkspacesSettings::default(),
+            studio: StudioLayoutSettings::default(),
+            debug: WorkspaceDebugSettings::default(),
+            hotkeys: BTreeMap::new(),
+            add_missing_desktops: false,
+            capture_browser_tabs: false,
+            switcher_page: true,
+        }
+    }
 }
 
 impl WorkspaceSettings {

@@ -979,6 +979,30 @@ impl Agent for AgentServer {
                     opener::open(openlogi_core::brand::DeeplinkCommand::OpenWorkspaces.to_url());
                 Ok(())
             }
+            openlogi_ipc::SwitcherWorkspaceAction::CaptureActiveApp => {
+                let ws = observable.workspaces().clone();
+                let _ = tokio::task::spawn_blocking(move || ws.capture_active_app())
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
+            openlogi_ipc::SwitcherWorkspaceAction::OpenAppOnDisplay {
+                app_id,
+                display_uuid,
+                full_screen,
+            } => {
+                let ws = observable.workspaces().clone();
+                tokio::task::spawn_blocking(move || {
+                    ws.open_app_on_display(&app_id, &display_uuid, full_screen)
+                })
+                .await
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })??;
+                Ok(())
+            }
         }
     }
 
