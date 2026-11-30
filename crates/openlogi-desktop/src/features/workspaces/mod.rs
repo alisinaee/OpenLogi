@@ -10,6 +10,8 @@ mod inspector;
 mod installed_apps;
 mod launch_order;
 mod layout_editor;
+mod layout_zones;
+mod onboarding;
 mod preview_modal;
 mod sidebar;
 mod toolbar;
@@ -47,6 +49,7 @@ use openlogi_workspaces_core::studio_map::{
 use openlogi_workspaces_core::wire::{CaptureSelector, SkyLightHealth, WorkspaceCompareReport};
 use uuid::Uuid;
 
+use crate::state::AppState;
 use crate::ui::theme::{self, Typography as _};
 
 /// Key context of the Workspace Studio root. The Studio's key bindings in
@@ -302,7 +305,14 @@ pub struct WorkspacesView {
     pub(super) last_deleted_id: Option<Uuid>,
     pub(super) status_banner: Option<StatusBanner>,
     pub(super) active_layout: ZoneLayout,
+    /// The last zone clicked in the Layout Editor (the target of split and assign).
     pub(super) selected_zone_id: Option<Uuid>,
+    /// Every zone selected in the Layout Editor, in click order (shift-click adds).
+    pub(super) zone_selection: Vec<Uuid>,
+    /// Row and column counts of the Layout Editor's grid steppers.
+    pub(super) layout_grid: (u16, u16),
+    /// Set by the Studio onboarding card's dismiss button, for this session only.
+    pub(super) onboarding_dismissed: bool,
     pub(super) active_drag: Option<ActiveTileDrag>,
     /// `None` until the first Add App popover open starts the background scan.
     installed_apps: Option<Vec<installed_apps::InstalledApp>>,
@@ -417,6 +427,9 @@ impl WorkspacesView {
             status_banner: None,
             active_layout,
             selected_zone_id,
+            zone_selection: selected_zone_id.into_iter().collect(),
+            layout_grid: (1, 2),
+            onboarding_dismissed: false,
             active_drag: None,
             installed_apps: None,
             add_app_search,
@@ -2614,6 +2627,12 @@ impl Render for WorkspacesView {
                 }
             }))
             .child(toolbar::render_toolbar(self, &pal, cx))
+            .when_some(
+                AppState::try_global(cx)
+                    .map(|state| onboarding::checks(state.read(cx).agent_link()))
+                    .filter(|checks| onboarding::should_show(*checks, self.onboarding_dismissed)),
+                |el, checks| el.child(onboarding::render_card(&pal, checks, cx)),
+            )
             .when_some(self.countdown_secs, |el, secs| {
                 use gpui_component::Sizable as _;
                 el.child(
