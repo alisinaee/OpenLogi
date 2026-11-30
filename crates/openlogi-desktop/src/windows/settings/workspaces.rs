@@ -1,5 +1,8 @@
 //! Native Workspaces & Window Management settings page (`AppSettings::workspaces`).
 
+mod auto_profile;
+mod pins;
+
 use openlogi_core::binding::KeyCombo;
 use openlogi_core::workspaces::{
     DisplayDirection, SnapModifier, WindowSizeDirection, WorkspaceHotkeySlot,
@@ -24,6 +27,7 @@ pub(super) fn workspaces_page() -> SettingPage {
         .group(restore_group())
         .group(spaces_group())
         .group(auto_profile_group())
+        .group(pins::pins_group())
         .group(virtual_workspaces_group())
         .group(hotkeys_group())
         .group(mcp_group())
@@ -410,6 +414,8 @@ fn auto_profile_group() -> SettingGroup {
             )
             .description("How long a changed monitor set must stay stable before restoring."),
         )
+        .item(auto_profile::cooldown_item())
+        .item(auto_profile::mappings_item())
 }
 
 fn virtual_workspaces_group() -> SettingGroup {
