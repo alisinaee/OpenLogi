@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{CFBoolean, CFData, CFRetained, CFString, CFType, CGPoint, CGSize};
@@ -43,6 +44,42 @@ static CREATE_WITH_REMOTE_TOKEN: LazyLock<Option<CreateWithRemoteTokenFn>> = Laz
     Some(unsafe { std::mem::transmute::<*mut c_void, CreateWithRemoteTokenFn>(sym) })
 });
 
+/// Per-application AX messaging timeout, matching Swift `AXElement.defaultMessagingTimeout`.
+const MESSAGING_TIMEOUT_SECS: f32 = 1.0;
+
+/// How long `AXFullScreen` is polled back after a set, and the step between reads.
+const FULL_SCREEN_POLL_TIMEOUT: Duration = Duration::from_millis(1500);
+const FULL_SCREEN_POLL_STEP: Duration = Duration::from_millis(100);
+
+/// Create the application element for `pid` with a bounded messaging timeout, so one
+/// hung app cannot block a restore for the system default.
+fn application_element(pid: i32) -> CFRetained<AXUIElement> {
+    // SAFETY: `new_application` returns a retained `AXUIElement` for `pid`.
+    let app_el = unsafe { AXUIElement::new_application(pid) };
+    // SAFETY: `app_el` is a live element; the call only sets its messaging timeout and
+    // leaves the element unchanged if it is rejected.
+    let _ = unsafe { app_el.set_messaging_timeout(MESSAGING_TIMEOUT_SECS) };
+    app_el
+}
+
+/// Whether `app_el` answers with `kAXErrorCannotComplete` (hung or timed-out app).
+fn app_is_unresponsive(app_el: &AXUIElement) -> bool {
+    let mut value: *const CFType = std::ptr::null();
+    // SAFETY: `app_el` is a live element, the attribute name is a live `CFString`, and
+    // `value` is a writable out-pointer that AX only initializes on success.
+    let err = unsafe {
+        app_el.copy_attribute_value(
+            &CFString::from_static_str("AXRole"),
+            NonNull::from(&mut value),
+        )
+    };
+    if let Some(ptr) = NonNull::new(value.cast_mut()) {
+        // SAFETY: a successful Copy-rule read hands ownership of `ptr` to this caller.
+        drop(unsafe { CFRetained::from_raw(ptr) });
+    }
+    err == AXError::CannotComplete
+}
+
 /// Whether Accessibility trust is currently granted to this process.
 #[must_use]
 pub fn accessibility_granted() -> bool {
@@ -53,8 +90,7 @@ pub fn accessibility_granted() -> bool {
 /// Scan all AX windows owned by `pid`.
 #[must_use]
 pub fn scan_app_windows(pid: i32) -> Vec<AxWindowInfo> {
-    // SAFETY: `new_application` creates a valid retained `AXUIElement` for `pid`.
-    let app_el = unsafe { AXUIElement::new_application(pid) };
+    let app_el = application_element(pid);
     elements(&app_el, "AXWindows")
         .map(|win| read_ax_window_info(&win))
         .collect()
@@ -77,8 +113,7 @@ fn read_ax_window_info(win: &AXUIElement) -> AxWindowInfo {
 /// token probe for off-space windows when `AXWindows` doesn't list it.
 #[must_use]
 pub fn find_window_element(pid: i32, window_id: u32) -> Option<CFRetained<AXUIElement>> {
-    // SAFETY: `new_application` returns a retained `AXUIElement`.
-    let app_el = unsafe { AXUIElement::new_application(pid) };
+    let app_el = application_element(pid);
     for win in elements(&app_el, "AXWindows") {
         if ax_window_id(&win) == Some(window_id) {
             return Some(win);
@@ -95,6 +130,7 @@ fn remote_window_element(pid: i32, window_id: u32) -> Option<CFRetained<AXUIElem
     token[0..4].copy_from_slice(&pid.to_ne_bytes());
     token[4..8].copy_from_slice(&0_i32.to_ne_bytes());
     token[8..12].copy_from_slice(&0x636f_636f_i32.to_ne_bytes());
+    let app_el = application_element(pid);
 
     for element_id in 0_u64..128 {
         token[12..20].copy_from_slice(&element_id.to_ne_bytes());
@@ -102,6 +138,12 @@ fn remote_window_element(pid: i32, window_id: u32) -> Option<CFRetained<AXUIElem
         // SAFETY: `data` is a live 20-byte CFData; `create_fn` returns a Create-rule AXUIElementRef or null.
         let raw = unsafe { create_fn(std::ptr::from_ref(&*data)) };
         let Some(ptr) = NonNull::new(raw) else {
+            // A null token element is normal for ids that are not on screen, but a hung
+            // app fails every probe with kAXErrorCannotComplete: stop instead of spending
+            // the rest of the 128 timed-out calls.
+            if app_is_unresponsive(&app_el) {
+                break;
+            }
             continue;
         };
         // SAFETY: Create-rule ownership adopted into `CFRetained`.
@@ -162,8 +204,7 @@ pub fn place_window(
         ));
     };
 
-    // SAFETY: `new_application` returns a retained `AXUIElement`.
-    let app_el = unsafe { AXUIElement::new_application(pid) };
+    let app_el = application_element(pid);
     let eui_attr = CFString::from_static_str("AXEnhancedUserInterface");
     let was_eui = attr_bool(&app_el, &eui_attr).unwrap_or(false);
     if was_eui {
@@ -209,10 +250,32 @@ pub fn set_full_screen(pid: i32, window_id: u32, full_screen: bool) -> StepActio
         &CFString::from_static_str("AXFullScreen"),
         full_screen,
     );
-    if err == AXError::Success {
+    if err != AXError::Success {
+        return StepActionOutcome::Failed(format!("AXFullScreen set failed ({err:?})"));
+    }
+    // The set can be accepted and then ignored (e.g. the app refuses the transition),
+    // so confirm the state actually reads back as requested.
+    if confirm_full_screen(&win, full_screen) {
         StepActionOutcome::ok()
     } else {
-        StepActionOutcome::Failed(format!("AXFullScreen set failed ({err:?})"))
+        StepActionOutcome::Failed(format!(
+            "AXFullScreen did not read back as {full_screen} within {} ms",
+            FULL_SCREEN_POLL_TIMEOUT.as_millis()
+        ))
+    }
+}
+
+/// Poll `AXFullScreen` until it reads `want` or the poll timeout elapses.
+fn confirm_full_screen(win: &AXUIElement, want: bool) -> bool {
+    let deadline = Instant::now() + FULL_SCREEN_POLL_TIMEOUT;
+    loop {
+        if attr_bool(win, &CFString::from_static_str("AXFullScreen")) == Some(want) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(FULL_SCREEN_POLL_STEP);
     }
 }
 

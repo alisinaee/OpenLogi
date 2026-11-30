@@ -71,10 +71,6 @@ impl WorkspaceStore {
         self.profiles_dir().join(format!("{id}.json"))
     }
 
-    fn trash_path(&self, id: Uuid) -> PathBuf {
-        self.trash_dir().join(format!("{id}.json"))
-    }
-
     /// Save `profile` atomically under `profiles/<uuid>.json`.
     pub fn save_profile(&self, profile: &WorkspaceProfile) -> Result<(), StoreError> {
         write_json_atomic(&self.profile_path(profile.id), profile)
@@ -137,23 +133,27 @@ impl WorkspaceStore {
         if !src.exists() {
             return Err(StoreError::NotFound(id));
         }
-        let dst = self.trash_path(id);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        let trash_dir = self.trash_dir();
+        fs::create_dir_all(&trash_dir)?;
+        let dst = unique_trash_path(&trash_dir, id)?;
         fs::rename(src, dst)?;
         Ok(())
     }
 
     /// Restore a previously soft-deleted profile from `trash/<uuid>.json`.
     pub fn restore_deleted_profile(&self, id: Uuid) -> Result<WorkspaceProfile, StoreError> {
-        let src = self.trash_path(id);
-        if !src.exists() {
-            return Err(StoreError::NotFound(id));
-        }
+        let src = newest_trash_copy(&self.trash_dir(), id)?.ok_or(StoreError::NotFound(id))?;
         let dst = self.profile_path(id);
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
+        }
+        // Restoring must never replace a live profile: its path is keyed by id, so a
+        // renamed-to-unique copy would no longer load under that id.
+        if dst.exists() {
+            return Err(StoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("profile {id} already exists; refusing to overwrite it"),
+            )));
         }
         fs::rename(src, dst)?;
         self.load_profile(id)
@@ -218,6 +218,59 @@ impl WorkspaceStore {
     }
 }
 
+/// Pick a trash path for `id` that does not overwrite an earlier trashed copy:
+/// `<id>.json`, then `<id>-1.json`, `<id>-2.json`, ...
+fn unique_trash_path(trash_dir: &Path, id: Uuid) -> Result<PathBuf, StoreError> {
+    let first = trash_dir.join(format!("{id}.json"));
+    if !first.exists() {
+        return Ok(first);
+    }
+    (1_u32..=u32::MAX)
+        .map(|n| trash_dir.join(format!("{id}-{n}.json")))
+        .find(|candidate| !candidate.exists())
+        .ok_or_else(|| {
+            StoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("no free trash name for profile {id}"),
+            ))
+        })
+}
+
+/// The most recently trashed copy of `id`: the highest `<id>-N.json`, or `<id>.json`
+/// when that is the only copy. `unique_trash_path` fills the lowest free suffix, so the
+/// highest suffix is the latest trash.
+fn newest_trash_copy(trash_dir: &Path, id: Uuid) -> Result<Option<PathBuf>, StoreError> {
+    if !trash_dir.is_dir() {
+        return Ok(None);
+    }
+    let prefix = format!("{id}-");
+    let mut newest: Option<(u32, PathBuf)> = None;
+    for entry in fs::read_dir(trash_dir)? {
+        let path = entry?.path();
+        let Some(stem) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let rank = if stem == id.to_string() {
+            0
+        } else if let Some(n) = stem
+            .strip_prefix(&prefix)
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            n
+        } else {
+            continue;
+        };
+        if newest.as_ref().is_none_or(|(best, _)| rank > *best) {
+            newest = Some((rank, path));
+        }
+    }
+    Ok(newest.map(|(_, path)| path))
+}
+
 /// Atomically serialize `value` as pretty JSON to `path`, creating parent
 /// directories if necessary.
 pub fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
@@ -262,6 +315,50 @@ mod tests {
 
         let restored = store.restore_deleted_profile(id).expect("restore");
         assert_eq!(restored, profile);
+    }
+
+    #[test]
+    fn trashing_same_profile_twice_keeps_both_copies_and_restores_newest() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let id = Uuid::from_u128(7);
+        let first = WorkspaceProfile::new(id, "First", "disp-1", 1);
+        let second = WorkspaceProfile::new(id, "Second", "disp-1", 2);
+
+        store.save_profile(&first).expect("save first");
+        store.delete_profile_to_trash(id).expect("trash first");
+        store.save_profile(&second).expect("save second");
+        store.delete_profile_to_trash(id).expect("trash second");
+
+        let trashed = fs::read_dir(dir.path().join("trash"))
+            .expect("trash dir")
+            .count();
+        assert_eq!(
+            trashed, 2,
+            "the earlier trashed copy must not be overwritten"
+        );
+
+        let restored = store.restore_deleted_profile(id).expect("restore");
+        assert_eq!(restored.name, "Second");
+    }
+
+    #[test]
+    fn restore_refuses_to_overwrite_a_live_profile() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let id = Uuid::from_u128(8);
+        let trashed = WorkspaceProfile::new(id, "Old", "disp-1", 1);
+        let live = WorkspaceProfile::new(id, "Live", "disp-1", 2);
+
+        store.save_profile(&trashed).expect("save");
+        store.delete_profile_to_trash(id).expect("trash");
+        store.save_profile(&live).expect("save live copy");
+
+        let _ = store
+            .restore_deleted_profile(id)
+            .expect_err("must not overwrite the live profile");
+        assert_eq!(store.load_profile(id).expect("load"), live);
+        assert!(dir.path().join("trash").join(format!("{id}.json")).exists());
     }
 
     #[test]

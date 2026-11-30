@@ -340,22 +340,60 @@ impl WorkspaceManager {
         result
     }
 
+    /// Run one platform call on the blocking pool so AX, SkyLight, and `open` waits
+    /// never stall the async executor. A panicked or cancelled task surfaces as
+    /// [`PlatformError::Failed`].
+    async fn blocking<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&dyn WorkspacePlatform) -> T + Send + 'static,
+    ) -> Result<T, PlatformError> {
+        let platform = Arc::clone(&self.platform);
+        tokio::task::spawn_blocking(move || call(platform.as_ref()))
+            .await
+            .map_err(|err| PlatformError::Failed(format!("platform task did not complete: {err}")))
+    }
+
+    /// [`Self::blocking`] for a platform call that can itself fail.
+    async fn platform_call<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&dyn WorkspacePlatform) -> Result<T, PlatformError> + Send + 'static,
+    ) -> Result<T, PlatformError> {
+        self.blocking(call).await.and_then(std::convert::identity)
+    }
+
+    /// [`Self::blocking`] for a step mutation; a join failure becomes a failed step.
+    async fn run_step(
+        &self,
+        call: impl FnOnce(&dyn WorkspacePlatform) -> StepActionOutcome + Send + 'static,
+    ) -> StepActionOutcome {
+        self.blocking(call)
+            .await
+            .unwrap_or_else(|err| StepActionOutcome::Failed(err.to_string()))
+    }
+
     /// Re-read the Space list after app launches. A failed read keeps
     /// `previous` and records a warning, so the restore neither aborts midway
     /// nor plans against an empty Space list.
-    fn refreshed_spaces(
+    async fn refreshed_spaces(
         &self,
         previous: Vec<DisplaySpaces>,
         report: &mut RestoreReport,
     ) -> Vec<DisplaySpaces> {
-        self.platform.display_spaces().unwrap_or_else(|err| {
-            report.warnings.push(format!(
-                "could not refresh Space list after launching apps; using the previous snapshot: {err}"
-            ));
-            previous
-        })
+        match self.platform_call(|p| p.display_spaces()).await {
+            Ok(spaces) => spaces,
+            Err(err) => {
+                report.warnings.push(format!(
+                    "could not refresh Space list after launching apps; using the previous snapshot: {err}"
+                ));
+                previous
+            }
+        }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one restore run: load, launch phase, rescan, ordered execution, and settle pass"
+    )]
     async fn run_profile_locked(
         &self,
         id: Uuid,
@@ -365,10 +403,22 @@ impl WorkspaceManager {
         on_progress: &(impl Fn(RunProgress) + Send + Sync),
     ) -> Result<RestoreReport, WorkspaceError> {
         let profile = self.store.load_profile(id).map_err(map_store_err)?;
-        let displays = self.platform.live_displays().map_err(map_platform_err)?;
-        let spaces = self.platform.display_spaces().map_err(map_platform_err)?;
-        let live_windows = self.platform.live_windows().map_err(map_platform_err)?;
-        let stage_manager = self.platform.live_stage_manager();
+        let displays = self
+            .platform_call(|p| p.live_displays())
+            .await
+            .map_err(map_platform_err)?;
+        let spaces = self
+            .platform_call(|p| p.display_spaces())
+            .await
+            .map_err(map_platform_err)?;
+        let live_windows = self
+            .platform_call(|p| p.live_windows())
+            .await
+            .map_err(map_platform_err)?;
+        let stage_manager = self
+            .blocking(|p| p.live_stage_manager())
+            .await
+            .unwrap_or(None);
 
         let mut plan = build_restore_plan(
             &profile,
@@ -416,7 +466,10 @@ impl WorkspaceManager {
                 return Ok(report);
             }
             if let RestoreStep::LaunchApp { app, min_windows } = step {
-                let outcome = self.platform.launch_app(app, *min_windows);
+                let (app, min_windows) = (app.clone(), *min_windows);
+                let outcome = self
+                    .run_step(move |p| p.launch_app(&app, min_windows))
+                    .await;
                 if matches!(outcome, StepActionOutcome::Ok { .. }) {
                     launched_any = true;
                 }
@@ -427,8 +480,11 @@ impl WorkspaceManager {
         }
 
         if launched_any {
-            let refreshed_windows = self.platform.live_windows().map_err(map_platform_err)?;
-            let refreshed_spaces = self.refreshed_spaces(spaces, &mut report);
+            let refreshed_windows = self
+                .platform_call(|p| p.live_windows())
+                .await
+                .map_err(map_platform_err)?;
+            let refreshed_spaces = self.refreshed_spaces(spaces, &mut report).await;
             plan = build_restore_plan(
                 &profile,
                 &displays,
@@ -464,7 +520,7 @@ impl WorkspaceManager {
                 label: label.clone(),
             });
 
-            let outcome = self.execute_non_launch_step(step, &mut moved_frames);
+            let outcome = self.execute_non_launch_step(step, &mut moved_frames).await;
             report.steps.push(to_step_result(label, outcome));
         }
 
@@ -474,24 +530,25 @@ impl WorkspaceManager {
         Ok(report)
     }
 
-    fn execute_non_launch_step(
+    async fn execute_non_launch_step(
         &self,
         step: &RestoreStep,
         moved_frames: &mut Vec<(i32, u32, Rect)>,
     ) -> StepActionOutcome {
-        match step {
+        match step.clone() {
             RestoreStep::HandleOtherApp { app, policy } => match policy {
-                OtherAppsPolicy::Hide => self.platform.hide_app(app),
-                OtherAppsPolicy::Quit => self.platform.quit_app(app),
+                OtherAppsPolicy::Hide => self.run_step(move |p| p.hide_app(&app)).await,
+                OtherAppsPolicy::Quit => self.run_step(move |p| p.quit_app(&app)).await,
                 OtherAppsPolicy::Leave => StepActionOutcome::ok(),
             },
             RestoreStep::MoveWindowToSpace {
                 window_id,
                 target_space_id,
                 ..
-            } => self
-                .platform
-                .move_window_to_space(*window_id, *target_space_id),
+            } => {
+                self.run_step(move |p| p.move_window_to_space(window_id, target_space_id))
+                    .await
+            }
             RestoreStep::PlaceWindow {
                 pid,
                 window_id,
@@ -500,10 +557,10 @@ impl WorkspaceManager {
                 ..
             } => {
                 let res = self
-                    .platform
-                    .place_window(*pid, *window_id, *target_frame, *unminimize);
+                    .run_step(move |p| p.place_window(pid, window_id, target_frame, unminimize))
+                    .await;
                 if matches!(res, StepActionOutcome::Ok { .. }) {
-                    moved_frames.push((*pid, *window_id, *target_frame));
+                    moved_frames.push((pid, window_id, target_frame));
                 }
                 res
             }
@@ -512,11 +569,12 @@ impl WorkspaceManager {
                 window_id,
                 full_screen,
                 ..
-            } => self
-                .platform
-                .set_full_screen(*pid, *window_id, *full_screen),
+            } => {
+                self.run_step(move |p| p.set_full_screen(pid, window_id, full_screen))
+                    .await
+            }
             RestoreStep::RaiseWindow { pid, window_id } => {
-                self.platform.raise_window(*pid, *window_id)
+                self.run_step(move |p| p.raise_window(pid, window_id)).await
             }
             RestoreStep::AddDesktops { .. } | RestoreStep::LaunchApp { .. } => {
                 StepActionOutcome::Skipped("handled in dedicated phase".into())
@@ -541,10 +599,16 @@ impl WorkspaceManager {
                 report.cancelled = true;
                 break;
             }
-            if let Some(actual) = self.platform.read_window_frame(pid, window_id)
+            let actual = self
+                .blocking(move |p| p.read_window_frame(pid, window_id))
+                .await
+                .ok()
+                .flatten();
+            if let Some(actual) = actual
                 && frame_drifted(actual, target, FRAME_TOLERANCE_PT)
                 && matches!(
-                    self.platform.place_window(pid, window_id, target, false),
+                    self.run_step(move |p| p.place_window(pid, window_id, target, false))
+                        .await,
                     StepActionOutcome::Ok { .. }
                 )
             {
@@ -570,38 +634,16 @@ impl WorkspaceManager {
         let mut entries = Vec::with_capacity(active_snaps.len());
         let mut all_matched = true;
         for snap in &active_snaps {
-            if let Some(pair) = matched.matched.iter().find(|p| p.snapshot_id == snap.id)
-                && let Some(live_w) = live_windows
-                    .iter()
-                    .find(|w| w.window_id == pair.live_window_id)
-            {
-                let target_disp = display_map
-                    .saved_to_live
-                    .get(&snap.display_uuid)
-                    .and_then(|u| displays.iter().find(|d| d.uuid == *u))
-                    .or_else(|| displays.first());
-                let saved_disp = profile
-                    .displays
-                    .iter()
-                    .find(|d| d.uuid == snap.display_uuid);
-                let expected =
-                    target_disp.map_or(snap.frame, |td| remap_frame(snap, saved_disp, td));
-                let drifted = frame_drifted(live_w.frame, expected, FRAME_TOLERANCE_PT);
-                if drifted {
-                    all_matched = false;
-                }
-                entries.push(WindowCompareEntry {
-                    snapshot_id: snap.id,
-                    live_window_id: Some(live_w.window_id),
-                    status: if drifted {
-                        WindowCompareStatus::Moved
-                    } else {
-                        WindowCompareStatus::Matched
-                    },
-                    live_frame: Some(live_w.frame),
-                    detail: drifted.then(|| "Window frame differs from profile".into()),
-                });
-            } else {
+            let Some(live_w) = matched
+                .matched
+                .iter()
+                .find(|p| p.snapshot_id == snap.id)
+                .and_then(|pair| {
+                    live_windows
+                        .iter()
+                        .find(|w| w.window_id == pair.live_window_id)
+                })
+            else {
                 all_matched = false;
                 entries.push(WindowCompareEntry {
                     snapshot_id: snap.id,
@@ -610,7 +652,59 @@ impl WorkspaceManager {
                     live_frame: None,
                     detail: Some("No matching open window".into()),
                 });
+                continue;
+            };
+            // A saved display with no live counterpart leaves its windows unmatched.
+            // Remapping them onto another display would verify a placement the profile
+            // never asked for.
+            // `match_displays` always fills `saved_to_live`, falling back to the primary
+            // display and recording the saved UUID in `fallback_displays`.
+            let Some(target_disp) = display_map
+                .saved_to_live
+                .get(&snap.display_uuid)
+                .filter(|_| !display_map.fallback_displays.contains(&snap.display_uuid))
+                .and_then(|u| displays.iter().find(|d| d.uuid == *u))
+            else {
+                all_matched = false;
+                entries.push(WindowCompareEntry {
+                    snapshot_id: snap.id,
+                    live_window_id: None,
+                    status: WindowCompareStatus::Missing,
+                    live_frame: None,
+                    detail: Some("Saved display is not connected".into()),
+                });
+                continue;
+            };
+            let saved_disp = profile
+                .displays
+                .iter()
+                .find(|d| d.uuid == snap.display_uuid);
+            let expected = remap_frame(snap, saved_disp, target_disp);
+            let mut drift = Vec::new();
+            if frame_drifted(live_w.frame, expected, FRAME_TOLERANCE_PT) {
+                drift.push("Window frame differs from profile");
             }
+            if live_w.is_full_screen != snap.is_full_screen {
+                drift.push("Full-screen state differs from profile");
+            }
+            if live_w.is_minimized != snap.is_minimized {
+                drift.push("Minimized state differs from profile");
+            }
+            let drifted = !drift.is_empty();
+            if drifted {
+                all_matched = false;
+            }
+            entries.push(WindowCompareEntry {
+                snapshot_id: snap.id,
+                live_window_id: Some(live_w.window_id),
+                status: if drifted {
+                    WindowCompareStatus::Moved
+                } else {
+                    WindowCompareStatus::Matched
+                },
+                live_frame: Some(live_w.frame),
+                detail: drifted.then(|| drift.join("; ")),
+            });
         }
 
         Ok(WorkspaceCompareReport {
@@ -719,7 +813,9 @@ mod tests {
         TitleMatch, WindowOrigin, WindowSnapshot, WorkspaceProfile,
     };
     use openlogi_workspaces_core::restore::{LiveWindow, RestoreScope, StepOutcomeKind};
-    use openlogi_workspaces_core::wire::{CaptureSelector, SkyLightHealth, WorkspaceError};
+    use openlogi_workspaces_core::wire::{
+        CaptureSelector, SkyLightHealth, WindowCompareStatus, WorkspaceError,
+    };
     use tempfile::TempDir;
     use uuid::Uuid;
 
@@ -1025,5 +1121,120 @@ mod tests {
             .await
             .expect_err("must reject concurrent run");
         assert_eq!(err, WorkspaceError::RunAlreadyInProgress);
+    }
+
+    fn saved_safari_window(
+        display_uuid: &str,
+        relative_frame: Rect,
+        is_minimized: bool,
+    ) -> WindowSnapshot {
+        WindowSnapshot {
+            id: Uuid::from_u128(21),
+            app: AppRef::new(Some("com.apple.Safari"), "Safari"),
+            title: Some("A".into()),
+            title_match: TitleMatch::Any,
+            document_path: None,
+            index_in_app: 0,
+            display_uuid: display_uuid.into(),
+            frame: Rect::new(0.0, 25.0, 700.0, 600.0),
+            relative_frame,
+            placement: SpacePlacement::Desktop { number: 1 },
+            is_full_screen: false,
+            is_minimized,
+            z_index: 0,
+            restore: true,
+            origin: WindowOrigin::Captured,
+            zone_name: None,
+            stage: None,
+            resize_limits: None,
+        }
+    }
+
+    fn live_safari_window(is_minimized: bool) -> LiveWindow {
+        LiveWindow {
+            window_id: 1,
+            pid: 10,
+            app: AppRef::new(Some("com.apple.Safari"), "Safari"),
+            title: Some("A".into()),
+            document_path: None,
+            index_in_app: 0,
+            frame: Rect::new(0.0, 25.0, 700.0, 600.0),
+            space_ids: vec![100],
+            display_uuid: Some("D1".into()),
+            is_minimized,
+            is_full_screen: false,
+        }
+    }
+
+    #[test]
+    fn verify_marks_window_unmatched_when_its_saved_display_is_gone() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let mut profile = WorkspaceProfile::new(Uuid::from_u128(11), "Gone", "D9", 0);
+        // The saved display shares no identity with the live D1 display, so it cannot match.
+        profile.displays = vec![DisplayIdentity {
+            uuid: "D9".into(),
+            name: "Old".into(),
+            vendor_id: 9,
+            model_id: 9,
+            serial: 9,
+            frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            visible_frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            is_main: false,
+            is_built_in: false,
+            scale: 1.0,
+        }];
+        profile.windows.push(saved_safari_window(
+            "D9",
+            Rect::new(0.0, 0.0, 700.0 / 1920.0, 600.0 / 1080.0),
+            false,
+        ));
+        store.save_profile(&profile).expect("save");
+
+        let mgr = WorkspaceManager::new(
+            store,
+            Arc::new(FakePlatform::new(vec![live_safari_window(false)])),
+        );
+        let report = mgr.verify_profile(profile.id).expect("verify");
+
+        assert!(!report.all_matched);
+        let entry = &report.windows[0];
+        assert_eq!(entry.status, WindowCompareStatus::Missing);
+        assert_eq!(entry.live_window_id, None);
+        assert_eq!(
+            entry.detail.as_deref(),
+            Some("Saved display is not connected")
+        );
+    }
+
+    #[test]
+    fn verify_reports_minimized_state_drift_for_matched_window() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let mut profile = WorkspaceProfile::new(Uuid::from_u128(12), "Min", "D1", 0);
+        profile.displays = FakePlatform::new(Vec::new())
+            .live_displays()
+            .expect("displays");
+        // Relative frame maps onto the live frame exactly, so only minimized state differs.
+        profile.windows.push(saved_safari_window(
+            "D1",
+            Rect::new(0.0, 0.0, 700.0 / 1440.0, 600.0 / 875.0),
+            false,
+        ));
+        store.save_profile(&profile).expect("save");
+
+        let mgr = WorkspaceManager::new(
+            store,
+            Arc::new(FakePlatform::new(vec![live_safari_window(true)])),
+        );
+        let report = mgr.verify_profile(profile.id).expect("verify");
+
+        assert!(!report.all_matched);
+        let entry = &report.windows[0];
+        assert_eq!(entry.status, WindowCompareStatus::Moved);
+        assert_eq!(
+            entry.detail.as_deref(),
+            Some("Minimized state differs from profile")
+        );
     }
 }
