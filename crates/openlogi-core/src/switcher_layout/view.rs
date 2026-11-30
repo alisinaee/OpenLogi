@@ -35,7 +35,44 @@ pub struct ClipboardRowData {
     pub total_items: u32,
 }
 
-/// Compact summary of one saved workspace profile carried in [`WorkspaceRowData`].
+/// Compact display geometry carried in [`WorkspaceRowItem::displays`] for
+/// rendering miniature & full visual profile previews in the Overlay.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspacePreviewDisplay {
+    /// Stable display UUID (matching `DisplayIdentity::uuid`).
+    pub uuid: String,
+    /// User-visible monitor name.
+    pub name: String,
+    /// Whether this is the primary display.
+    pub is_main: bool,
+    /// Display height-to-width ratio in thousandths (e.g. `625` for 16:10).
+    pub aspect_milli: u16,
+}
+
+/// Compact window placement carried in [`WorkspaceRowItem::windows`] for
+/// rendering per-profile visual layout previews in the Overlay.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspacePreviewWindow {
+    /// Owning application name (e.g. "Code", "Arc", "Telegram").
+    pub app_name: String,
+    /// Optional bundle ID for icon lookup in `CanvasView::icons`.
+    pub bundle_id: Option<String>,
+    /// 0-based index into [`WorkspaceRowItem::displays`].
+    pub display_index: u8,
+    /// 1-based macOS Desktop number (`0` = Full Screen Space).
+    pub desktop: u8,
+    /// Normalized `0..=1000` origin X inside the display frame.
+    pub x_milli: u16,
+    /// Normalized `0..=1000` origin Y inside the display frame.
+    pub y_milli: u16,
+    /// Normalized `0..=1000` width inside the display frame.
+    pub w_milli: u16,
+    /// Normalized `0..=1000` height inside the display frame.
+    pub h_milli: u16,
+}
+
+/// Compact summary and visual preview of one saved workspace profile carried in
+/// [`WorkspaceRowData`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceRowItem {
     /// Stable profile UUID.
@@ -46,6 +83,12 @@ pub struct WorkspaceRowItem {
     pub window_count: u32,
     /// Whether this profile is currently the last-restored active profile.
     pub is_active: bool,
+    /// Displays captured inside this profile, primary first.
+    #[serde(default)]
+    pub displays: Vec<WorkspacePreviewDisplay>,
+    /// Normalized window geometry for rendering live profile layout previews.
+    #[serde(default)]
+    pub windows: Vec<WorkspacePreviewWindow>,
 }
 
 /// Connected display summary carried in [`CanvasView::displays`] and

@@ -2008,6 +2008,8 @@ fn workspaces_wire_round_trip() {
             name: "Coding".to_owned(),
             window_count: 4,
             is_active: true,
+            displays: Vec::new(),
+            windows: Vec::new(),
         }],
         active_run_label: None,
         displays: Vec::new(),
@@ -2027,5 +2029,10 @@ fn workspaces_wire_round_trip() {
         display_uuid: "main-display".to_owned(),
         full_screen: true,
     });
+    assert_round_trip(&SwitcherWorkspaceAction::UpdateProfile {
+        id: uuid::Uuid::nil(),
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::MaximizeFrontmost);
+    assert_round_trip(&SwitcherWorkspaceAction::FullScreenFrontmost);
     assert!(!wire_bytes(&AgentRequest::ObserveWorkspaces { since: 1 }).is_empty());
 }

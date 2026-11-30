@@ -1209,8 +1209,9 @@ impl Agent for MockAgent {
         _: Context,
         action: openlogi_ipc::SwitcherWorkspaceAction,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        use openlogi_ipc::SwitcherWorkspaceAction;
         match action {
-            openlogi_ipc::SwitcherWorkspaceAction::RunProfile { id } => {
+            SwitcherWorkspaceAction::RunProfile { id } => {
                 let _ = self
                     .workspaces
                     .profile_run(
@@ -1221,24 +1222,73 @@ impl Agent for MockAgent {
                     .await?;
                 Ok(())
             }
-            openlogi_ipc::SwitcherWorkspaceAction::CaptureCurrent => {
+            SwitcherWorkspaceAction::RunProfileOnDisplay { id, display_uuid } => {
+                let _ = self
+                    .workspaces
+                    .profile_run(
+                        id,
+                        openlogi_workspaces_core::restore::RestoreScope {
+                            monitors: vec![display_uuid],
+                            desktops: Vec::new(),
+                            apps: Vec::new(),
+                        },
+                        false,
+                    )
+                    .await?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::CaptureCurrent => {
                 let _ = self
                     .workspaces
                     .profile_capture("Captured Workspace".to_owned(), &[])?;
                 Ok(())
             }
-            openlogi_ipc::SwitcherWorkspaceAction::OpenWorkspaces => Ok(()),
-            openlogi_ipc::SwitcherWorkspaceAction::CaptureActiveApp => {
+            SwitcherWorkspaceAction::OpenWorkspaces => Ok(()),
+            SwitcherWorkspaceAction::CaptureActiveApp => {
                 let _ = self.workspaces.capture_active_app()?;
                 Ok(())
             }
-            openlogi_ipc::SwitcherWorkspaceAction::OpenAppOnDisplay {
+            SwitcherWorkspaceAction::CaptureDisplay { display_uuid } => {
+                let _ = self.workspaces.capture_display(&display_uuid)?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::UpdateProfile { id } => {
+                let _ = self.workspaces.update_profile_from_live(id)?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::DuplicateProfile { id } => {
+                let _ = self.workspaces.duplicate_profile(id)?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::DeleteProfile { id } => self.workspaces.profile_delete(id),
+            SwitcherWorkspaceAction::OpenAppOnDisplay {
                 app_id,
                 display_uuid,
                 full_screen,
             } => self
                 .workspaces
                 .open_app_on_display(&app_id, &display_uuid, full_screen),
+            SwitcherWorkspaceAction::SizeFrontmost { direction } => {
+                let _ = self.workspaces.snap().cycle_frontmost_size(direction)?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::MaximizeFrontmost => self.workspaces.maximize_frontmost(),
+            SwitcherWorkspaceAction::FullScreenFrontmost => {
+                self.workspaces.toggle_fullscreen_frontmost()
+            }
+            SwitcherWorkspaceAction::MoveFrontmostDisplay { direction } => {
+                let _ = self
+                    .workspaces
+                    .snap()
+                    .move_frontmost_to_display(direction)?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::SnapFrontmostToDisplay {
+                display_uuid,
+                full_screen,
+            } => self
+                .workspaces
+                .snap_frontmost_to_display(&display_uuid, full_screen),
         }
     }
 

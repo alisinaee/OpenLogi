@@ -27,6 +27,7 @@ mod platform;
 mod ring;
 mod session;
 mod text;
+pub(crate) mod workspace_overlay_page;
 pub(crate) mod workspace_snap;
 
 use std::cell::RefCell;

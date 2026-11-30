@@ -945,16 +945,28 @@ impl Agent for AgentServer {
         _: Context,
         action: openlogi_ipc::SwitcherWorkspaceAction,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        use openlogi_ipc::SwitcherWorkspaceAction;
         let observable = self.observable.clone();
-        let obs_for_close = observable.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            ObservableSwitcher::new(obs_for_close).close_pinned();
-        })
-        .await;
-        match action {
-            openlogi_ipc::SwitcherWorkspaceAction::RunProfile { id } => {
-                let _ = observable
-                    .workspaces()
+        let stays_open = matches!(
+            action,
+            SwitcherWorkspaceAction::CaptureCurrent
+                | SwitcherWorkspaceAction::CaptureActiveApp
+                | SwitcherWorkspaceAction::CaptureDisplay { .. }
+                | SwitcherWorkspaceAction::UpdateProfile { .. }
+                | SwitcherWorkspaceAction::DuplicateProfile { .. }
+                | SwitcherWorkspaceAction::DeleteProfile { .. }
+        );
+        if !stays_open {
+            let obs_for_close = observable.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                ObservableSwitcher::new(obs_for_close).close_pinned();
+            })
+            .await;
+        }
+        let ws = observable.workspaces().clone();
+        let res = match action {
+            SwitcherWorkspaceAction::RunProfile { id } => {
+                let _ = ws
                     .profile_run(
                         id,
                         openlogi_workspaces_core::restore::RestoreScope::whole(),
@@ -963,8 +975,16 @@ impl Agent for AgentServer {
                     .await?;
                 Ok(())
             }
-            openlogi_ipc::SwitcherWorkspaceAction::CaptureCurrent => {
-                let ws = observable.workspaces().clone();
+            SwitcherWorkspaceAction::RunProfileOnDisplay { id, display_uuid } => {
+                let scope = openlogi_workspaces_core::restore::RestoreScope {
+                    monitors: vec![display_uuid],
+                    desktops: Vec::new(),
+                    apps: Vec::new(),
+                };
+                let _ = ws.profile_run(id, scope, false).await?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::CaptureCurrent => {
                 let _ = tokio::task::spawn_blocking(move || {
                     ws.profile_capture("Captured Workspace".to_owned(), &[])
                 })
@@ -974,13 +994,7 @@ impl Agent for AgentServer {
                 })??;
                 Ok(())
             }
-            openlogi_ipc::SwitcherWorkspaceAction::OpenWorkspaces => {
-                let _ =
-                    opener::open(openlogi_core::brand::DeeplinkCommand::OpenWorkspaces.to_url());
-                Ok(())
-            }
-            openlogi_ipc::SwitcherWorkspaceAction::CaptureActiveApp => {
-                let ws = observable.workspaces().clone();
+            SwitcherWorkspaceAction::CaptureActiveApp => {
                 let _ = tokio::task::spawn_blocking(move || ws.capture_active_app())
                     .await
                     .map_err(|e| {
@@ -988,14 +1002,80 @@ impl Agent for AgentServer {
                     })??;
                 Ok(())
             }
-            openlogi_ipc::SwitcherWorkspaceAction::OpenAppOnDisplay {
+            SwitcherWorkspaceAction::CaptureDisplay { display_uuid } => {
+                let _ = tokio::task::spawn_blocking(move || ws.capture_display(&display_uuid))
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::UpdateProfile { id } => {
+                let _ = tokio::task::spawn_blocking(move || ws.update_profile_from_live(id))
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::DuplicateProfile { id } => {
+                let _ = tokio::task::spawn_blocking(move || ws.duplicate_profile(id))
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::DeleteProfile { id } => {
+                tokio::task::spawn_blocking(move || ws.profile_delete(id))
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::OpenWorkspaces => {
+                let _ =
+                    opener::open(openlogi_core::brand::DeeplinkCommand::OpenWorkspaces.to_url());
+                Ok(())
+            }
+            SwitcherWorkspaceAction::OpenAppOnDisplay {
                 app_id,
                 display_uuid,
                 full_screen,
-            } => {
-                let ws = observable.workspaces().clone();
-                tokio::task::spawn_blocking(move || {
-                    ws.open_app_on_display(&app_id, &display_uuid, full_screen)
+            } => tokio::task::spawn_blocking(move || {
+                ws.open_app_on_display(&app_id, &display_uuid, full_screen)
+            })
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?,
+            SwitcherWorkspaceAction::SizeFrontmost { direction } => {
+                let _ =
+                    tokio::task::spawn_blocking(move || ws.snap().cycle_frontmost_size(direction))
+                        .await
+                        .map_err(|e| {
+                            openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                        })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::MaximizeFrontmost => {
+                tokio::task::spawn_blocking(move || ws.maximize_frontmost())
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::FullScreenFrontmost => {
+                tokio::task::spawn_blocking(move || ws.toggle_fullscreen_frontmost())
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::MoveFrontmostDisplay { direction } => {
+                let _ = tokio::task::spawn_blocking(move || {
+                    ws.snap().move_frontmost_to_display(direction)
                 })
                 .await
                 .map_err(|e| {
@@ -1003,7 +1083,23 @@ impl Agent for AgentServer {
                 })??;
                 Ok(())
             }
+            SwitcherWorkspaceAction::SnapFrontmostToDisplay {
+                display_uuid,
+                full_screen,
+            } => tokio::task::spawn_blocking(move || {
+                ws.snap_frontmost_to_display(&display_uuid, full_screen)
+            })
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?,
+        };
+        if stays_open {
+            let obs_for_refresh = observable.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                ObservableSwitcher::new(obs_for_refresh).refresh_pinned_if_open();
+            })
+            .await;
         }
+        res
     }
 
     async fn workspace_status(

@@ -1085,6 +1085,54 @@ pub enum SwitcherWorkspaceAction {
         /// Whether to enter native full-screen (`AXFullScreen = true`).
         full_screen: bool,
     },
+    /// Restore only the windows of profile `id` that belong to `display_uuid`.
+    RunProfileOnDisplay {
+        /// Saved workspace profile UUID.
+        id: uuid::Uuid,
+        /// Target display UUID.
+        display_uuid: String,
+    },
+    /// Re-capture the live desktop into existing profile `id` (preserving its name/ID).
+    UpdateProfile {
+        /// Saved workspace profile UUID.
+        id: uuid::Uuid,
+    },
+    /// Clone profile `id` into a new saved profile.
+    DuplicateProfile {
+        /// Saved workspace profile UUID.
+        id: uuid::Uuid,
+    },
+    /// Move profile `id` to Trash.
+    DeleteProfile {
+        /// Saved workspace profile UUID.
+        id: uuid::Uuid,
+    },
+    /// Capture only the windows on `display_uuid` into a new profile.
+    CaptureDisplay {
+        /// Target display UUID.
+        display_uuid: String,
+    },
+    /// Cycle the frontmost window's size along an edge (`½ → ⅔ → ⅓`).
+    SizeFrontmost {
+        /// Target sizing edge or center.
+        direction: openlogi_core::workspaces::WindowSizeDirection,
+    },
+    /// Maximize the frontmost window to fill its display's visible area.
+    MaximizeFrontmost,
+    /// Toggle native macOS full-screen mode on the frontmost window.
+    FullScreenFrontmost,
+    /// Move the frontmost window to the next or previous connected display.
+    MoveFrontmostDisplay {
+        /// Display step direction.
+        direction: openlogi_core::workspaces::DisplayDirection,
+    },
+    /// Move the frontmost window directly onto `display_uuid`, optionally full-screen.
+    SnapFrontmostToDisplay {
+        /// Target display UUID.
+        display_uuid: String,
+        /// Whether to enter native full-screen (`AXFullScreen = true`).
+        full_screen: bool,
+    },
 }
 
 /// Why an Actions Ring interaction command was rejected.

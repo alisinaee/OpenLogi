@@ -6271,6 +6271,7 @@ dependencies = [
  "tarpc",
  "tokio",
  "tracing",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

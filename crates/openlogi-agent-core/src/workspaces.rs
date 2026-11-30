@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openlogi_core::switcher_layout::{
-    Freshness, Reading, ReadingRow, SwitcherDisplayItem, WorkspaceRowData, WorkspaceRowItem,
+    Freshness, Reading, ReadingRow, SwitcherDisplayItem, WorkspacePreviewDisplay,
+    WorkspacePreviewWindow, WorkspaceRowData, WorkspaceRowItem,
 };
 use openlogi_ipc::{Generation, OBSERVE_HOLD, WorkspaceObservation};
 use openlogi_workspaces::engine::WorkspaceManager;
@@ -15,7 +16,7 @@ use openlogi_workspaces::snap::SnapRuntime;
 use openlogi_workspaces::store::WorkspaceStore;
 use openlogi_workspaces::virtual_ws::VirtualWorkspaceController;
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
-use openlogi_workspaces_core::model::{AppRef, DisplaySpaces};
+use openlogi_workspaces_core::model::{AppRef, DisplaySpaces, SpacePlacement};
 use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
 use openlogi_workspaces_core::restore::{
     LiveWindow, RestorePlan, RestoreReport, RestoreScope, RunProgress,
@@ -145,11 +146,21 @@ impl WorkspaceRuntime {
             .snapshot
             .profiles
             .into_iter()
-            .map(|p| WorkspaceRowItem {
-                id: p.id,
-                name: p.name,
-                window_count: p.window_count,
-                is_active: last == Some(p.id),
+            .map(|p| {
+                let (displays, windows) = self
+                    .manager
+                    .store()
+                    .load_profile(p.id)
+                    .map(|full| build_profile_preview(&full))
+                    .unwrap_or_default();
+                WorkspaceRowItem {
+                    id: p.id,
+                    name: p.name,
+                    window_count: p.window_count,
+                    is_active: last == Some(p.id),
+                    displays,
+                    windows,
+                }
             })
             .collect();
         let active_run_label = obs
@@ -172,6 +183,117 @@ impl WorkspaceRuntime {
             active_run_label,
             displays,
         }
+    }
+
+    /// Re-capture the live desktop into existing profile `id`, preserving its
+    /// name, icon, restore options, and creation timestamp.
+    pub fn update_profile_from_live(&self, id: Uuid) -> Result<WorkspaceProfile, WorkspaceError> {
+        let existing = self.profile_get(id)?;
+        let mut fresh = self
+            .manager
+            .capture_profile(existing.name.clone(), &[], unix_now_ms())?;
+        // Overwrite the original ID and delete the temporary UUID copy.
+        let temp_id = fresh.id;
+        fresh.id = existing.id;
+        fresh.icon = existing.icon;
+        fresh.created_at_ms = existing.created_at_ms;
+        fresh.options = existing.options;
+        fresh.workflows = existing.workflows;
+        let _ = self.manager.store().delete_profile_to_trash(temp_id);
+        self.profile_save(&fresh)?;
+        Ok(fresh)
+    }
+
+    /// Clone saved profile `id` into a new profile with a fresh UUID.
+    pub fn duplicate_profile(&self, id: Uuid) -> Result<WorkspaceProfile, WorkspaceError> {
+        let mut copy = self.profile_get(id)?;
+        let now = unix_now_ms();
+        copy.id = Uuid::new_v4();
+        copy.name = format!("{} Copy", copy.name);
+        copy.created_at_ms = now;
+        copy.updated_at_ms = now;
+        self.profile_save(&copy)?;
+        Ok(copy)
+    }
+
+    /// Capture only the windows on `display_uuid` into a new saved profile.
+    pub fn capture_display(&self, display_uuid: &str) -> Result<WorkspaceProfile, WorkspaceError> {
+        let displays = self
+            .manager
+            .platform()
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let name = displays
+            .iter()
+            .find(|d| d.uuid.eq_ignore_ascii_case(display_uuid))
+            .map_or_else(|| "Display".to_owned(), |d| format!("Display: {}", d.name));
+        self.profile_capture(name, &[CaptureSelector::Monitor(display_uuid.to_owned())])
+    }
+
+    /// Maximize the frontmost external window to its display's visible frame.
+    pub fn maximize_frontmost(&self) -> Result<(), WorkspaceError> {
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let win = self.frontmost_external_window()?;
+        let target = win
+            .display_uuid
+            .as_deref()
+            .and_then(|u| displays.iter().find(|d| d.uuid.eq_ignore_ascii_case(u)))
+            .or_else(|| displays.iter().find(|d| d.is_main))
+            .or_else(|| displays.first())
+            .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
+        let _ = platform.place_window(win.pid, win.window_id, target.visible_frame, true);
+        let _ = platform.raise_window(win.pid, win.window_id);
+        Ok(())
+    }
+
+    /// Toggle native macOS full-screen mode on the frontmost external window.
+    pub fn toggle_fullscreen_frontmost(&self) -> Result<(), WorkspaceError> {
+        let platform = self.manager.platform();
+        let win = self.frontmost_external_window()?;
+        let _ = platform.set_full_screen(win.pid, win.window_id, !win.is_full_screen);
+        Ok(())
+    }
+
+    /// Move the frontmost external window directly onto `display_uuid`, optionally full-screen.
+    pub fn snap_frontmost_to_display(
+        &self,
+        display_uuid: &str,
+        full_screen: bool,
+    ) -> Result<(), WorkspaceError> {
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let target = displays
+            .iter()
+            .find(|d| d.uuid.eq_ignore_ascii_case(display_uuid))
+            .or_else(|| displays.iter().find(|d| d.is_main))
+            .or_else(|| displays.first())
+            .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
+        let win = self.frontmost_external_window()?;
+        let _ = platform.place_window(win.pid, win.window_id, target.visible_frame, true);
+        let _ = platform.raise_window(win.pid, win.window_id);
+        if full_screen {
+            let _ = platform.set_full_screen(win.pid, win.window_id, true);
+        }
+        Ok(())
+    }
+
+    fn frontmost_external_window(&self) -> Result<LiveWindow, WorkspaceError> {
+        let windows = self.windows_list()?;
+        windows
+            .into_iter()
+            .find(|w| {
+                !w.app
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|b| b.starts_with("org.openlogi."))
+                    && !w.app.name.eq_ignore_ascii_case("OpenLogi")
+            })
+            .ok_or_else(|| WorkspaceError::NotFound("no active application window found".into()))
     }
 
     /// Launch or focus `app_id`, move its frontmost window onto `display_uuid`,
@@ -520,4 +642,85 @@ fn unix_now_ms() -> i64 {
 fn default_legacy_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/WindowsManager"))
+}
+
+fn build_profile_preview(
+    profile: &WorkspaceProfile,
+) -> (Vec<WorkspacePreviewDisplay>, Vec<WorkspacePreviewWindow>) {
+    let mut sorted_displays = profile.displays.clone();
+    sorted_displays.sort_by_key(|d| !d.is_main);
+    let preview_displays: Vec<WorkspacePreviewDisplay> = sorted_displays
+        .iter()
+        .map(|d| {
+            let ratio = if d.frame.width > 1.0 && d.frame.height > 1.0 {
+                ((d.frame.height / d.frame.width) * 1000.0).clamp(400.0, 1000.0)
+            } else {
+                625.0
+            };
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "clamped positive ratio fits in u16"
+            )]
+            let aspect_milli = ratio.round() as u16;
+            WorkspacePreviewDisplay {
+                uuid: d.uuid.clone(),
+                name: d.name.clone(),
+                is_main: d.is_main,
+                aspect_milli,
+            }
+        })
+        .collect();
+
+    let mut preview_windows = Vec::with_capacity(profile.windows.len());
+    for w in &profile.windows {
+        let disp_idx = sorted_displays
+            .iter()
+            .position(|d| d.uuid.eq_ignore_ascii_case(&w.display_uuid))
+            .unwrap_or(0);
+        let disp_frame = sorted_displays
+            .get(disp_idx)
+            .map(|d| d.frame)
+            .filter(|r| r.width > 1.0 && r.height > 1.0);
+        let (rx, ry, rw, rh) = if let Some(df) = disp_frame {
+            (
+                ((w.frame.x - df.x) / df.width).clamp(0.0, 0.95),
+                ((w.frame.y - df.y) / df.height).clamp(0.0, 0.95),
+                (w.frame.width / df.width).clamp(0.08, 1.0),
+                (w.frame.height / df.height).clamp(0.08, 1.0),
+            )
+        } else {
+            (
+                w.relative_frame.x.clamp(0.0, 0.95),
+                w.relative_frame.y.clamp(0.0, 0.95),
+                w.relative_frame.width.clamp(0.08, 1.0),
+                w.relative_frame.height.clamp(0.08, 1.0),
+            )
+        };
+        let to_milli = |v: f64| -> u16 {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "normalized 0..=1 fraction scaled to 0..=1000 fits in u16"
+            )]
+            let m = (v.clamp(0.0, 1.0) * 1000.0).round() as u16;
+            m
+        };
+        let desktop = match w.placement {
+            SpacePlacement::Desktop { number } => u8::try_from(number).unwrap_or(1),
+            SpacePlacement::FullScreen { .. } => 0,
+            SpacePlacement::AllDesktops | SpacePlacement::Unknown => 1,
+        };
+        preview_windows.push(WorkspacePreviewWindow {
+            app_name: w.app.name.clone(),
+            bundle_id: w.app.bundle_id.clone(),
+            display_index: u8::try_from(disp_idx).unwrap_or(0),
+            desktop,
+            x_milli: to_milli(rx),
+            y_milli: to_milli(ry),
+            w_milli: to_milli(rw),
+            h_milli: to_milli(rh),
+        });
+    }
+    (preview_displays, preview_windows)
 }

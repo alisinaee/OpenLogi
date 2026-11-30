@@ -106,6 +106,24 @@ pub(crate) struct Panel {
     clipboard_labels: CachedLabels,
     /// Right-click display placement menu for an app tile, when open.
     app_menu: Option<AppContextMenu>,
+    /// Selected workspace profile inspected in the Overlay's Workspaces page.
+    pub(crate) ws_selected_profile: Option<uuid::Uuid>,
+    /// Active Space filter (`0` = FS, `1..` = Desktop N, `255` = All) per `(profile, display)`.
+    pub(crate) ws_space_filter: BTreeMap<(uuid::Uuid, u8), u8>,
+}
+
+impl Panel {
+    pub(crate) const fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    pub(crate) const fn view(&self) -> &CanvasView {
+        &self.view
+    }
+
+    pub(crate) fn commands(&self) -> UnboundedSender<OverlayCommand> {
+        self.commands.clone()
+    }
 }
 
 impl Render for Panel {
@@ -606,192 +624,14 @@ impl Panel {
         targets
     }
 
-    /// Interactive Workspaces page layer inside `row.body`: quick capture
-    /// actions, clickable profile cards, and live display summary.
+    /// Interactive 2-column Workspaces Command Center rendered inside `row.body`.
     fn workspace_targets(
         &self,
         row: &openlogi_core::switcher_layout::ViewRow,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use openlogi_ipc::SwitcherWorkspaceAction;
-        let scale = self.scale;
-        let at = |v: u32| px(logical_px(v) * scale);
-        let ws = row.workspaces.clone().unwrap_or_default();
-        let solid = hsla(palette.card.h, palette.card.s, palette.card.l, 0.96);
-
-        let action_btn = |id: (&'static str, usize),
-                          label: &'static str,
-                          action: SwitcherWorkspaceAction,
-                          commands: UnboundedSender<OverlayCommand>| {
-            div()
-                .id(id)
-                .px(px(10.0 * scale))
-                .py(px(5.0 * scale))
-                .rounded(px(7.0 * scale))
-                .bg(palette.tile)
-                .border_1()
-                .border_color(palette.tile_border)
-                .cursor_pointer()
-                .hover(|el| el.bg(palette.tile_selected))
-                .text_size(px(11.0 * scale))
-                .text_color(palette.text)
-                .child(label)
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = commands.send(OverlayCommand::SwitcherWorkspace(action.clone()));
-                })
-        };
-
-        let mut header = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0 * scale))
-            .child(action_btn(
-                ("ws-ov-act", 0),
-                "Capture All Displays",
-                SwitcherWorkspaceAction::CaptureCurrent,
-                self.commands.clone(),
-            ))
-            .child(action_btn(
-                ("ws-ov-act", 1),
-                "Capture Active App",
-                SwitcherWorkspaceAction::CaptureActiveApp,
-                self.commands.clone(),
-            ))
-            .child(action_btn(
-                ("ws-ov-act", 2),
-                "Open Studio",
-                SwitcherWorkspaceAction::OpenWorkspaces,
-                self.commands.clone(),
-            ));
-
-        if let Some(run_label) = ws.active_run_label {
-            header = header.child(
-                div()
-                    .px(px(8.0 * scale))
-                    .py(px(4.0 * scale))
-                    .rounded(px(6.0 * scale))
-                    .bg(palette.accent)
-                    .text_size(px(10.0 * scale))
-                    .text_color(palette.text)
-                    .child(format!("Running: {run_label}")),
-            );
-        }
-
-        let mut grid = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(8.0 * scale))
-            .w_full();
-        if ws.profiles.is_empty() {
-            grid = grid.child(
-                div()
-                    .text_size(px(12.0 * scale))
-                    .text_color(palette.text.opacity(0.65))
-                    .child("No workspace profiles yet. Click Capture All Displays or Capture Active App."),
-            );
-        } else {
-            for (idx, prof) in ws.profiles.iter().enumerate() {
-                let id = prof.id;
-                let commands = self.commands.clone();
-                let bg = if prof.is_active {
-                    palette.accent
-                } else {
-                    palette.tile
-                };
-                grid = grid.child(
-                    div()
-                        .id(("ws-ov-prof", idx))
-                        .min_w(px(140.0 * scale))
-                        .px(px(12.0 * scale))
-                        .py(px(9.0 * scale))
-                        .rounded(px(9.0 * scale))
-                        .bg(bg)
-                        .border_1()
-                        .border_color(palette.tile_border)
-                        .cursor_pointer()
-                        .hover(|el| el.bg(palette.tile_selected))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0 * scale))
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            cx.stop_propagation();
-                            let _ = commands.send(OverlayCommand::SwitcherWorkspace(
-                                SwitcherWorkspaceAction::RunProfile { id },
-                            ));
-                        })
-                        .child(
-                            div()
-                                .text_size(px(12.0 * scale))
-                                .text_color(palette.text)
-                                .child(prof.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.0 * scale))
-                                .text_color(palette.text.opacity(0.68))
-                                .child(if prof.is_active {
-                                    format!("{} windows • Active", prof.window_count)
-                                } else {
-                                    format!("{} windows • Click to restore", prof.window_count)
-                                }),
-                        ),
-                );
-            }
-        }
-
-        let displays_text = if self.view.displays.is_empty() {
-            "Displays: detecting…".to_owned()
-        } else {
-            let names: Vec<String> = self
-                .view
-                .displays
-                .iter()
-                .map(|d| {
-                    if d.is_main {
-                        format!("{} (Main)", d.name)
-                    } else {
-                        d.name.clone()
-                    }
-                })
-                .collect();
-            format!("{} Display(s): {}", names.len(), names.join(" • "))
-        };
-
-        let _ = cx;
-        div()
-            .id(("ws-ov-section", u32::from(row.id)))
-            .absolute()
-            .left(at(row.body.x))
-            .top(at(row.body.y))
-            .w(at(row.body.w))
-            .h(at(row.body.h))
-            .p(px(10.0 * scale))
-            .rounded(px(10.0 * scale))
-            .bg(solid)
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap(px(10.0 * scale))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0 * scale))
-                    .child(header)
-                    .child(grid),
-            )
-            .child(
-                div()
-                    .text_size(px(10.0 * scale))
-                    .text_color(palette.text.opacity(0.62))
-                    .child(displays_text),
-            )
-            .into_any_element()
+        crate::workspace_overlay_page::render_workspaces_page(self, row, palette, cx)
     }
 
     /// Floating right-click context menu for an app tile: lets the user open or
@@ -1362,6 +1202,8 @@ pub(crate) fn present(
                 clip_scroll: BTreeMap::new(),
                 clipboard_labels: CachedLabels::current(),
                 app_menu: None,
+                ws_selected_profile: None,
+                ws_space_filter: BTreeMap::new(),
             })
         })
     });
@@ -1487,6 +1329,8 @@ mod tests {
             clip_scroll: BTreeMap::new(),
             clipboard_labels: CachedLabels::current(),
             app_menu: None,
+            ws_selected_profile: None,
+            ws_space_filter: BTreeMap::new(),
         }
     }
 

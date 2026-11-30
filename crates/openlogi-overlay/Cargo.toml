@@ -18,6 +18,7 @@ path = "src/main.rs"
 openlogi-core = { path = "../openlogi-core", features = ["logging", "worker"] }
 openlogi-hook = { path = "../openlogi-hook" }
 openlogi-ipc = { path = "../openlogi-ipc" }
+uuid = { workspace = true }
 openlogi-ui = { path = "../openlogi-ui" }
 openlogi-workspaces-core = { workspace = true }
 anyhow = { workspace = true }
