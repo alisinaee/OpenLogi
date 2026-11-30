@@ -96,8 +96,10 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::SwitchVirtualWorkspace(_)
         | Action::MoveWindowToVirtualWorkspace(_) => "action-icons/layers.svg",
         Action::AppSwitcher => "action-icons/arrow-left-right.svg",
-        Action::PreviousDesktop => "action-icons/square-arrow-left.svg",
-        Action::NextDesktop => "action-icons/square-arrow-right.svg",
+        Action::PreviousDesktop | Action::PrevVirtualWorkspace => {
+            "action-icons/square-arrow-left.svg"
+        }
+        Action::NextDesktop | Action::NextVirtualWorkspace => "action-icons/square-arrow-right.svg",
         Action::ShowDesktop | Action::MoveWindowToDisplay(_) => "action-icons/monitor.svg",
         Action::LaunchpadShow | Action::OpenApplication(_) => "action-icons/grid-3x3.svg",
         Action::LockScreen => "action-icons/lock.svg",
@@ -123,8 +125,6 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::TapKeyHoldingModifiers(_)
         | Action::TypeText(_) => "action-icons/keyboard.svg",
         Action::RunAppleScript(_) | Action::RunShellCommand(_) => "action-icons/terminal.svg",
-        Action::NextVirtualWorkspace => "action-icons/next-desktop.svg",
-        Action::PrevVirtualWorkspace => "action-icons/previous-desktop.svg",
         Action::SnapWindowToZone { .. } | Action::CycleWindowSize(_) => "action-icons/grid.svg",
     }
 }
