@@ -739,6 +739,11 @@ fn app_title_bar(cx: &App) -> impl IntoElement {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let display = window.display(cx).map(|display| display.id());
+        let registry = cx.default_global::<crate::windows::WindowRegistry>();
+        if registry.main_display != display {
+            registry.main_display = display;
+        }
         let content = self.render_content(window, cx);
         // Root owns overlay state but the application must mount its layers.
         // Keep them present across connecting, permission, and error screens too.

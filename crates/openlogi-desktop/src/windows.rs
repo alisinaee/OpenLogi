@@ -27,12 +27,13 @@ mod tests;
 
 use crate::ui::theme::Typography as _;
 use gpui::{
-    App, AppContext as _, Bounds, Context, Decorations, Global, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Size, Styled as _, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, px,
+    App, AppContext as _, Bounds, Context, Decorations, DisplayId, Global, IntoElement,
+    ParentElement as _, Pixels, PlatformDisplay, Point, Render, SharedString, Size, Styled as _,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, px,
 };
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use openlogi_core::brand::APP_ID;
+use std::rc::Rc;
 use tracing::warn;
 
 /// Logical room kept around a window's client area for the native frame, so
@@ -63,8 +64,11 @@ const FRAME_ALLOWANCE: Size<Pixels> = Size {
 /// the user cannot reach.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WindowFit {
+    /// Relative to `display`'s origin, the frame GPUI places a window in.
     bounds: Bounds<Pixels>,
     min_size: Size<Pixels>,
+    /// `None` opens on the primary display.
+    display: Option<DisplayId>,
 }
 
 impl WindowFit {
@@ -72,11 +76,53 @@ impl WindowFit {
     /// the primary display — where gpui opens a window that names no display.
     /// With no display reported, the window keeps its authored geometry.
     pub fn on_primary_display(preferred: Size<Pixels>, min_size: Size<Pixels>, cx: &App) -> Self {
-        match cx.primary_display() {
-            Some(display) => Self::within(display.visible_bounds(), preferred, min_size),
+        Self::on_display(cx.primary_display(), preferred, min_size)
+    }
+
+    /// Fit into the display the user is working on: the active window's, else
+    /// the main window's (the active window is out of GPUI's storage while it
+    /// dispatches the click that opens this one), else the primary display.
+    pub fn on_active_display(
+        preferred: Size<Pixels>,
+        min_size: Size<Pixels>,
+        cx: &mut App,
+    ) -> Self {
+        let display = cx
+            .active_window()
+            .and_then(|handle| handle.update(cx, |_, window, cx| window.display(cx)).ok())
+            .flatten()
+            .or_else(|| {
+                cx.try_global::<WindowRegistry>()
+                    .and_then(|reg| reg.main_display)
+                    .and_then(|id| cx.find_display(id))
+            })
+            .or_else(|| cx.primary_display());
+        Self::on_display(display, preferred, min_size)
+    }
+
+    fn on_display(
+        display: Option<Rc<dyn PlatformDisplay>>,
+        preferred: Size<Pixels>,
+        min_size: Size<Pixels>,
+    ) -> Self {
+        match display {
+            Some(display) => {
+                // Display bounds are global; a window's are relative to its display.
+                let origin = display.bounds().origin;
+                let visible = display.visible_bounds();
+                let work_area = Bounds::new(
+                    Point::new(visible.origin.x - origin.x, visible.origin.y - origin.y),
+                    visible.size,
+                );
+                Self {
+                    display: Some(display.id()),
+                    ..Self::within(work_area, preferred, min_size)
+                }
+            }
             None => Self {
                 bounds: Bounds::new(Point::default(), preferred),
                 min_size,
+                display: None,
             },
         }
     }
@@ -92,6 +138,7 @@ impl WindowFit {
         Self {
             bounds: Bounds::centered_at(work_area.center(), size),
             min_size: min_size.min(&size),
+            display: None,
         }
     }
 }
@@ -101,6 +148,7 @@ impl From<WindowFit> for WindowOptions {
         Self {
             window_bounds: Some(WindowBounds::Windowed(fit.bounds)),
             window_min_size: Some(fit.min_size),
+            display_id: fit.display,
             ..Self::default()
         }
     }
@@ -115,6 +163,10 @@ pub struct WindowRegistry {
     /// background (mouse hook + watchers).
     pub main: Option<WindowHandle<Root>>,
     pub main_view: Option<gpui::Entity<crate::app::AppView>>,
+    /// The display the main window last rendered on. Auxiliary windows open
+    /// there when the window that asked for them is busy dispatching the click
+    /// and its own display cannot be read.
+    pub main_display: Option<DisplayId>,
     pub settings: Option<WindowHandle<Root>>,
     pub add_device: Option<WindowHandle<Root>>,
     pub flow: Option<WindowHandle<Root>>,
@@ -255,7 +307,18 @@ pub fn open_or_focus_with_min<V: AuxWindow + 'static>(
         return;
     }
 
-    let fit = WindowFit::on_primary_display(preferred, min_size, cx);
+    open_aux_window(slot, &title, preferred, min_size, build_view, cx);
+}
+
+fn open_aux_window<V: AuxWindow + 'static>(
+    slot: impl Fn(&mut WindowRegistry) -> &mut Option<WindowHandle<Root>>,
+    title: &SharedString,
+    preferred: Size<Pixels>,
+    min_size: Size<Pixels>,
+    build_view: impl FnOnce(&mut gpui::Window, &mut Context<V>) -> V + 'static,
+    cx: &mut App,
+) {
+    let fit = WindowFit::on_active_display(preferred, min_size, cx);
     let options = WindowOptions {
         // Same identity as the main window (see `main_window`): a Wayland
         // app_id that doesn't match the desktop file's `StartupWMClass` leaves
@@ -280,7 +343,7 @@ pub fn open_or_focus_with_min<V: AuxWindow + 'static>(
         Ok(handle) => {
             let _ = handle.update(cx, |_, window, _| {
                 window.activate_window();
-                window.set_window_title(&title);
+                window.set_window_title(title);
             });
             *slot(cx.default_global::<WindowRegistry>()) = Some(handle);
         }
