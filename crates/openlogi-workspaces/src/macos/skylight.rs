@@ -141,6 +141,9 @@ pub fn read_display_spaces() -> Result<Vec<DisplaySpaces>, PlatformError> {
     let arr: CFRetained<CFArray<CFType>> =
         unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(ptr)) };
 
+    // Names come from the same source as `live_displays`; an unreadable display list
+    // leaves every name `None` rather than failing the Space read.
+    let displays = super::displays::live_displays().unwrap_or_default();
     let mut out = Vec::new();
     for item in arr {
         let Ok(dict) = item.downcast::<CFDictionary>() else {
@@ -180,9 +183,11 @@ pub fn read_display_spaces() -> Result<Vec<DisplaySpaces>, PlatformError> {
                 });
             }
         }
+        let display_name =
+            super::displays::display_name_for_identifier(&displays, &display_identifier);
         out.push(DisplaySpaces {
             display_identifier,
-            display_name: None,
+            display_name,
             current_space_id,
             spaces,
         });

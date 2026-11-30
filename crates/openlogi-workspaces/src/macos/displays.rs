@@ -64,7 +64,7 @@ pub fn live_displays() -> Result<Vec<DisplayIdentity>, PlatformError> {
         .map_err(|code| PlatformError::Failed(format!("CGGetActiveDisplayList failed ({code})")))?;
 
     let mut out = Vec::with_capacity(ids.len());
-    for (idx, display_id) in ids.into_iter().enumerate() {
+    for display_id in ids {
         let cg = CGDisplay::new(display_id);
         let bounds = cg.bounds();
         let frame = Rect::new(
@@ -93,7 +93,7 @@ pub fn live_displays() -> Result<Vec<DisplayIdentity>, PlatformError> {
                 let lw = f64::from(u32::try_from(m.width()).unwrap_or(1));
                 (pw / lw).clamp(1.0, 3.0)
             });
-        let name = hardware_display_name(display_id, is_built_in, is_main, idx);
+        let name = hardware_display_name(display_id, is_built_in, is_main, &uuid);
 
         out.push(DisplayIdentity {
             uuid,
@@ -111,7 +111,7 @@ pub fn live_displays() -> Result<Vec<DisplayIdentity>, PlatformError> {
     Ok(out)
 }
 
-fn hardware_display_name(display_id: u32, is_built_in: bool, is_main: bool, idx: usize) -> String {
+fn hardware_display_name(display_id: u32, is_built_in: bool, is_main: bool, uuid: &str) -> String {
     if is_built_in {
         return "Built-in Retina Display".to_owned();
     }
@@ -120,11 +120,38 @@ fn hardware_display_name(display_id: u32, is_built_in: bool, is_main: bool, idx:
     {
         return name;
     }
+    fallback_display_name(is_main, uuid)
+}
+
+/// Last-resort display name when no product name is available. Keyed on the display's
+/// UUID rather than its position in the enumeration, so it does not change when another
+/// display is plugged in or the OS reorders the list.
+#[must_use]
+pub fn fallback_display_name(is_main: bool, uuid: &str) -> String {
     if is_main {
-        "Primary Display".to_owned()
-    } else {
-        format!("Display {}", idx + 1)
+        return "Primary Display".to_owned();
     }
+    let prefix: String = uuid.chars().take(8).collect();
+    format!("Display {prefix}")
+}
+
+/// Name for a SkyLight display identifier. SkyLight reports the main display as `"Main"`
+/// and every other display by its UUID string.
+#[must_use]
+pub fn display_name_for_identifier(
+    displays: &[DisplayIdentity],
+    identifier: &str,
+) -> Option<String> {
+    displays
+        .iter()
+        .find(|d| {
+            if identifier == "Main" {
+                d.is_main
+            } else {
+                d.uuid.eq_ignore_ascii_case(identifier)
+            }
+        })
+        .map(|d| d.name.clone())
 }
 
 fn core_display_product_name(display_id: u32) -> Option<String> {
@@ -208,5 +235,46 @@ mod tests {
         assert!((r.y - 940.0).abs() < 0.01);
         assert!((r.width - 800.0).abs() < 0.01);
         assert!((r.height - 400.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn fallback_name_is_keyed_on_uuid_not_index() {
+        let uuid = "1A2B3C4D-0000-1111-2222-333344445555";
+        assert_eq!(fallback_display_name(false, uuid), "Display 1A2B3C4D");
+        // Same display, same name, regardless of where it sits in the enumeration.
+        assert_eq!(
+            fallback_display_name(false, uuid),
+            fallback_display_name(false, uuid)
+        );
+        assert_eq!(fallback_display_name(true, uuid), "Primary Display");
+    }
+
+    #[test]
+    fn identifier_lookup_maps_main_and_uuid_case_insensitively() {
+        let mk = |uuid: &str, name: &str, is_main: bool| DisplayIdentity {
+            uuid: uuid.to_owned(),
+            name: name.to_owned(),
+            vendor_id: 0,
+            model_id: 0,
+            serial: 0,
+            frame: Rect::new(0.0, 0.0, 1.0, 1.0),
+            visible_frame: Rect::new(0.0, 0.0, 1.0, 1.0),
+            is_main,
+            is_built_in: false,
+            scale: 1.0,
+        };
+        let displays = [
+            mk("AAAA-1", "Main Panel", true),
+            mk("BBBB-2", "Side Monitor", false),
+        ];
+        assert_eq!(
+            display_name_for_identifier(&displays, "Main").as_deref(),
+            Some("Main Panel")
+        );
+        assert_eq!(
+            display_name_for_identifier(&displays, "bbbb-2").as_deref(),
+            Some("Side Monitor")
+        );
+        assert_eq!(display_name_for_identifier(&displays, "CCCC-3"), None);
     }
 }

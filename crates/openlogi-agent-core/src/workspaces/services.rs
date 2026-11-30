@@ -7,7 +7,8 @@
 //!   ([`MonitorChangeDebounce`]); the controller is given `delay_seconds = 0` so it
 //!   applies only the mapping and cooldown rules.
 //! - Pins: each live window is offered to [`PinWatcherController`], which moves it
-//!   itself when a rule matches. Trigger wake and unlock are persisted but not wired yet.
+//!   itself when a rule matches. Wake is detected as a wall-clock gap between ticks
+//!   ([`WakeDetector`]); unlock is persisted but not wired yet.
 
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -141,12 +142,42 @@ fn now_ms() -> i64 {
     .unwrap_or(i64::MAX)
 }
 
+/// A wall-clock gap longer than this between two ticks counts as a wake from sleep.
+/// Ticks are [`TICK`] apart, so anything this long means the process was suspended.
+const WAKE_GAP: Duration = Duration::from_secs(30);
+
+/// Detects wake from sleep as a wall-clock gap between consecutive ticks.
+///
+/// Wall-clock time is used on purpose: the monotonic clock does not advance while macOS
+/// sleeps, so a suspended loop would look like a normal tick to it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct WakeDetector {
+    last_tick: Option<SystemTime>,
+}
+
+impl WakeDetector {
+    /// Record a tick at `now`. Returns `true` only for a tick that follows a gap longer
+    /// than [`WAKE_GAP`]. A clock that moved backwards is not a wake; the new reading
+    /// becomes the reference for the next tick.
+    fn observe(&mut self, now: SystemTime) -> bool {
+        let previous = self.last_tick.replace(now);
+        let Some(previous) = previous else {
+            return false;
+        };
+        match now.duration_since(previous) {
+            Ok(gap) => gap > WAKE_GAP,
+            Err(_) => false,
+        }
+    }
+}
+
 /// Everything one tick needs: the platform, the three controllers, and their transition state.
 struct ServicesState {
     platform: Arc<dyn WorkspacePlatform>,
     space_guard: SpaceGuardLoop,
     auto_profile: AutoProfileController,
     debounce: MonitorChangeDebounce,
+    wake: WakeDetector,
     pins: PinWatcherController,
     applied_pins: Vec<PinRule>,
 }
@@ -157,6 +188,7 @@ impl ServicesState {
             space_guard: SpaceGuardLoop::new(Arc::clone(&platform)),
             auto_profile: AutoProfileController::new(AutoProfileConfig::default()),
             debounce: MonitorChangeDebounce::default(),
+            wake: WakeDetector::default(),
             pins: PinWatcherController::new(Arc::clone(&platform), Vec::new()),
             applied_pins: Vec::new(),
             platform,
@@ -196,6 +228,9 @@ impl ServicesState {
     }
 
     fn auto_profile_tick(&mut self, settings: &AutoProfileConfig) -> Option<Uuid> {
+        // Observe the wake gap on every tick, even while disabled, so the gap is always
+        // measured from the previous tick and not from the last time Auto Profile was on.
+        let woke = self.wake.observe(SystemTime::now());
         // Keep the debounce tracking the live key even while disabled, so enabling
         // Auto Profile does not fire for a change that happened earlier.
         let displays = self.platform.live_displays().ok()?;
@@ -204,12 +239,18 @@ impl ServicesState {
             .debounce
             .observe(&key, stable_ticks_for(settings.delay_seconds));
         self.auto_profile.set_config(auto_profile_config(settings));
-        if !(settings.enabled && settings.on_monitor_change) {
+        if !settings.enabled {
             return None;
         }
-        changed?;
-        self.auto_profile
-            .evaluate(AutoProfileTrigger::MonitorChange, &displays, now_ms())
+        // A monitor-set change wins over a wake in the same tick: it is the stronger signal.
+        let trigger = if changed.is_some() && settings.on_monitor_change {
+            AutoProfileTrigger::MonitorChange
+        } else if woke && settings.on_wake {
+            AutoProfileTrigger::Wake
+        } else {
+            return None;
+        };
+        self.auto_profile.evaluate(trigger, &displays, now_ms())
     }
 }
 
@@ -217,7 +258,15 @@ impl ServicesState {
 struct SpaceGuardLoop {
     controller: SpaceGuardController,
     tracker: GuardTracker,
+    /// The auto-fix warning is logged once per process, not once per drift change.
+    auto_fix_warned: bool,
 }
+
+/// Logged once when auto-fix is enabled. macOS has no public API to reorder Desktops, and
+/// the SkyLight calls that move windows between Spaces do not reorder Desktops, so drift
+/// is reported only.
+const AUTO_FIX_UNAVAILABLE: &str = "space guard auto-fix is unavailable: macOS has no public API \
+    to reorder Desktops, so drift is reported only. Reorder the Desktops in Mission Control.";
 
 /// What one Space Guard tick should do, decided without touching the platform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,6 +337,7 @@ impl SpaceGuardLoop {
         Self {
             controller: SpaceGuardController::new(platform),
             tracker: GuardTracker::default(),
+            auto_fix_warned: false,
         }
     }
 
@@ -328,8 +378,9 @@ impl SpaceGuardLoop {
             return;
         }
         tracing::warn!(?drifts, "space order drifted from the baseline");
-        if auto_fix {
-            tracing::warn!("space guard auto-fix not implemented; drift left in place");
+        if auto_fix && !self.auto_fix_warned {
+            self.auto_fix_warned = true;
+            tracing::warn!("{AUTO_FIX_UNAVAILABLE}");
         }
     }
 }
@@ -428,5 +479,38 @@ mod tests {
         assert_eq!(stable_ticks_for(2), 1);
         assert_eq!(stable_ticks_for(3), 2);
         assert_eq!(stable_ticks_for(10), 5);
+    }
+
+    fn at(secs: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn normal_ticks_are_not_a_wake() {
+        let mut w = WakeDetector::default();
+        assert!(!w.observe(at(1_000)), "first tick only sets the reference");
+        assert!(!w.observe(at(1_002)));
+        assert!(!w.observe(at(1_004)));
+        // Exactly at the threshold is still a normal tick.
+        assert!(!w.observe(at(1_004 + 30)));
+    }
+
+    #[test]
+    fn long_gap_fires_once() {
+        let mut w = WakeDetector::default();
+        assert!(!w.observe(at(1_000)));
+        assert!(w.observe(at(1_000 + 3_600)), "an hour asleep is a wake");
+        assert!(
+            !w.observe(at(1_000 + 3_602)),
+            "the following tick is normal again"
+        );
+    }
+
+    #[test]
+    fn clock_going_backwards_is_ignored() {
+        let mut w = WakeDetector::default();
+        assert!(!w.observe(at(5_000)));
+        assert!(!w.observe(at(4_000)), "a backwards step is not a wake");
+        assert!(!w.observe(at(4_002)), "measured from the new reference");
     }
 }
