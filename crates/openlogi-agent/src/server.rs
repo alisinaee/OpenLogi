@@ -135,6 +135,7 @@ impl AgentServer {
                 let show_in_menu_bar = config.app_settings.show_in_menu_bar;
                 let language = config.app_settings.language.clone();
                 let clipboard = config.app_settings.clipboard.clone();
+                let workspaces = config.app_settings.workspaces.clone();
                 match saved {
                     None => self.orchestrator.lock().await.reload_config(config),
                     Some(saved) => self
@@ -145,6 +146,7 @@ impl AgentServer {
                 }
                 self.dispatcher.cancel_all_buttons();
                 self.apply_clipboard(clipboard);
+                self.reconcile_workspace_hotkeys(Some(&workspaces));
                 // The GUI's launch-at-login toggle reaches us through this
                 // reload, so re-reconcile the autostart from the new config.
                 crate::autostart::reconcile(launch_at_login);
@@ -181,6 +183,20 @@ impl AgentServer {
     fn apply_clipboard(&self, settings: ClipboardSettings) {
         if self.demand.is_closed() {
             crate::clipboard::apply(&self.observable, settings);
+        }
+    }
+
+    /// Reconcile workspace and profile global hotkeys, once the agent is armed.
+    fn reconcile_workspace_hotkeys(
+        &self,
+        settings: Option<&openlogi_core::workspaces::WorkspaceSettings>,
+    ) {
+        if !self.demand.is_closed() {
+            return;
+        }
+        match settings {
+            Some(ws) => crate::workspaces_hotkeys::reconcile_all(&self.observable, ws),
+            None => crate::workspaces_hotkeys::reconcile_saved(&self.observable),
         }
     }
 }
@@ -1193,9 +1209,13 @@ impl Agent for AgentServer {
         profile: Box<openlogi_workspaces_core::profile::WorkspaceProfile>,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_save(&profile))
+        let res = tokio::task::spawn_blocking(move || ws.profile_save(&profile))
             .await
-            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?;
+        if res.is_ok() {
+            self.reconcile_workspace_hotkeys(None);
+        }
+        res
     }
 
     async fn workspace_profile_delete(
@@ -1204,9 +1224,13 @@ impl Agent for AgentServer {
         id: uuid::Uuid,
     ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_delete(id))
+        let res = tokio::task::spawn_blocking(move || ws.profile_delete(id))
             .await
-            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?;
+        if res.is_ok() {
+            self.reconcile_workspace_hotkeys(None);
+        }
+        res
     }
 
     async fn workspace_profile_restore_deleted(
@@ -1218,9 +1242,16 @@ impl Agent for AgentServer {
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_restore_deleted(id).map(Box::new))
-            .await
-            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+        let res =
+            tokio::task::spawn_blocking(move || ws.profile_restore_deleted(id).map(Box::new))
+                .await
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })?;
+        if res.is_ok() {
+            self.reconcile_workspace_hotkeys(None);
+        }
+        res
     }
 
     async fn workspace_profile_capture(
@@ -1308,9 +1339,13 @@ impl Agent for AgentServer {
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.profile_import(&json).map(Box::new))
+        let res = tokio::task::spawn_blocking(move || ws.profile_import(&json).map(Box::new))
             .await
-            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?;
+        if res.is_ok() {
+            self.reconcile_workspace_hotkeys(None);
+        }
+        res
     }
 
     async fn workspace_import_legacy(
@@ -1319,9 +1354,13 @@ impl Agent for AgentServer {
         dir: Option<std::path::PathBuf>,
     ) -> Result<u32, openlogi_workspaces_core::wire::WorkspaceError> {
         let ws = self.observable.workspaces().clone();
-        tokio::task::spawn_blocking(move || ws.import_legacy(dir))
+        let res = tokio::task::spawn_blocking(move || ws.import_legacy(dir))
             .await
-            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?;
+        if res.is_ok() {
+            self.reconcile_workspace_hotkeys(None);
+        }
+        res
     }
 }
 

@@ -273,8 +273,12 @@ fn add_workspace_items(menu: &objc2_app_kit::NSMenu, mtm: MainThreadMarker, targ
         } else {
             for (idx, prof) in ws.profiles.iter().enumerate() {
                 let disp_count = prof.display_count.max(1);
+                let shortcut_suffix = prof
+                    .hotkey
+                    .as_ref()
+                    .map_or_else(String::new, |combo| format!("   {}", combo.compact_macos_label()));
                 let title = format!(
-                    "Run {}  ({}w · {}m)",
+                    "Run {}  ({}w · {}m){shortcut_suffix}",
                     prof.name, prof.window_count, disp_count
                 );
                 let tag = isize::try_from(idx).unwrap_or(isize::MAX);

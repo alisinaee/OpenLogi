@@ -48,6 +48,7 @@ mod tray;
 #[cfg(target_os = "windows")]
 mod tray_windows;
 mod virtual_keyboard;
+mod workspaces_hotkeys;
 
 use openlogi_core::config::Config;
 use tracing::{info, warn};

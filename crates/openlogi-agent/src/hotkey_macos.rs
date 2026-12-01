@@ -58,13 +58,6 @@ const CONTROL: u32 = 1 << 12;
 
 /// Logical owner of one registered global hotkey slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Workspace and WorkspaceProfile variants are wired in M1/M2"
-    )
-)]
 pub(crate) enum HotkeyTarget {
     /// Open or toggle the clipboard history panel.
     ClipboardToggle,
@@ -75,6 +68,33 @@ pub(crate) enum HotkeyTarget {
 }
 
 impl HotkeyTarget {
+    pub(crate) const fn from_workspace_target(
+        target: openlogi_workspaces_core::wire::WorkspaceHotkeyTarget,
+    ) -> Self {
+        match target {
+            openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Slot(slot) => {
+                Self::Workspace(slot)
+            }
+            openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Profile(id) => {
+                Self::WorkspaceProfile(id)
+            }
+        }
+    }
+
+    pub(crate) const fn to_workspace_target(
+        self,
+    ) -> Option<openlogi_workspaces_core::wire::WorkspaceHotkeyTarget> {
+        match self {
+            Self::ClipboardToggle => None,
+            Self::Workspace(slot) => {
+                Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Slot(slot))
+            }
+            Self::WorkspaceProfile(id) => {
+                Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Profile(id))
+            }
+        }
+    }
+
     const fn is_workspace(self) -> bool {
         matches!(self, Self::Workspace(_) | Self::WorkspaceProfile(_))
     }
@@ -219,7 +239,6 @@ pub(crate) fn set(observable: Arc<ObservableState>, combo: Option<KeyCombo>) {
 
 /// Live-reconcile every workspace & profile global hotkey on the main queue
 /// without disturbing the Clipboard hotkey slot.
-#[expect(dead_code, reason = "wired by workspace manager in M1/M2")]
 pub(crate) fn sync_workspace_hotkeys(
     entries: BTreeMap<HotkeyTarget, KeyCombo>,
     on_fire: WorkspaceCallback,

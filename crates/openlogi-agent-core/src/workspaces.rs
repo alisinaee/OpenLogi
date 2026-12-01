@@ -23,7 +23,8 @@ use openlogi_workspaces_core::restore::{
     LiveWindow, RestorePlan, RestoreReport, RestoreScope, RunProgress,
 };
 use openlogi_workspaces_core::wire::{
-    CaptureSelector, WorkspaceCompareReport, WorkspaceError, WorkspaceSnapshot,
+    CaptureSelector, WorkspaceCompareReport, WorkspaceError, WorkspaceHotkeyError,
+    WorkspaceSnapshot,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -41,6 +42,7 @@ pub struct WorkspaceRuntime {
     generation: AtomicU64,
     data_revision: AtomicU64,
     last_restored: Mutex<Option<Uuid>>,
+    hotkey_errors: Mutex<Vec<WorkspaceHotkeyError>>,
     services: Mutex<Option<services::Services>>,
 }
 
@@ -63,7 +65,7 @@ impl WorkspaceRuntime {
             );
         }
         let manager = Arc::new(WorkspaceManager::new(store, platform.clone()));
-        let initial_snapshot = compose_snapshot(&manager, 1, None, None);
+        let initial_snapshot = compose_snapshot(&manager, 1, None, None, &[]);
         let (tx, _) = watch::channel(WorkspaceObservation {
             generation: 1,
             snapshot: Box::new(initial_snapshot),
@@ -77,6 +79,7 @@ impl WorkspaceRuntime {
             generation: AtomicU64::new(1),
             data_revision: AtomicU64::new(1),
             last_restored: Mutex::new(None),
+            hotkey_errors: Mutex::new(Vec::new()),
             services: Mutex::new(None),
         }
     }
@@ -115,12 +118,38 @@ impl WorkspaceRuntime {
             .last_restored
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let errors = self
+            .hotkey_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         compose_snapshot(
             &self.manager,
             self.data_revision.load(Ordering::Acquire),
             None,
             last,
+            &errors,
         )
+    }
+
+    /// Replace the active workspace hotkey registration errors and notify
+    /// observers when the list changed.
+    pub fn set_hotkey_errors(&self, errors: Vec<WorkspaceHotkeyError>) {
+        let changed = {
+            let mut guard = self
+                .hotkey_errors
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if *guard == errors {
+                false
+            } else {
+                *guard = errors;
+                true
+            }
+        };
+        if changed {
+            self.publish(None, false);
+        }
     }
 
     /// Publish a fresh snapshot to all long-polling observers.
@@ -134,7 +163,12 @@ impl WorkspaceRuntime {
             .last_restored
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let snap = compose_snapshot(&self.manager, data_rev, active_run, last);
+        let errors = self
+            .hotkey_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let snap = compose_snapshot(&self.manager, data_rev, active_run, last, &errors);
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.tx.send(WorkspaceObservation {
             generation,
@@ -630,6 +664,7 @@ fn compose_snapshot(
     data_revision: u64,
     active_run: Option<RunProgress>,
     last_restored_profile: Option<Uuid>,
+    hotkey_errors: &[WorkspaceHotkeyError],
 ) -> WorkspaceSnapshot {
     let platform = manager.platform();
     let profiles = manager.store().list_profile_summaries().unwrap_or_default();
@@ -643,6 +678,7 @@ fn compose_snapshot(
         last_restored_profile,
         active_virtual_workspace: None,
         live_displays,
+        hotkey_errors: hotkey_errors.to_vec(),
     }
 }
 

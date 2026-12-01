@@ -253,6 +253,8 @@ pub use succession::Identity;
 ///      `AutoProfileConfig` / `PinRule`) appended last in the settings struct.
 ///      `Agent::observe_snap_overlay` and [`SnapOverlayObservation`] appended
 ///      last — the Snap-on-Drag HUD, long-polled like `observe_workspaces`.
+///      `WorkspaceSnapshot::hotkey_errors` (`WorkspaceHotkeyTarget`,
+///      `WorkspaceHotkeyError`) appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the

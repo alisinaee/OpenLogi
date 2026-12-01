@@ -267,6 +267,26 @@ impl KeyCombo {
     pub fn rendered_key(&self) -> String {
         self.key.label()
     }
+
+    /// Compact macOS glyph label such as `⌃⌥1` or `⌘⇧V`.
+    #[must_use]
+    pub fn compact_macos_label(&self) -> String {
+        let mut out = String::new();
+        if self.has_control() {
+            out.push('⌃');
+        }
+        if self.has_option() {
+            out.push('⌥');
+        }
+        if self.has_shift() {
+            out.push('⇧');
+        }
+        if self.has_command() || self.has_super() {
+            out.push('⌘');
+        }
+        out.push_str(&self.rendered_key());
+        out
+    }
 }
 
 /// Why a user-entered keyboard shortcut could not be parsed.

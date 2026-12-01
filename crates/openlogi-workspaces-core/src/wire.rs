@@ -1,6 +1,8 @@
 //! Positional-bincode-safe wire DTOs shared across `openlogi-ipc`,
 //! `openlogi-agent`, `openlogi-desktop`, `openlogi-overlay`, and `openlogi-cli`.
 
+use openlogi_core::binding::KeyCombo;
+use openlogi_core::workspaces::WorkspaceHotkeySlot;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -39,6 +41,26 @@ pub struct SkyLightHealth {
     pub fallbacks: Vec<String>,
 }
 
+/// Target of a workspace global hotkey registration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum WorkspaceHotkeyTarget {
+    /// Global workspace or window-management slot.
+    Slot(WorkspaceHotkeySlot),
+    /// Saved workspace profile UUID.
+    Profile(Uuid),
+}
+
+/// One global hotkey that failed to register or conflicted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceHotkeyError {
+    /// Which slot or profile failed.
+    pub target: WorkspaceHotkeyTarget,
+    /// The shortcut combination that failed.
+    pub combo: KeyCombo,
+    /// Human-readable reason.
+    pub message: String,
+}
+
 /// Live state of the Workspace subsystem published through `observe_workspaces`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
@@ -58,6 +80,8 @@ pub struct WorkspaceSnapshot {
     pub active_virtual_workspace: Option<u32>,
     /// Connected displays in global top-left coordinates.
     pub live_displays: Vec<DisplayIdentity>,
+    /// Global hotkey registration or conflict errors.
+    pub hotkey_errors: Vec<WorkspaceHotkeyError>,
 }
 
 /// Selector union used by selective workspace capture.
