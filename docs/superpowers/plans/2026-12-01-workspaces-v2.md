@@ -22,8 +22,10 @@
   `testing-openlogi-ui`, `verifying-openlogi-changes`, `ast-grep`.
 - Inner loop = the focused test of the step (`cargo test -p <crate> <filter>`, `cargo check -p
   <crate>`). Clippy once per changed crate when the phase is stable. The broad gate only in Phase 11.
-- Work in a worktree branch `feat/workspaces-v2`. One conventional commit per phase step group
-  (messages are given). Never push unless the user asks.
+- Work on a branch `feat/workspaces-v2` in this checkout, not in a separate worktree: the user runs
+  exactly one dev app (`target/dev/OpenLogi.app` here), and a worktree build would make a second
+  copy. One conventional commit per phase step group (messages are given). Never push unless the
+  user asks.
 
 ## 1. Requirements (the user's asks)
 
@@ -439,7 +441,8 @@ pub fn plan_shortcut(def: &LaunchShortcut, live: &LiveContext) -> ShortcutPlan; 
 
 ## 7. Phase 0 — Baseline and research (no product change)
 
-- [ ] Create the worktree branch `feat/workspaces-v2` from `master`.
+- [ ] Run `git status`; if the tree is not clean, stop and ask. Otherwise create the branch
+  `feat/workspaces-v2` from `master` in this checkout (`git switch -c feat/workspaces-v2 master`).
 - [ ] Re-check every fact in section 2 (`grep` / `sed -n`); write differences in section 18.
 - [ ] Re-run the protocol command from 2.2 and confirm "join v45" (D4). **STOP IF** it now reports a
   release at 45 reachable from `origin/master`: then the first wire change bumps to 46 once.
