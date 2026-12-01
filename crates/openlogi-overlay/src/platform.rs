@@ -132,6 +132,20 @@ pub fn configure_application() {
     }
 }
 
+/// Whether macOS Reduce Motion accessibility display setting is active.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub(crate) fn reduce_motion_enabled() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// Reduce Motion query fallback on platforms without AppKit.
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub(crate) const fn reduce_motion_enabled() -> bool {
+    false
+}
+
 /// Make the transparent ring panel borderless, remove its native shadow, and
 /// keep a click on it from making it the key window.
 ///

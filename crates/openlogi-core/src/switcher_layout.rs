@@ -14,6 +14,7 @@ use crate::switcher_rows::{SwitcherRow, SwitcherRowRules};
 
 mod appearance;
 mod edit;
+mod page_scroll;
 mod templates;
 mod view;
 mod widget;
@@ -26,6 +27,12 @@ mod tests;
 pub use appearance::{
     Accent, AppStatus, Appearance, AppearanceError, Corners, DEFAULT_OPACITY, Density, MAX_OPACITY,
     MIN_OPACITY, Material, Rgb, StatusColors, StatusStyle, Theme, TileStyle, TileTint,
+};
+pub use page_scroll::{
+    DEFAULT_PAGE_SCROLL_THRESHOLD_PX, IDLE_SPRING_BACK_MS, MAX_EDGE_BOUNCE_PX,
+    MAX_PAGE_SCROLL_THRESHOLD_PX, MIN_PAGE_SCROLL_THRESHOLD_PX, MOMENTUM_ABSORB_MS, PageAnimation,
+    PageScrollSettings, PageScrollState, PageScrollStep, ScrollInput, ScrollPhase, ScrollUnit,
+    WHEEL_LINE_PX,
 };
 pub use templates::Template;
 pub use view::{
@@ -583,6 +590,9 @@ pub struct SwitcherLayout {
         skip_serializing_if = "is_default_window_scale"
     )]
     pub window_scale: u8,
+    /// Scroll-to-page threshold, direction, and Spaces-like transition settings.
+    #[serde(default)]
+    pub page_scroll: PageScrollSettings,
 }
 
 /// How a full-screen card is scaled on the screen.
@@ -1070,6 +1080,7 @@ impl SwitcherLayout {
         self.custom_width = first.custom_width;
         self.custom_height = first.custom_height;
         self.window_scale = first.window_scale;
+        self.page_scroll = first.page_scroll;
     }
 
     /// The layout's rectangles, rows stacked top-down.
@@ -1306,6 +1317,7 @@ impl SwitcherLayout {
             custom_width: None,
             custom_height: None,
             window_scale: DEFAULT_WINDOW_SCALE,
+            page_scroll: PageScrollSettings::default(),
         }
     }
 

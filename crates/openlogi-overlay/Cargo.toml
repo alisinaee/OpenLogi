@@ -48,7 +48,7 @@ core-graphics = { workspace = true }
 objc2 = { workspace = true }
 # NSScreen: the notice sits above the Dock, so it needs each screen's visible frame.
 # NSPanel: a click must not make the ring the key window.
-objc2-app-kit = { workspace = true, features = ["NSApplication", "NSResponder", "NSView", "NSWindow", "NSPanel", "NSEvent", "NSScreen", "NSUserInterfaceItemIdentification", "block2"] }
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSResponder", "NSView", "NSWindow", "NSPanel", "NSEvent", "NSScreen", "NSUserInterfaceItemIdentification", "NSWorkspace", "block2"] }
 # NSRect/NSString for the glass view's frame and appearance.
 objc2-foundation = { workspace = true }
 # NSEvent global-monitor handlers are ObjC blocks (click-away dismissal).

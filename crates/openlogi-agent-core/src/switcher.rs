@@ -181,6 +181,7 @@ impl SwitcherPort for NoSwitcherOverlay {
             clipboard_page: None,
             workspaces_page: None,
             displays: Vec::new(),
+            page_scroll: openlogi_core::switcher_layout::PageScrollSettings::default(),
         }
     }
 
@@ -1477,5 +1478,40 @@ mod tests {
         .await;
         let observed = observable.notices().observe(0).await;
         assert_eq!(observed.notices.len(), 1);
+    }
+
+    #[test]
+    fn page_switch_view_build_latency_under_budget() {
+        let state = observable();
+        state.set_switcher_inputs(SwitcherInputs {
+            pages: vec![SwitcherPage {
+                name: "Work".to_owned(),
+                layout: SwitcherLayout::default_layout(),
+            }],
+            ..SwitcherInputs::default()
+        });
+        let port = ObservableSwitcher::new(Arc::clone(&state));
+        // Warm once, then measure 20 page flips alternating pages 0 and 1.
+        let _ = port.snapshot_page(0);
+        let mut samples_us = Vec::with_capacity(20);
+        for i in 0..20_u8 {
+            let page = i % 2;
+            let t0 = std::time::Instant::now();
+            let view = port.snapshot_page(page);
+            let us = t0.elapsed().as_micros();
+            assert_eq!(view.page, page);
+            samples_us.push(us);
+        }
+        samples_us.sort_unstable();
+        let p95_us = samples_us[18];
+        eprintln!(
+            "page_switch_view_build p95 = {}.{:03} ms ({p95_us} us)",
+            p95_us / 1000,
+            p95_us % 1000
+        );
+        assert!(
+            p95_us < 32_000,
+            "page_switch view build p95 ({p95_us} us) exceeded 32 ms budget"
+        );
     }
 }

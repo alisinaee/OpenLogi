@@ -224,6 +224,7 @@ fn layout(
         custom_width: None,
         custom_height: None,
         window_scale: super::DEFAULT_WINDOW_SCALE,
+        page_scroll: super::PageScrollSettings::default(),
     }
 }
 

@@ -398,6 +398,9 @@ pub struct CanvasView {
     /// menu ("Open / Full Screen on <Display>").
     #[serde(default)]
     pub displays: Vec<SwitcherDisplayItem>,
+    /// Scroll-to-page threshold and transition settings.
+    #[serde(default)]
+    pub page_scroll: super::PageScrollSettings,
 }
 
 const fn default_view_window_scale() -> u8 {
@@ -810,6 +813,7 @@ impl SwitcherLayout {
             clipboard_page: None,
             workspaces_page: None,
             displays: sources.workspaces.displays.clone(),
+            page_scroll: self.page_scroll,
         }
     }
 

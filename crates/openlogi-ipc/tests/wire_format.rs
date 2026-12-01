@@ -567,12 +567,13 @@ fn switcher_canvas() {
                         clipboard_page: None,
                         workspaces_page: None,
                         displays: Vec::new(),
+                        page_scroll: openlogi_core::switcher_layout::PageScrollSettings::default(),
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b006400000000",
+        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b0064000000017801010000",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),

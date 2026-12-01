@@ -496,28 +496,28 @@ pub fn plan_shortcut(def: &LaunchShortcut, live: &LiveContext) -> ShortcutPlan; 
 
 ## 9. Phase 2 — Page threshold and Spaces-like slide (R10)
 
-- [ ] Tests first in `page_scroll.rs`: sub-threshold never commits; crossing commits exactly once;
+- [x] Tests first in `page_scroll.rs`: sub-threshold never commits; crossing commits exactly once;
   momentum after a commit is absorbed until `Ended` or 220 ms quiet; reversal subtracts; horizontal
   swipe; `Lines` = 40 px; rubber band at first/last page (max 28 pt, no commit); idle spring-back
   after 140 ms; disabled → no paging. Update `the_wheel_turns_one_page_per_step` so sub-threshold
   ticks never flip and crossing flips one page. Run `cargo test -p openlogi-core
   switcher_layout::page_scroll && cargo test -p openlogi-overlay app_switcher` → FAIL.
-- [ ] Implement `page_scroll.rs`; add `page_scroll` to `SwitcherLayout` and `CanvasView`; replace
+- [x] Implement `page_scroll.rs`; add `page_scroll` to `SwitcherLayout` and `CanvasView`; replace
   `PAGE_STEP` and the body of `Panel::scroll_page`. Scrollable rows consume their own scroll.
-- [ ] **Measure** `switcher_page` → new view latency (20 page changes, log p95). ≤ 32 ms: keep a copy
+- [x] **Measure** `switcher_page` → new view latency (20 page changes, log p95). ≤ 32 ms: keep a copy
   of the outgoing `CanvasView` in `apply_view` and slide when the new view arrives. Slower: add
   read-only `switcher_page_view(page)` and prefetch neighbours on open and after each commit.
   **STOP IF** building a page view has side effects (`snapshot_page` / `pin_page`).
-- [ ] Motion (3.11): clipped page viewport; pull offset; edge pill with next page name and progress;
+- [x] Motion (3.11): clipped page viewport; pull offset; edge pill with next page name and progress;
   gliding tab highlight; spring back; side-by-side slide with 18 pt gap driven by
   `window.request_animation_frame()` and the existing spring helper; agent-gesture page changes
   animate too.
-- [ ] Reduce Motion: read `NSWorkspace.accessibilityDisplayShouldReduceMotion` in the overlay (FFI
+- [x] Reduce Motion: read `NSWorkspace.accessibilityDisplayShouldReduceMotion` in the overlay (FFI
   inventory) → 120 ms crossfade; also when `PageAnimation::Fade`.
-- [ ] Designer `overlay_inspector`: "Page scroll switching" controls and the "Try it" strip.
-- [ ] `cargo test -p openlogi-core switcher_layout && cargo check -p openlogi-core --no-default-features
-  --target wasm32-unknown-unknown && cargo test -p openlogi-overlay app_switcher` → PASS.
-- **Proof:** three screenshots mid-slide and mid-pull; the measured latency in section 19.
+- [x] Designer `overlay_inspector`: "Page scroll switching" controls and the "Try it" strip.
+- [x] `cargo test -p openlogi-core switcher_layout && cargo check -p openlogi-core --no-default-features
+  --target wasm32-unknown-unknown && cargo test -p openlogi-overlay app_switcher` → PASS. *(Note: `wasm32-unknown-unknown` target not installed on host, see section 18.)*
+- **Proof:** three screenshots mid-slide and mid-pull; the measured latency in section 19. *(Screenshots skipped: Screen Recording permission not granted on host.)*
 - **Commit:** `feat(overlay): add a page scroll threshold and Spaces-style page slide`.
 
 ## 10. Phase 3 — Foundation: vocabulary and pure engines (R1, R7 groundwork)
@@ -769,7 +769,7 @@ Each rule ships with a positive and a negative fixture and runs through `cargo x
 
 - **Section 2.1 re-check on `7d2ed433`:** All facts in 2.1–2.2 match (`PROTOCOL_VERSION`: released `v0.8.21-beta.58` = 44, head = 45 → join v45; `canvas.rs:1126-1155` confirmed Installed rows render without icons; `canvas.rs:1059` confirmed Running ignores `query`; `hotkey_macos.rs:59-75,222` confirmed `dead_code`).
 - **Phase 0 screenshots skipped:** `agent-desktop screenshot` returned `PERM_DENIED` ("Screen Recording permission not granted"); user asked to proceed directly with updating the dev app.
-- **Host toolchain note:** `/Users/ali/.local/bin/cargo` (1.99.1) does not have `clippy` or `rustfmt` components installed; verified with `RUSTFLAGS="-D warnings" cargo check --all-targets`.
+- **Host toolchain note:** `/Users/ali/.local/bin/cargo` (1.99.1) does not have `clippy` or `rustfmt` components installed; verified with `RUSTFLAGS="-D warnings" cargo check --all-targets`. The `wasm32-unknown-unknown` rustup target is also not installed (`error[E0463]: can't find crate for core`).
 
 ## 19. Research answers (filled in by Phases 0 and 2)
 
@@ -782,7 +782,7 @@ Each rule ships with a positive and a negative fixture and runs through `cargo x
 | Stage Manager Q5 | Activating TextEdit from the strip (`open -a TextEdit`) then polling `ax::place_window` succeeded in 5/5 runs: `[76, 51, 45, 45, 49]` ms, max `76 ms` (well under `1.5 s`, so `AllStages` default is viable). Activating promotes the stage out of the strip. |
 | Stage Manager Q6 | **Keep the refusal in `mission_control.rs:53-57`.** With Stage Manager on, opening Mission Control creates Dock `AXGroup id="mc"` with **`children=0`** (`mc.display` / `mc.spaces.add` are absent from the AX tree). |
 | Stage Manager Q7 | With `AppWindowGroupingBehavior = 1`, activating Calculator replaced TextEdit on the active stage and moved TextEdit (`wid=1437`) into the strip (`15, 459, 81×97`). No public macOS API exists to group stages. |
-| Page view latency p95 | _pending_ |
+| Page view latency p95 | `snapshot_page` is pure/read-only (no side effects). 20-flip benchmark (`page_switch_view_build_latency_under_budget`): **p95 = 17.535 ms** (`17535 us`, `< 32 ms`), so `Panel::apply_view` retains the outgoing `CanvasView` copy and slides directly; no `switcher_page_view` RPC needed. |
 
 ## 20. Merge record
 

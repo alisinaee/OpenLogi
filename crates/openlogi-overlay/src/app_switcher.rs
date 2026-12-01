@@ -16,27 +16,27 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, BoxShadow,
     Context, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels,
     Render, ScrollDelta, ScrollWheelEvent, SharedString, Size, SpringAnimation, SpringConfig,
-    StatefulInteractiveElement as _, Styled, Window, WindowBackgroundAppearance, WindowHandle, div,
-    hsla, point, prelude::FluentBuilder as _, px, svg, white,
+    StatefulInteractiveElement as _, Styled, TouchPhase, Window, WindowBackgroundAppearance,
+    WindowHandle, div, hsla, point, prelude::FluentBuilder as _, px, svg, white,
 };
 use openlogi_core::switcher_layout::{
     CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CanvasView, ClipboardSectionMode,
-    FullScale, Material, Presentation, RowKind, ViewEntry, ViewRow, Widget, fit, fit_fill,
-    logical_px,
+    FullScale, Material, PageAnimation, PageScrollState, Presentation, RowKind, ScrollInput,
+    ScrollPhase, ScrollUnit, ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind, SwitcherClipboardAction};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
 use openlogi_ui::switcher_card::{
-    ClipboardLabels, Selected, TileFrame, canvas_card_with_clipboard, card_radius, clip_viewport,
-    clipboard_scroll, clipboard_section_layout, tile_radius_scaled, widget_own_title,
-    widget_title_key,
+    ClipboardLabels, Selected, TileFrame, canvas_card_rows, canvas_card_shell, card_radius,
+    clip_viewport, clipboard_scroll, clipboard_section_layout, tile_radius_scaled,
+    widget_own_title, widget_title_key,
 };
 use openlogi_ui::switcher_palette::Palette;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::ipc::OverlayCommand;
 use crate::platform::NoticePlacement;
@@ -48,9 +48,16 @@ const OPEN_FADE: Duration = Duration::from_millis(140);
 /// Snappy spring driving the 3D z-index lift when hovering a tile.
 const TILE_HOVER_SPRING: SpringConfig = SpringConfig::new(420.0, 30.0, 1.0);
 
-/// The least time between two page steps from the wheel, so one flick of the
-/// wheel turns one page.
-const PAGE_STEP: Duration = Duration::from_millis(120);
+/// Gap in logical points between outgoing and incoming pages during Spaces-style slide.
+const SLIDE_GAP_PT: f32 = 18.0;
+/// Maximum pre-threshold pull excursion in logical points.
+const MAX_PULL_PX: f32 = 48.0;
+/// Duration of the Spaces-style slide transition.
+const SLIDE_DURATION: Duration = Duration::from_millis(300);
+/// Duration of the crossfade transition (and Reduce Motion fallback).
+const FADE_DURATION: Duration = Duration::from_millis(120);
+/// Duration of the edge rubber-band spring-back after release/idle.
+const BOUNCE_SPRING_BACK: Duration = Duration::from_millis(180);
 
 /// The most of the usable area a zoomed card may fill.
 const MAX_ZOOM_FILL: f32 = 1.0;
@@ -98,8 +105,28 @@ pub(crate) struct Panel {
     hovered_tab: Option<u8>,
     /// Whether the pointer is hovering the top-right Close button.
     hovered_close: bool,
-    /// When the last wheel page step was sent; see [`PAGE_STEP`].
-    page_step_at: Option<Instant>,
+    /// Monotonic origin used to compute millisecond timestamps for [`PageScrollState`].
+    epoch: Instant,
+    /// Scroll-to-page threshold and momentum state machine.
+    page_scroll: PageScrollState,
+    /// Normalized pre-threshold pull offset (`-1.0..=1.0`).
+    pull_frac: f32,
+    /// Active boundary rubber-band offset in logical points.
+    edge_bounce_px: f32,
+    /// Spring-back start offset when a rubber-band or pull releases below threshold.
+    bounce_start_px: f32,
+    /// When the spring-back started.
+    bounce_released_at: Option<Instant>,
+    /// Outgoing page snapshot kept during a slide or crossfade transition.
+    outgoing_view: Option<CanvasView>,
+    /// Direction of the active transition (`1` = next page, `-1` = previous page).
+    slide_dir: i8,
+    /// Horizontal offset in pixels where the slide started from (continuing a pull).
+    slide_from_offset_px: f32,
+    /// When the current slide/fade transition started.
+    slide_started: Option<Instant>,
+    /// Timestamp when the last `SwitcherPage` command was sent (to measure IPC turnaround).
+    pending_page_cmd_at: Option<Instant>,
     /// How far each Clipboard section is scrolled, by row id, in logical px.
     clip_scroll: BTreeMap<u16, f32>,
     /// The clipboard labels, rebuilt when the active locale changes.
@@ -114,6 +141,41 @@ pub(crate) struct Panel {
 }
 
 impl Panel {
+    fn new_panel(
+        view: CanvasView,
+        scale: f32,
+        frame: Size<Pixels>,
+        commands: UnboundedSender<OverlayCommand>,
+    ) -> Self {
+        let page_scroll = PageScrollState::new(view.page_scroll);
+        Self {
+            view,
+            scale,
+            frame,
+            commands,
+            hovered: None,
+            settling: None,
+            hovered_tab: None,
+            hovered_close: false,
+            epoch: Instant::now(),
+            page_scroll,
+            pull_frac: 0.0,
+            edge_bounce_px: 0.0,
+            bounce_start_px: 0.0,
+            bounce_released_at: None,
+            outgoing_view: None,
+            slide_dir: 1,
+            slide_from_offset_px: 0.0,
+            slide_started: None,
+            pending_page_cmd_at: None,
+            clip_scroll: BTreeMap::new(),
+            clipboard_labels: CachedLabels::current(),
+            app_menu: None,
+            ws_selected_profile: None,
+            ws_space_filter: BTreeMap::new(),
+        }
+    }
+
     pub(crate) const fn scale(&self) -> f32 {
         self.scale
     }
@@ -128,8 +190,21 @@ impl Panel {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "composes stationary card tabs, clipped page-slide viewport, pull pill, and click layers"
+    )]
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clipboard_labels.refresh();
+        if let Some(reset) = self.page_scroll.tick_idle(self.now_ms()) {
+            let prev_offset = self.pull_frac * MAX_PULL_PX + self.edge_bounce_px;
+            self.pull_frac = reset.visual_offset_frac;
+            self.edge_bounce_px = reset.edge_bounce_px;
+            if prev_offset.abs() > 0.5 {
+                self.bounce_start_px = prev_offset;
+                self.bounce_released_at = Some(Instant::now());
+            }
+        }
         let size = window_size(&self.view, self.scale);
         let palette = Palette::of(&self.view.appearance);
         let mut layers: Vec<AnyElement> = Vec::new();
@@ -143,7 +218,62 @@ impl Render for Panel {
         let full = self.frame != size;
         let commands = self.commands.clone();
         let interactive = self.view.interactive;
-        let wheel = cx.listener(|this, event: &ScrollWheelEvent, _, _| this.scroll_page(event));
+        let wheel = cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            this.scroll_page(event);
+            cx.notify();
+        });
+        let effective_anim = match self.view.page_scroll.animation {
+            PageAnimation::Slide if crate::platform::reduce_motion_enabled() => PageAnimation::Fade,
+            other => other,
+        };
+        let mut slide_progress: Option<f32> = None;
+        if self.outgoing_view.is_some()
+            && let Some(started) = self.slide_started
+        {
+            let duration = match effective_anim {
+                PageAnimation::Slide => SLIDE_DURATION,
+                PageAnimation::Fade => FADE_DURATION,
+                PageAnimation::None => Duration::ZERO,
+            };
+            let raw = if duration.is_zero() {
+                1.0
+            } else {
+                (started.elapsed().as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+            };
+            if raw < 1.0 {
+                window.request_animation_frame();
+                slide_progress = Some(1.0 - (1.0 - raw).powi(3));
+            } else {
+                self.outgoing_view = None;
+                self.slide_started = None;
+            }
+        }
+        let mut bounce_offset = self.edge_bounce_px;
+        if let Some(released_at) = self.bounce_released_at {
+            let u = (released_at.elapsed().as_secs_f32() / BOUNCE_SPRING_BACK.as_secs_f32())
+                .clamp(0.0, 1.0);
+            if u < 1.0 {
+                window.request_animation_frame();
+                let eased = 1.0 - (1.0 - u).powi(3);
+                bounce_offset += self.bounce_start_px * (1.0 - eased);
+            } else {
+                self.bounce_released_at = None;
+                self.bounce_start_px = 0.0;
+            }
+        }
+        if self.pull_frac.abs() > 0.001 || self.edge_bounce_px.abs() > 0.1 {
+            window.request_animation_frame();
+        }
+        let tab_delta_tabs = if let Some(eased) = slide_progress {
+            if effective_anim == PageAnimation::Slide {
+                -f32::from(self.slide_dir) * (1.0 - eased)
+            } else {
+                0.0
+            }
+        } else {
+            -self.pull_frac
+        };
+
         let view = self.effective_view();
         let clipboard_page = view.clipboard_page;
         let workspaces_page = view.workspaces_page;
@@ -168,6 +298,151 @@ impl Render for Panel {
         } else {
             BACKDROP_DARK
         };
+        let page_title_fn = move |index: usize, name: &str| {
+            page_title(index, name, clipboard_page, workspaces_page)
+        };
+        let clip_top = view
+            .tabs
+            .first()
+            .map_or(0.0, |tab| (logical_px(tab.y + tab.h) + 6.0) * scale);
+        let viewport_h = (f32::from(size.height) - clip_top).max(0.0);
+        let card_w = f32::from(size.width);
+
+        let mut viewport = div()
+            .absolute()
+            .left_0()
+            .top(px(clip_top))
+            .w(size.width)
+            .h(px(viewport_h))
+            .overflow_hidden();
+
+        let render_rows_for = |target_view: &CanvasView| {
+            canvas_card_rows(
+                target_view,
+                scale,
+                &row_title,
+                &widget_title,
+                &widget_note,
+                &tile_z_tier,
+                &wrap_tile,
+                &self.clipboard_labels.labels,
+            )
+        };
+
+        if let (Some(outgoing), Some(eased)) = (self.outgoing_view.as_ref(), slide_progress) {
+            match effective_anim {
+                PageAnimation::Slide => {
+                    let stride = card_w + SLIDE_GAP_PT * scale;
+                    let dir = f32::from(self.slide_dir);
+                    let out_x = self.slide_from_offset_px + (-dir * stride - self.slide_from_offset_px) * eased;
+                    let in_x = out_x + dir * stride;
+                    viewport = viewport
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(out_x))
+                                .top(px(-clip_top))
+                                .w(size.width)
+                                .h(size.height)
+                                .children(render_rows_for(outgoing)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(in_x))
+                                .top(px(-clip_top))
+                                .w(size.width)
+                                .h(size.height)
+                                .children(render_rows_for(view.as_ref())),
+                        );
+                }
+                PageAnimation::Fade => {
+                    viewport = viewport
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(-clip_top))
+                                .w(size.width)
+                                .h(size.height)
+                                .opacity(1.0 - eased)
+                                .children(render_rows_for(outgoing)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(-clip_top))
+                                .w(size.width)
+                                .h(size.height)
+                                .opacity(eased)
+                                .children(render_rows_for(view.as_ref())),
+                        );
+                }
+                PageAnimation::None => {
+                    viewport = viewport.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top(px(-clip_top))
+                            .w(size.width)
+                            .h(size.height)
+                            .children(render_rows_for(view.as_ref())),
+                    );
+                }
+            }
+        } else {
+            let offset_x = self.pull_frac * MAX_PULL_PX * scale + bounce_offset * scale;
+            viewport = viewport.child(
+                div()
+                    .absolute()
+                    .left(px(offset_x))
+                    .top(px(-clip_top))
+                    .w(size.width)
+                    .h(size.height)
+                    .children(render_rows_for(view.as_ref())),
+            );
+        }
+
+        if self.pull_frac.abs() > 0.05 && view.tabs.len() >= 2 {
+            let target_idx = if self.pull_frac < 0.0 {
+                usize::from(view.page) + 1
+            } else {
+                usize::from(view.page).saturating_sub(1)
+            };
+            if target_idx < view.tabs.len() {
+                let target_name = view.pages.get(target_idx).map_or("", String::as_str);
+                let label = page_title(target_idx, target_name, clipboard_page, workspaces_page);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "clamped 0..=100 percentage fits in u8"
+                )]
+                let pct = (self.pull_frac.abs() * 100.0).round().clamp(0.0, 100.0) as u8;
+                let pull_next = self.pull_frac < 0.0;
+                viewport = viewport.child(
+                    div()
+                        .absolute()
+                        .top(px(viewport_h * 0.5 - 14.0 * scale))
+                        .when(pull_next, |d| d.right(px(12.0 * scale)))
+                        .when(!pull_next, |d| d.left(px(12.0 * scale)))
+                        .px(px(10.0 * scale))
+                        .py(px(5.0 * scale))
+                        .rounded_full()
+                        .bg(palette.tab_active)
+                        .border_1()
+                        .border_color(palette.accent)
+                        .text_size(px((11.5 * scale).max(6.0)))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(palette.text)
+                        .child(format!("{label} · {pct}%")),
+                );
+            }
+        }
+
+        let card = canvas_card_shell(view.as_ref(), self.scale, &page_title_fn, tab_delta_tabs)
+            .child(viewport);
+
         div()
             .size_full()
             .when(interactive, |root| root.on_scroll_wheel(wheel))
@@ -193,17 +468,7 @@ impl Render for Panel {
                     .when(full && interactive, |card| {
                         card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     })
-                    .child(canvas_card_with_clipboard(
-                        view.as_ref(),
-                        self.scale,
-                        &row_title,
-                        &widget_title,
-                        &widget_note,
-                        &|index, name| page_title(index, name, clipboard_page, workspaces_page),
-                        &tile_z_tier,
-                        &wrap_tile,
-                        &self.clipboard_labels.labels,
-                    ))
+                    .child(card)
                     .children(layers),
             )
             // A fixed id: the ease-out fade runs once per window, not on in-place updates.
@@ -283,10 +548,42 @@ impl Panel {
         *at = (*at - turn).clamp(0.0, max);
     }
 
+    /// Monotonic milliseconds elapsed since this panel was constructed.
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
     /// Update the panel in place for `next`, clearing a hover target that no
     /// longer applies on the new page or layout.
     fn apply_view(&mut self, next: CanvasView, scale: f32, wanted: Size<Pixels>) {
-        if self.view.page != next.page
+        if self.view.page_scroll != next.page_scroll {
+            self.page_scroll.set_settings(next.page_scroll);
+        }
+        let page_changed = self.view.page != next.page;
+        if page_changed {
+            if let Some(sent_at) = self.pending_page_cmd_at.take() {
+                info!(
+                    elapsed_ms = sent_at.elapsed().as_millis(),
+                    from = self.view.page,
+                    to = next.page,
+                    "switcher page turnaround"
+                );
+            }
+            if next.page_scroll.animation != PageAnimation::None {
+                let dir = if next.page > self.view.page { 1 } else { -1 };
+                self.outgoing_view = Some(self.view.clone());
+                self.slide_dir = dir;
+                self.slide_from_offset_px = self.pull_frac * MAX_PULL_PX * scale;
+                self.slide_started = Some(Instant::now());
+            } else {
+                self.outgoing_view = None;
+                self.slide_started = None;
+            }
+            self.pull_frac = 0.0;
+            self.edge_bounce_px = 0.0;
+            self.bounce_released_at = None;
+        }
+        if page_changed
             || !next.interactive
             || self
                 .hovered
@@ -294,7 +591,7 @@ impl Panel {
         {
             self.hovered = None;
         }
-        if self.view.page != next.page
+        if page_changed
             || !next.interactive
             || self
                 .settling
@@ -313,7 +610,7 @@ impl Panel {
         if !next.interactive {
             self.hovered_close = false;
         }
-        if self.view.page != next.page {
+        if page_changed {
             self.clip_scroll.clear();
         }
         self.view = next;
@@ -321,38 +618,63 @@ impl Panel {
         self.frame = wanted;
     }
 
-    /// A wheel turn pages the click-mode card: down is the next page, up the
-    /// previous one, at most one step per [`PAGE_STEP`].
+    /// Feed scroll/trackpad events through the configured [`PageScrollState`]
+    /// threshold, updating pre-threshold pull / rubber-band feedback and
+    /// committing a page change only when crossed.
     fn scroll_page(&mut self, event: &ScrollWheelEvent) {
-        let turn = match event.delta {
-            ScrollDelta::Pixels(delta) => f32::from(delta.y),
-            ScrollDelta::Lines(delta) => delta.y,
-        };
-        let count = self.view.tabs.len();
-        if turn == 0.0 || count < 2 {
-            return;
-        }
-        let now = Instant::now();
-        if self
-            .page_step_at
-            .is_some_and(|at| now.duration_since(at) < PAGE_STEP)
-        {
-            return;
-        }
-        let current = usize::from(self.view.page);
-        let next = if turn < 0.0 {
-            (current + 1).min(count - 1)
-        } else {
-            current.saturating_sub(1)
-        };
-        if next == current {
-            return;
-        }
-        let Ok(page) = u8::try_from(next) else {
+        let Ok(page_count) = u8::try_from(self.view.tabs.len()) else {
             return;
         };
-        self.page_step_at = Some(now);
-        let _ = self.commands.send(OverlayCommand::SwitcherPage { page });
+        if page_count < 2 {
+            return;
+        }
+        let (dx, dy, unit, phase) = match event.delta {
+            ScrollDelta::Pixels(delta) => {
+                let phase = match event.touch_phase {
+                    TouchPhase::Started => ScrollPhase::Began,
+                    TouchPhase::Moved => ScrollPhase::Moved,
+                    TouchPhase::Ended | TouchPhase::Cancelled => ScrollPhase::Ended,
+                };
+                (
+                    f32::from(delta.x) / self.scale.max(0.1),
+                    f32::from(delta.y) / self.scale.max(0.1),
+                    ScrollUnit::Pixels,
+                    phase,
+                )
+            }
+            ScrollDelta::Lines(delta) => (delta.x, delta.y, ScrollUnit::Lines, ScrollPhase::Discrete),
+        };
+        let prev_offset = self.pull_frac * MAX_PULL_PX + self.edge_bounce_px;
+        let step = self.page_scroll.feed(
+            ScrollInput {
+                dx,
+                dy,
+                unit,
+                phase,
+                now_ms: self.now_ms(),
+            },
+            self.view.page,
+            page_count,
+        );
+        self.pull_frac = step.visual_offset_frac;
+        self.edge_bounce_px = step.edge_bounce_px;
+        if matches!(phase, ScrollPhase::Ended) && prev_offset.abs() > 0.5 {
+            self.bounce_start_px = prev_offset;
+            self.bounce_released_at = Some(Instant::now());
+        } else if step.is_dragging {
+            self.bounce_released_at = None;
+        }
+        if let Some(delta) = step.commit_delta {
+            let current = i16::from(self.view.page);
+            let max_page = i16::from(page_count.saturating_sub(1));
+            let next = (current + i16::from(delta)).clamp(0, max_page);
+            if next != current
+                && let Ok(page) = u8::try_from(next)
+            {
+                self.pending_page_cmd_at = Some(Instant::now());
+                let _ = self.commands.send(OverlayCommand::SwitcherPage { page });
+            }
+        }
     }
 
     /// The click targets of a Clipboard section's view controls.
@@ -1202,22 +1524,7 @@ pub(crate) fn present(
         .collect();
     let opened = crate::platform::open_first(alternatives, |options| {
         cx.open_window(options, |_, cx| {
-            cx.new(|_| Panel {
-                view: view.clone(),
-                scale,
-                frame: wanted,
-                commands: commands.clone(),
-                hovered: None,
-                settling: None,
-                hovered_tab: None,
-                hovered_close: false,
-                page_step_at: None,
-                clip_scroll: BTreeMap::new(),
-                clipboard_labels: CachedLabels::current(),
-                app_menu: None,
-                ws_selected_profile: None,
-                ws_space_filter: BTreeMap::new(),
-            })
+            cx.new(|_| Panel::new_panel(view.clone(), scale, wanted, commands.clone()))
         })
     });
     let Some(handle) = opened else {
@@ -1326,25 +1633,15 @@ mod tests {
     }
 
     fn panel(view: CanvasView, commands: UnboundedSender<OverlayCommand>) -> Panel {
-        Panel {
+        Panel::new_panel(
             view,
-            scale: 1.0,
-            frame: Size {
+            1.0,
+            Size {
                 width: px(0.0),
                 height: px(0.0),
             },
             commands,
-            hovered: None,
-            settling: None,
-            hovered_tab: None,
-            hovered_close: false,
-            page_step_at: None,
-            clip_scroll: BTreeMap::new(),
-            clipboard_labels: CachedLabels::current(),
-            app_menu: None,
-            ws_selected_profile: None,
-            ws_space_filter: BTreeMap::new(),
-        }
+        )
     }
 
     /// Open a click-mode panel in a window sized to its card at `scale`, so card
@@ -1463,16 +1760,42 @@ mod tests {
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
         };
+        // One line notch (40 px) is below the 120 px threshold: no page change yet.
+        cx.simulate_event(turn.clone());
+        cx.run_until_parked();
+        assert!(sent.try_recv().is_err(), "sub-threshold scroll must not turn page");
+        // Two more notches (120 px total) cross the threshold once.
+        cx.simulate_event(turn.clone());
+        cx.run_until_parked();
+        assert!(sent.try_recv().is_err());
         cx.simulate_event(turn.clone());
         cx.run_until_parked();
         assert!(matches!(
             sent.try_recv(),
             Ok(OverlayCommand::SwitcherPage { page: 1 })
         ));
-        // A second turn inside the throttle window sends nothing.
+        // Further ticks inside the same gesture are absorbed.
         cx.simulate_event(turn);
         cx.run_until_parked();
-        assert!(sent.try_recv().is_err(), "one flick is one page");
+        assert!(sent.try_recv().is_err(), "one gesture turns at most one page");
+    }
+
+    #[gpui::test]
+    fn disabled_page_scroll_never_pages(cx: &mut TestAppContext) {
+        let mut view = sample_view(Presentation::Card);
+        view.page_scroll.enabled = false;
+        let (window, mut sent) = open(cx, view);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        let big_turn = ScrollWheelEvent {
+            position: point(px(50.0), px(50.0)),
+            delta: ScrollDelta::Lines(point(0.0, -5.0)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        };
+        cx.simulate_event(big_turn);
+        cx.run_until_parked();
+        assert!(sent.try_recv().is_err(), "disabled page scroll must not turn page");
     }
 
     #[gpui::test]
@@ -1740,5 +2063,34 @@ mod tests {
         assert!(!cx.update(|cx| has_interactive(cx)));
         assert!(cx.update(|cx| open_windows(cx)).is_empty());
         assert!(matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)));
+    }
+
+    #[test]
+    fn apply_view_starts_slide_on_page_change_and_honors_none() {
+        let (commands, _sent) = mpsc::unbounded_channel();
+        let mut layout = SwitcherLayout::default_layout();
+        let names = vec![String::new(), "Work".to_owned()];
+        let page0 = layout.view_page(&SwitcherSources::sample(), &names, 0);
+        let page1 = layout.view_page(&SwitcherSources::sample(), &names, 1);
+
+        let mut p = panel(page0.clone(), commands);
+        let scale = p.scale;
+        let frame = p.frame;
+        assert!(p.outgoing_view.is_none());
+
+        p.apply_view(page1, scale, frame);
+        assert!(p.outgoing_view.is_some(), "page change retains outgoing view");
+        assert_eq!(p.slide_dir, 1);
+        assert!(p.slide_started.is_some());
+
+        layout.page_scroll.animation = PageAnimation::None;
+        let mut page0_none = layout.view_page(&SwitcherSources::sample(), &names, 0);
+        page0_none.page_scroll.animation = PageAnimation::None;
+        p.apply_view(page0_none, scale, frame);
+        assert!(
+            p.outgoing_view.is_none(),
+            "PageAnimation::None skips slide state"
+        );
+        assert!(p.slide_started.is_none());
     }
 }

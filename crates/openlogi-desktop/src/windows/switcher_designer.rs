@@ -29,16 +29,18 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, AppContext as _, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, PathPromptOptions, Render, SharedString, Size, Styled as _, Subscription,
-    Task, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, PathPromptOptions, Render, ScrollDelta, ScrollWheelEvent, SharedString,
+    Size, Styled as _, Subscription, Task, TouchPhase, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
-    Accent, Appearance, Geometry, LayoutError, MAX_OPACITY, MAX_ROW_HEIGHT, MIN_OPACITY, Material,
-    Rect, Rgb, Row, RowFilter, RowKind, SwitcherLayout, SwitcherSources, TileContent, ViewRow,
-    Widget, logical_px, shared_size,
+    Accent, Appearance, Geometry, LayoutError, MAX_OPACITY, MAX_PAGE_SCROLL_THRESHOLD_PX,
+    MAX_ROW_HEIGHT, MIN_OPACITY, MIN_PAGE_SCROLL_THRESHOLD_PX, Material, PageScrollState, Rect, Rgb,
+    Row, RowFilter, RowKind, ScrollInput, ScrollPhase, ScrollUnit, SwitcherLayout, SwitcherSources,
+    TileContent, ViewRow, Widget, logical_px, shared_size,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -217,6 +219,20 @@ pub struct SwitcherDesignerView {
     opacity_preview: Option<u8>,
     /// The Look tab's opacity slider (previewing live, committing on release).
     pub(super) opacity_slider: CommitSlider<u8>,
+    /// Live threshold while dragging the Page scroll threshold slider.
+    pub(super) page_scroll_preview: Option<u16>,
+    /// Page scroll threshold slider in the overlay inspector.
+    pub(super) page_scroll_slider: CommitSlider<u16>,
+    /// Interactive "Try it" sandbox pager state matching the overlay engine.
+    pub(super) try_page_scroll: PageScrollState,
+    /// Current sample page (`0..3`) shown in the "Try it" strip.
+    pub(super) try_page: u8,
+    /// Normalized sub-threshold pull shown in the "Try it" strip.
+    pub(super) try_pull_frac: f32,
+    /// Edge rubber-band excursion in the "Try it" strip.
+    pub(super) try_bounce_px: f32,
+    /// Epoch for timestamps fed into `try_page_scroll`.
+    try_epoch: Instant,
     /// Current width of the right sidebar, in px, clamped to `SIDEBAR_MIN_W..=SIDEBAR_MAX_W`.
     pub(super) sidebar_w: f32,
     /// Edit vs live overlay preview mode on the stage.
@@ -354,6 +370,30 @@ impl SwitcherDesignerView {
         )
     }
 
+    /// Build the Page scroll threshold slider (`MIN_PAGE_SCROLL_THRESHOLD_PX..=MAX_PAGE_SCROLL_THRESHOLD_PX`).
+    fn build_page_scroll_slider(initial: u16, cx: &mut Context<Self>) -> CommitSlider<u16> {
+        CommitSlider::previewing(
+            SliderRange::new(
+                MIN_PAGE_SCROLL_THRESHOLD_PX,
+                MAX_PAGE_SCROLL_THRESHOLD_PX,
+            )
+            .step(10.0),
+            initial.clamp(MIN_PAGE_SCROLL_THRESHOLD_PX, MAX_PAGE_SCROLL_THRESHOLD_PX),
+            cx,
+            |this, value, _| {
+                this.page_scroll_preview = Some(value);
+            },
+            |this, value, cx| {
+                this.page_scroll_preview = None;
+                let _ = this.edit(cx, |layout| {
+                    let mut next = layout.page_scroll;
+                    next.threshold_px = value;
+                    layout.set_page_scroll(next)
+                });
+            },
+        )
+    }
+
     /// Create the Look tab's custom hex accent input (`#RRGGBB`).
     fn build_hex_input(
         window: &mut Window,
@@ -434,7 +474,10 @@ impl SwitcherDesignerView {
             }
         });
         let model = Self::initial_model(cx);
+        let initial_page_scroll = model.draft().page_scroll;
         let opacity_slider = Self::build_opacity_slider(model.appearance().opacity, cx);
+        let page_scroll_slider =
+            Self::build_page_scroll_slider(initial_page_scroll.clamped_threshold_px(), cx);
         let (custom_hex_input, custom_hex_sub) = Self::build_hex_input(window, cx);
         let tint_input = cx.new(|cx| InputState::new(window, cx).placeholder("#0EA5E9 #2563EB"));
         let sender = AppState::try_read(cx).map(AppState::ipc_sender);
@@ -465,6 +508,13 @@ impl SwitcherDesignerView {
             model,
             opacity_preview: None,
             opacity_slider,
+            page_scroll_preview: None,
+            page_scroll_slider,
+            try_page_scroll: PageScrollState::new(initial_page_scroll),
+            try_page: 0,
+            try_pull_frac: 0.0,
+            try_bounce_px: 0.0,
+            try_epoch: Instant::now(),
             sidebar_w: SIDEBAR_DEFAULT_W,
             stage_mode: StageMode::Edit,
             stage_backdrop: StageBackdrop::Studio,
@@ -905,6 +955,7 @@ impl SwitcherDesignerView {
         if moved {
             self.notice = None;
             self.opacity_preview = None;
+            self.page_scroll_preview = None;
             self.refresh_motion();
             if self.model.stored() != pages_before {
                 self.save(cx);
@@ -914,6 +965,46 @@ impl SwitcherDesignerView {
             }
             cx.notify();
         }
+    }
+
+    /// Feed scroll wheel events inside the inspector's "Try it" strip through [`PageScrollState`].
+    pub(super) fn try_scroll_wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        self.try_page_scroll.set_settings(self.draft().page_scroll);
+        let (dx, dy, unit, phase) = match event.delta {
+            ScrollDelta::Pixels(delta) => {
+                let phase = match event.touch_phase {
+                    TouchPhase::Started => ScrollPhase::Began,
+                    TouchPhase::Moved => ScrollPhase::Moved,
+                    TouchPhase::Ended | TouchPhase::Cancelled => ScrollPhase::Ended,
+                };
+                (
+                    f32::from(delta.x),
+                    f32::from(delta.y),
+                    ScrollUnit::Pixels,
+                    phase,
+                )
+            }
+            ScrollDelta::Lines(delta) => (delta.x, delta.y, ScrollUnit::Lines, ScrollPhase::Discrete),
+        };
+        let now_ms = u64::try_from(self.try_epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let step = self.try_page_scroll.feed(
+            ScrollInput {
+                dx,
+                dy,
+                unit,
+                phase,
+                now_ms,
+            },
+            self.try_page,
+            3,
+        );
+        self.try_pull_frac = step.visual_offset_frac;
+        self.try_bounce_px = step.edge_bounce_px;
+        if let Some(delta) = step.commit_delta {
+            let next = (i16::from(self.try_page) + i16::from(delta)).clamp(0, 2);
+            self.try_page = u8::try_from(next).unwrap_or(0);
+        }
+        cx.notify();
     }
 
     /// Change the appearance to `next`, recording it in the shared undo history.
@@ -2014,6 +2105,15 @@ impl Render for SwitcherDesignerView {
         let pal = theme::palette(cx);
         self.opacity_slider
             .sync(self.appearance().opacity, window, cx);
+        let page_scroll = self.draft().page_scroll;
+        self.page_scroll_slider
+            .sync(page_scroll.clamped_threshold_px(), window, cx);
+        self.try_page_scroll.set_settings(page_scroll);
+        let now_ms = u64::try_from(self.try_epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(reset) = self.try_page_scroll.tick_idle(now_ms) {
+            self.try_pull_frac = reset.visual_offset_frac;
+            self.try_bounce_px = reset.edge_bounce_px;
+        }
         self.sync_label_input(window, cx);
         self.sync_row_name_input(window, cx);
         self.sync_custom_hex_input(window, cx);

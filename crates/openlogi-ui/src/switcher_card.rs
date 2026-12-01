@@ -2040,6 +2040,7 @@ fn page_tabs(
     view: &CanvasView,
     scale: f32,
     page_title: &dyn Fn(usize, &str) -> SharedString,
+    tab_delta_tabs: f32,
 ) -> Vec<AnyElement> {
     let at = |v: u32| px(logical_px(v) * scale);
     let tab_radius = px(9.0 * scale * p.radius_scale);
@@ -2062,8 +2063,6 @@ fn page_tabs(
         } else {
             gpui::transparent_black()
         };
-        let tab_w = logical_px(rect.w) * scale;
-        let bar_w = (tab_w * 0.28).clamp(12.0 * scale, 26.0 * scale);
         tabs.push(
             div()
                 .absolute()
@@ -2088,24 +2087,34 @@ fn page_tabs(
                 })
                 .text_color(if current || pointed { p.text } else { p.label })
                 .child(div().truncate().child(page_title(index, name)))
-                .when(current, |tab| {
-                    tab.child(
-                        div()
-                            .absolute()
-                            .bottom(px(0.0))
-                            .left_0()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .w(px(bar_w))
-                                    .h(px((2.0 * scale).max(1.0)))
-                                    .rounded_full()
-                                    .bg(p.accent),
-                            ),
-                    )
-                })
+                .into_any_element(),
+        );
+    }
+    if let Some(active_rect) = view.tabs.get(usize::from(view.page)) {
+        let count = view.tabs.len();
+        let cur_f = f32::from(view.page);
+        let target_f = (cur_f + tab_delta_tabs).clamp(0.0, (count.saturating_sub(1)) as f32);
+        let lo = target_f.floor() as usize;
+        let hi = (lo + 1).min(count.saturating_sub(1));
+        let frac = target_f - (lo as f32);
+        let r0 = view.tabs.get(lo).copied().unwrap_or(*active_rect);
+        let r1 = view.tabs.get(hi).copied().unwrap_or(r0);
+        let interp_x = logical_px(r0.x) + (logical_px(r1.x) - logical_px(r0.x)) * frac;
+        let interp_w = logical_px(r0.w) + (logical_px(r1.w) - logical_px(r0.w)) * frac;
+        let tab_w = interp_w * scale;
+        let bar_w = (tab_w * 0.28).clamp(12.0 * scale, 26.0 * scale);
+        let bar_x = interp_x * scale + (tab_w - bar_w) * 0.5;
+        let bar_h = (2.0 * scale).max(1.0);
+        let bar_y = (logical_px(active_rect.y) + logical_px(active_rect.h)) * scale - bar_h;
+        tabs.push(
+            div()
+                .absolute()
+                .left(px(bar_x))
+                .top(px(bar_y))
+                .w(px(bar_w))
+                .h(px(bar_h))
+                .rounded_full()
+                .bg(p.accent)
                 .into_any_element(),
         );
     }
@@ -3498,7 +3507,6 @@ pub fn canvas_card_with(
 /// and localized clipboard section labels.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "renders the full canvas_card contract plus z-tier, tile wrapper, and localized clipboard copy"
 )]
 pub fn canvas_card_with_clipboard(
@@ -3512,13 +3520,63 @@ pub fn canvas_card_with_clipboard(
     wrap_tile: &dyn Fn(&TileFrame, gpui::Div) -> AnyElement,
     clipboard_labels: &ClipboardLabels,
 ) -> impl IntoElement + use<> {
+    let rows = canvas_card_rows(
+        view,
+        scale,
+        row_title,
+        widget_title,
+        widget_note,
+        tile_z_tier,
+        wrap_tile,
+        clipboard_labels,
+    );
+    canvas_card_shell(view, scale, page_title, 0.0).children(rows)
+}
+
+/// Stationary card chrome (surface, specular highlight, and page tabs with a
+/// gliding indicator offset by `tab_delta_tabs`).
+pub fn canvas_card_shell(
+    view: &CanvasView,
+    scale: f32,
+    page_title: &dyn Fn(usize, &str) -> SharedString,
+    tab_delta_tabs: f32,
+) -> gpui::Div {
     let at = |v: u32| px(logical_px(v) * scale);
+    let palette = Palette::of(&view.appearance);
+    let card_radius = card_radius(scale, palette.radius_scale);
+    let is_liquid = view.appearance.material == Material::LiquidGlass;
+    let tabs = page_tabs(&palette, view, scale, page_title, tab_delta_tabs);
+    decorate_card_shell(
+        div().relative().w(at(view.w)).h(at(view.h)),
+        &palette,
+        card_radius,
+        scale,
+        is_liquid,
+    )
+    .children(tabs)
+}
+
+/// The row and tile elements of `view` without card shell or page tabs.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "renders all row kinds (Clipboard, Workspaces, standard tile rows) at card scale"
+)]
+pub fn canvas_card_rows(
+    view: &CanvasView,
+    scale: f32,
+    row_title: &dyn Fn(&ViewRow) -> SharedString,
+    widget_title: &dyn Fn(&Widget) -> SharedString,
+    widget_note: &dyn Fn(&Widget) -> SharedString,
+    tile_z_tier: &dyn Fn(u16, u16, Selected) -> u8,
+    wrap_tile: &dyn Fn(&TileFrame, gpui::Div) -> AnyElement,
+    clipboard_labels: &ClipboardLabels,
+) -> Vec<AnyElement> {
     let labels = view.labels == Visibility::Shown;
     let mut children: Vec<AnyElement> = Vec::new();
     let mut tile_layers: Vec<(u8, AnyElement)> = Vec::new();
     let palette = Palette::of(&view.appearance);
     let is_liquid = view.appearance.material == Material::LiquidGlass;
-    children.extend(page_tabs(&palette, view, scale, page_title));
     for row in &view.rows {
         if row.kind == RowKind::Clipboard {
             render_clipboard_section(
@@ -3672,16 +3730,7 @@ pub fn canvas_card_with_clipboard(
     }
     tile_layers.sort_by_key(|(tier, _)| *tier);
     children.extend(tile_layers.into_iter().map(|(_, el)| el));
-    let card_radius = card_radius(scale, palette.radius_scale);
-    let is_liquid = view.appearance.material == Material::LiquidGlass;
-    decorate_card_shell(
-        div().relative().w(at(view.w)).h(at(view.h)),
-        &palette,
-        card_radius,
-        scale,
-        is_liquid,
-    )
-    .children(children)
+    children
 }
 
 /// Apply card surface, shadow, top specular highlight, and Liquid Glass sheen.

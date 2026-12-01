@@ -23,9 +23,9 @@ use gpui_component::{
 use openlogi_core::binding::{Action, ActionRingEntry, ActionRingIcon, RingAction};
 use openlogi_core::switcher_layout::{
     Accent, AiTool, Appearance, ClockStyle, Corners, DEFAULT_WINDOW_SCALE, Density, Fill,
-    FullScale, LayoutError, MAX_ROW_HEIGHT, Material, Membership, NetworkTarget, Presentation, Rgb,
-    RowAlign, RowFilter, RowKind, StartOn, StatusColors, StatusStyle, SwitcherLayout, Theme,
-    TileContent, TileStyle, TileTint, Visibility, Widget, WindowsMode,
+    FullScale, LayoutError, MAX_ROW_HEIGHT, Material, Membership, NetworkTarget, PageAnimation,
+    Presentation, Rgb, RowAlign, RowFilter, RowKind, StartOn, StatusColors, StatusStyle,
+    SwitcherLayout, Theme, TileContent, TileStyle, TileTint, Visibility, Widget, WindowsMode,
 };
 use openlogi_ui::switcher_card::{letter_tint, widget_icon};
 
@@ -2736,6 +2736,229 @@ fn overlay_size(
     )
 }
 
+/// Sandbox strip in `overlay_inspector` that runs [`PageScrollState`] live on scroll events.
+fn page_scroll_try_strip(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    const SAMPLE_PAGES: [&str; 3] = [
+        "app_switcher.page_main",
+        "switcher_designer.try_page_work",
+        "switcher_designer.try_page_tools",
+    ];
+    let shift_x = view.try_pull_frac * 24.0 + view.try_bounce_px * 0.5;
+    let pull_pct = (view.try_pull_frac.abs() * 100.0).clamp(0.0, 100.0);
+    let mut pills = h_flex().gap_1p5().items_center();
+    for (idx, key) in SAMPLE_PAGES.iter().enumerate() {
+        let active = usize::from(view.try_page) == idx;
+        pills = pills.child(
+            div()
+                .px_2p5()
+                .py_1()
+                .rounded(pal.control_radius)
+                .border_1()
+                .border_color(if active { theme::accent() } else { pal.border })
+                .bg(if active { theme::accent_tint() } else { pal.control })
+                .text_caption()
+                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .text_color(if active { theme::accent() } else { pal.text_primary })
+                .child(tr!(*key)),
+        );
+    }
+    v_flex()
+        .gap_1p5()
+        .child(
+            div()
+                .id("page-scroll-try-strip")
+                .w_full()
+                .p_2p5()
+                .rounded(pal.control_radius)
+                .border_1()
+                .border_color(pal.border)
+                .bg(pal.page)
+                .overflow_hidden()
+                .on_scroll_wheel(cx.listener(|this, event, _, cx| {
+                    cx.stop_propagation();
+                    this.try_scroll_wheel(event, cx);
+                }))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_caption()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.text_primary)
+                                        .child(tr!("switcher_designer.page_scroll_try_it")),
+                                )
+                                .child(
+                                    div()
+                                        .text_caption()
+                                        .text_color(pal.text_muted)
+                                        .child(tr!("switcher_designer.page_scroll_try_hint")),
+                                ),
+                        )
+                        .child(div().ml(px(shift_x)).child(pills))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(3.0))
+                                .rounded_full()
+                                .bg(pal.control)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(pull_pct / 100.0))
+                                        .bg(theme::accent()),
+                                ),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Page-scroll threshold, direction, animation, and "Try it" sandbox in `overlay_inspector`.
+fn page_scroll_section(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    const PRESETS: [(u16, &str); 4] = [
+        (60, "switcher_designer.page_scroll_light"),
+        (120, "switcher_designer.page_scroll_medium"),
+        (200, "switcher_designer.page_scroll_firm"),
+        (300, "switcher_designer.page_scroll_very_firm"),
+    ];
+    const ANIMS: [(PageAnimation, &str); 3] = [
+        (PageAnimation::Slide, "switcher_designer.page_anim_slide"),
+        (PageAnimation::Fade, "switcher_designer.page_anim_fade"),
+        (PageAnimation::None, "switcher_designer.page_anim_none"),
+    ];
+    let ps = view.draft().page_scroll;
+    let shown_px = view
+        .page_scroll_preview
+        .unwrap_or_else(|| ps.clamped_threshold_px());
+    let weak = cx.weak_entity();
+    let weak_one = weak.clone();
+    let weak_nat = weak.clone();
+
+    let mut presets = ButtonGroup::new("page-scroll-presets").outline().w_full();
+    for (threshold, key) in PRESETS {
+        let selected = ps.clamped_threshold_px() == threshold;
+        presets = presets.child(
+            control_button(ElementId::Name(format!("page-scroll-preset-{threshold}").into()))
+                .flex_1()
+                .label(tr!(key))
+                .selected(selected)
+                .selected_segment(selected, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.page_scroll_preview = None;
+                    let _ = this.edit(cx, |layout| {
+                        let mut next = layout.page_scroll;
+                        next.threshold_px = threshold;
+                        layout.set_page_scroll(next)
+                    });
+                })),
+        );
+    }
+
+    let mut anims = ButtonGroup::new("page-scroll-anim").outline().w_full();
+    for (idx, (mode, key)) in ANIMS.into_iter().enumerate() {
+        let selected = ps.animation == mode;
+        anims = anims.child(
+            control_button(ElementId::Name(format!("page-scroll-anim-{idx}").into()))
+                .flex_1()
+                .label(tr!(key))
+                .selected(selected)
+                .selected_segment(selected, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.edit(cx, |layout| {
+                        let mut next = layout.page_scroll;
+                        next.animation = mode;
+                        layout.set_page_scroll(next)
+                    });
+                })),
+        );
+    }
+
+    field(
+        pal,
+        tr!("switcher_designer.page_scroll_section").to_string(),
+        v_flex()
+            .gap_2()
+            .child(inspector_toggle_row(
+                "page-scroll-enabled",
+                pal,
+                tr!("switcher_designer.page_scroll_enabled"),
+                ps.enabled,
+                move |checked, _, cx| {
+                    let enabled = *checked;
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ = this.edit(cx, |layout| {
+                            let mut next = layout.page_scroll;
+                            next.enabled = enabled;
+                            layout.set_page_scroll(next)
+                        });
+                    });
+                },
+            ))
+            .when(ps.enabled, |col| {
+                col.child(presets)
+                    .child(
+                        SliderRow::new(
+                            tr!("switcher_designer.page_scroll_threshold"),
+                            Slider::new(view.page_scroll_slider.slider()).horizontal(),
+                        )
+                        .value(format!("{shown_px} px"), ["400 px"]),
+                    )
+                    .child(inspector_toggle_row(
+                        "page-scroll-one-per-gesture",
+                        pal,
+                        tr!("switcher_designer.page_scroll_one_per_gesture"),
+                        ps.one_page_per_gesture,
+                        move |checked, _, cx| {
+                            let one = *checked;
+                            let _ = weak_one.update(cx, |this, cx| {
+                                let _ = this.edit(cx, |layout| {
+                                    let mut next = layout.page_scroll;
+                                    next.one_page_per_gesture = one;
+                                    layout.set_page_scroll(next)
+                                });
+                            });
+                        },
+                    ))
+                    .child(inspector_toggle_row(
+                        "page-scroll-natural",
+                        pal,
+                        tr!("switcher_designer.page_scroll_natural"),
+                        ps.natural_direction,
+                        move |checked, _, cx| {
+                            let natural = *checked;
+                            let _ = weak_nat.update(cx, |this, cx| {
+                                let _ = this.edit(cx, |layout| {
+                                    let mut next = layout.page_scroll;
+                                    next.natural_direction = natural;
+                                    layout.set_page_scroll(next)
+                                });
+                            });
+                        },
+                    ))
+                    .child(field(
+                        pal,
+                        tr!("switcher_designer.page_scroll_animation").to_string(),
+                        anims,
+                    ))
+                    .child(page_scroll_try_strip(view, pal, cx))
+            }),
+    )
+}
+
 /// A button per open or recent app that adds a row shown only in front of that app.
 fn app_row_section(
     view: &SwitcherDesignerView,
@@ -2870,6 +3093,7 @@ fn overlay_inspector(
             ),
         ))
         .child(overlay_size(view, pal, cx))
+        .child(page_scroll_section(view, pal, cx))
         .child(app_row_section(view, pal, cx))
         .child(never_show_section(view, pal, &bans, cx))
         .into_any_element()
