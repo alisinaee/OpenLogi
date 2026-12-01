@@ -15,8 +15,9 @@ pub mod stage_manager;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use openlogi_workspaces_core::model::{
-    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect, SpaceKind,
+    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Point, Rect, SpaceKind,
 };
+use openlogi_workspaces_core::profile::WindowResizeLimits;
 use openlogi_workspaces_core::restore::LiveWindow;
 use openlogi_workspaces_core::stage_manager::{
     StageGeometry, StripEdge, annotate_live_windows, is_strip_thumbnail_shape,
@@ -222,6 +223,18 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
         unminimize: bool,
     ) -> StepActionOutcome {
         ax::activate_and_place_window(pid, window_id, target_frame, unminimize)
+    }
+
+    fn pointer_location(&self) -> Option<Point> {
+        ax::pointer_location()
+    }
+
+    fn window_at_position(&self, x: f64, y: f64) -> Option<(i32, u32)> {
+        ax::window_at_position(x, y)
+    }
+
+    fn read_resize_limits(&self, pid: i32, window_id: u32) -> Option<WindowResizeLimits> {
+        ax::read_resize_limits(pid, window_id)
     }
 }
 

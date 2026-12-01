@@ -71,7 +71,7 @@ pub(crate) mod pinned_apps;
 mod permissions;
 mod updates;
 mod wheel_playground;
-mod workspaces;
+pub(crate) mod workspaces;
 
 /// Which sidebar page the window opens to. Maps to the page order in
 /// [`SettingsView::render`]; menu items deep-link here (About / Updates).

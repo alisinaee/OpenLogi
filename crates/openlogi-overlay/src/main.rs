@@ -17,6 +17,7 @@
 rust_i18n::i18n!("../openlogi-ui/locales", fallback = "en");
 
 mod app_switcher;
+mod arrange_hud;
 mod backlight;
 mod clipboard;
 mod desktop_switch;
@@ -27,6 +28,7 @@ mod platform;
 mod ring;
 mod session;
 mod text;
+mod window_menu;
 pub(crate) mod workspace_overlay_page;
 pub(crate) mod workspace_snap;
 
@@ -123,9 +125,14 @@ fn main() -> Result<()> {
             }
         })
         .detach();
+        let live_hud_commands = commands.clone();
         cx.spawn(async move |cx| {
             while let Some(observed) = snap_overlays.recv().await {
-                cx.update(|cx| workspace_snap::present(cx, observed.overlay));
+                cx.update(|cx| {
+                    workspace_snap::present(cx, observed.overlay);
+                    arrange_hud::present(cx, observed.arrange_hud, &live_hud_commands);
+                    window_menu::present(cx, observed.window_menu, &live_hud_commands);
+                });
             }
         })
         .detach();

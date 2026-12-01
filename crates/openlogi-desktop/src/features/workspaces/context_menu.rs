@@ -1214,6 +1214,107 @@ impl WorkspacesView {
                     cx,
                 );
             }
+            MenuCommand::LiveApplySize {
+                pid,
+                window_id,
+                preset_id,
+            } => {
+                self.send_window_apply(
+                    WindowTarget::Window { pid, window_id },
+                    WindowPlacement {
+                        display: DisplayRole::Current,
+                        desktop: DesktopTarget::Current,
+                        size: SizeTarget::Preset(preset_id),
+                    },
+                    cx,
+                );
+            }
+            MenuCommand::LiveMoveToDisplay {
+                pid,
+                window_id,
+                display_uuid,
+            } => {
+                self.send_window_apply(
+                    WindowTarget::Window { pid, window_id },
+                    WindowPlacement {
+                        display: DisplayRole::Specific {
+                            name: display_uuid.clone(),
+                            uuid: display_uuid,
+                        },
+                        desktop: DesktopTarget::Current,
+                        size: SizeTarget::KeepCurrent,
+                    },
+                    cx,
+                );
+            }
+            MenuCommand::LiveMoveToDesktop {
+                pid,
+                window_id,
+                desktop,
+            } => {
+                self.send_window_apply(
+                    WindowTarget::Window { pid, window_id },
+                    WindowPlacement {
+                        display: DisplayRole::Current,
+                        desktop,
+                        size: SizeTarget::KeepCurrent,
+                    },
+                    cx,
+                );
+            }
+            MenuCommand::LiveToggleFullScreen { pid, window_id } => {
+                self.send_window_apply(
+                    WindowTarget::Window { pid, window_id },
+                    WindowPlacement {
+                        display: DisplayRole::Current,
+                        desktop: DesktopTarget::Current,
+                        size: SizeTarget::Preset(
+                            openlogi_core::workspaces::PRESET_FULL_SCREEN_ID,
+                        ),
+                    },
+                    cx,
+                );
+            }
+            MenuCommand::LiveMinimize { pid, window_id } => {
+                let _ = (pid, window_id);
+            }
+            MenuCommand::LiveBringToActiveStage { pid, window_id } => {
+                self.send_window_apply(
+                    WindowTarget::Window { pid, window_id },
+                    WindowPlacement {
+                        display: DisplayRole::Current,
+                        desktop: DesktopTarget::Current,
+                        size: SizeTarget::KeepCurrent,
+                    },
+                    cx,
+                );
+            }
+            MenuCommand::LiveArrangeDisplay {
+                display_uuid,
+                preset,
+            } => {
+                self.run_live_auto_layout(display_uuid, preset, cx);
+            }
+            MenuCommand::LiveAddToWorkspace {
+                pid,
+                window_id,
+                profile_id,
+            } => {
+                if self.selected_profile_id != Some(profile_id) {
+                    self.select_profile(profile_id, cx);
+                }
+                if let Some(lw) = self
+                    .live_windows
+                    .iter()
+                    .find(|w| w.pid == pid && w.window_id == window_id)
+                    .cloned()
+                {
+                    let name = lw.app.name;
+                    let bid = lw.app.bundle_id;
+                    self.enter_edit_mode(cx);
+                    self.add_planned_window(name, bid, None, cx);
+                }
+            }
             _ => {}
         }
     }

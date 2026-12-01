@@ -242,7 +242,7 @@ pub fn project_normalized_with_gaps(
 
 /// Clamp `rect` against `limits` (`min_size` takes precedence over `max_size`).
 #[must_use]
-fn apply_resize_limits(mut rect: Rect, usable: Rect, limits: Option<&WindowResizeLimits>) -> Rect {
+pub fn apply_resize_limits(mut rect: Rect, usable: Rect, limits: Option<&WindowResizeLimits>) -> Rect {
     let Some(limits) = limits else {
         return rect;
     };

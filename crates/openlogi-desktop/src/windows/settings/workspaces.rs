@@ -2,6 +2,7 @@
 
 mod auto_profile;
 mod pins;
+pub(crate) mod size_presets;
 
 use openlogi_core::binding::KeyCombo;
 use openlogi_core::workspaces::{
@@ -11,6 +12,7 @@ use openlogi_core::workspaces::{
 use openlogi_workspaces_core::model::DisplayIdentity;
 use openlogi_workspaces_core::rules::check_shortcut_conflict;
 use openlogi_workspaces_core::wire::{WorkspaceHotkeyError, WorkspaceHotkeyTarget};
+use uuid::Uuid;
 
 use super::{
     App, AppState, Axis, Button, ButtonVariants as _, ClipboardItem, Context, Disableable as _,
@@ -32,6 +34,7 @@ pub(super) struct WorkspacesSettingsPanel {
     hotkey_focus: FocusHandle,
     recorder: Option<ShortcutRecorder>,
     recording_slot: Option<WorkspaceHotkeySlot>,
+    recording_preset: Option<Uuid>,
     conflict_notice: Option<String>,
     hotkey_errors: Vec<WorkspaceHotkeyError>,
     profile_hotkeys: Vec<(String, KeyCombo)>,
@@ -63,6 +66,7 @@ impl WorkspacesSettingsPanel {
             hotkey_focus: cx.focus_handle(),
             recorder: None,
             recording_slot: None,
+            recording_preset: None,
             conflict_notice: None,
             hotkey_errors: Vec::new(),
             profile_hotkeys: Vec::new(),
@@ -101,7 +105,21 @@ impl WorkspacesSettingsPanel {
         cx: &mut Context<Self>,
     ) {
         self.conflict_notice = None;
+        self.recording_preset = None;
         self.recording_slot = Some(slot);
+        self.recorder = Some(ShortcutRecorder::start(&self.hotkey_focus, window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn start_recording_preset(
+        &mut self,
+        preset_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.conflict_notice = None;
+        self.recording_slot = None;
+        self.recording_preset = Some(preset_id);
         self.recorder = Some(ShortcutRecorder::start(&self.hotkey_focus, window, cx));
         cx.notify();
     }
@@ -116,25 +134,45 @@ impl RecordsShortcut for WorkspacesSettingsPanel {
     ) {
         self.recorder = None;
         let slot = self.recording_slot.take();
-        if let (Some(slot), Recording::Chord(combo)) = (slot, recording) {
+        let preset_id = self.recording_preset.take();
+        if let Recording::Chord(combo) = recording {
             let mut existing = self.profile_hotkeys.clone();
             let clip = AppState::try_read(cx).and_then(|s| s.clipboard_settings().hotkey.clone());
             if let Some(state) = AppState::try_read(cx) {
                 for (&other_slot, other_combo) in &state.workspace_settings().hotkeys {
-                    if other_slot != slot {
+                    if Some(other_slot) != slot {
                         existing.push((slot_label(other_slot), other_combo.clone()));
+                    }
+                }
+                for p in &state.workspace_settings().size_presets {
+                    if Some(p.id) != preset_id
+                        && let Some(c) = &p.hotkey
+                    {
+                        existing.push((p.title.clone(), c.clone()));
                     }
                 }
             }
             self.conflict_notice =
                 check_shortcut_conflict(&combo, &existing, clip.as_ref()).map(|c| c.conflict_with);
-            AppState::global(cx).update(cx, |state, cx| {
-                state
-                    .commit_workspace_settings(|ws| {
-                        ws.hotkeys.insert(slot, combo);
-                    })
-                    .emit(cx);
-            });
+            if let Some(slot) = slot {
+                AppState::global(cx).update(cx, |state, cx| {
+                    state
+                        .commit_workspace_settings(|ws| {
+                            ws.hotkeys.insert(slot, combo);
+                        })
+                        .emit(cx);
+                });
+            } else if let Some(pid) = preset_id {
+                AppState::global(cx).update(cx, |state, cx| {
+                    state
+                        .commit_workspace_settings(|ws| {
+                            if let Some(p) = ws.size_presets.iter_mut().find(|p| p.id == pid) {
+                                p.hotkey = Some(combo);
+                            }
+                        })
+                        .emit(cx);
+                });
+            }
         }
         cx.notify();
     }
@@ -154,6 +192,7 @@ pub(super) fn workspaces_page(panel: &Entity<WorkspacesSettingsPanel>) -> Settin
         .group(snap_group())
         .group(editor_defaults_group(panel.clone()))
         .group(window_gaps_group())
+        .group(size_presets::window_sizes_group(panel.clone()))
         .group(restore_group())
         .group(spaces_group())
         .group(auto_profile_group())

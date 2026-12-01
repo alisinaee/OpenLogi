@@ -747,6 +747,40 @@ impl Agent for TestAgent {
     ) -> Result<bool, openlogi_workspaces_core::wire::WorkspaceError> {
         unreachable!("profile capture must not add Desktops")
     }
+    async fn workspace_live_apply(
+        self,
+        _: TarpcContext,
+        _: Vec<openlogi_workspaces_core::wire::LivePlacement>,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not apply live placements")
+    }
+    async fn workspace_live_suggestions(
+        self,
+        _: TarpcContext,
+        _: String,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::arrange::ArrangeSuggestion>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not query live suggestions")
+    }
+    async fn workspace_live_auto_layout(
+        self,
+        _: TarpcContext,
+        _: String,
+        _: openlogi_core::workspaces::AutoLayoutPreset,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not run live auto-layout")
+    }
+    async fn workspace_live_undo(
+        self,
+        _: TarpcContext,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not undo live layout")
+    }
+    async fn workspace_live_dismiss_overlays(self, _: TarpcContext) {
+        unreachable!("profile capture must not dismiss live overlays")
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,

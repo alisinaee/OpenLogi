@@ -50,11 +50,11 @@ pub(super) struct SpaceStripEntry {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct PlacedMonitor {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+pub(super) struct PlacedMonitor {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) w: f64,
+    pub(super) h: f64,
 }
 
 #[expect(
@@ -1405,7 +1405,7 @@ fn render_bottom_status_bar(
 
 /// Compute exact physical desk coordinates for every monitor (landscape, stacked,
 /// and vertical/portrait monitors), matching `ProfileMapLayout.swift`.
-fn compute_physical_desk_layout(
+pub(super) fn compute_physical_desk_layout(
     displays: &[DisplayIdentity],
     avail_w: f64,
     avail_h: f64,

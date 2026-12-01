@@ -633,20 +633,20 @@ Use the Phase 0 answers; adjust thresholds to the measured numbers.
 - **Commit:** `feat(gui): add the workspace apps list, app picker and per-monitor Desktops`.
 
 ### Phase 8 — Window sizes and Live Layout (R7)
-- [ ] Tests first (agent-core): live apply records undo before moving; undo restores; 20-entry bound;
+- [x] Tests first (agent-core): live apply records undo before moving; undo restores; 20-entry bound;
   filtering (minimized, full screen, hidden, strip stage, other Desktops excluded); window-size
   clamping to min sizes.
-- [ ] `WorkspaceRuntime`: `live_apply`, `live_suggestions`, `live_auto_layout`, `live_undo`,
+- [x] `WorkspaceRuntime`: `live_apply`, `live_suggestions`, `live_auto_layout`, `live_undo`,
   `window_apply`; RPCs from 5.3; `Action::{AutoLayoutActiveDisplay, ShowArrangeHud, ShowWindowMenu}`
   and slots `ArrangeHud`, `UndoLiveChange` dispatch.
-- [ ] Settings → Workspaces → Window sizes (`size_presets.rs`, 3.8); `SizePresetMiniPreview` in the gallery.
-- [ ] `live_mode.rs`: monitors, Desktops with `+`, strip lane, live windows (long-poll
+- [x] Settings → Workspaces → Window sizes (`size_presets.rs`, 3.8); `SizePresetMiniPreview` in the gallery.
+- [x] `live_mode.rs`: monitors, Desktops with `+`, strip lane, live windows (long-poll
   `observe_workspaces`, never a per-frame AX poll), drag / resize applying on drop through
   `apply_edit` with global tools, Auto-layout bar with on-screen outline preview, Undo, live window
   menu, "Save as workspace…", "Save as shortcut…".
-- [ ] Overlay `arrange_hud.rs` (reuse the Snap HUD drawing for outlines) and `window_menu.rs` (AX hit
+- [x] Overlay `arrange_hud.rs` (reuse the Snap HUD drawing for outlines) and `window_menu.rs` (AX hit
   test `AXUIElementCopyElementAtPosition` in the agent; FFI inventory).
-- [ ] `cargo test -p openlogi-agent-core workspaces && cargo test -p openlogi-ipc --test wire_format &&
+- [x] `cargo test -p openlogi-agent-core workspaces && cargo test -p openlogi-ipc --test wire_format &&
   cargo test -p openlogi-desktop features::workspaces && cargo clippy -p openlogi-desktop -p
   openlogi-agent-core -p openlogi-overlay --all-targets -- -D warnings` → PASS.
 - **Proof:** 3 TextEdit windows → "Side by side" → Undo restores the old frames (before/after

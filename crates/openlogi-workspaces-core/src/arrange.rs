@@ -1,5 +1,7 @@
 //! Auto-layout arrangement engine shared by Live mode, the Arrange HUD, and Shortcuts.
 
+use serde::{Deserialize, Serialize};
+
 use openlogi_core::workspaces::{AutoLayoutPreset, WindowGaps};
 
 use crate::layout::NormalizedRect;
@@ -25,7 +27,7 @@ pub struct ArrangeWindow {
 }
 
 /// Stable identifier pairing a window's process ID and window ID.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WindowKey {
     /// Process ID.
     pub pid: i32,
@@ -34,7 +36,7 @@ pub struct WindowKey {
 }
 
 /// One auto-layout offer with computed frames and minimum-size feasibility.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ArrangeSuggestion {
     /// Preset family.
     pub preset: AutoLayoutPreset,

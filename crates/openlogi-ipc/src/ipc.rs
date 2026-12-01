@@ -1076,6 +1076,10 @@ pub struct SnapOverlayObservation {
     pub generation: Generation,
     /// The HUD to draw now, or `None` when no snap gesture shows one.
     pub overlay: Option<openlogi_workspaces_core::layout::SnapOverlayState>,
+    /// Live Arrange HUD snapshot when active on screen, else `None`.
+    pub arrange_hud: Option<openlogi_workspaces_core::wire::ArrangeHudState>,
+    /// Pointer-anchored Live Window Menu snapshot when open, else `None`.
+    pub window_menu: Option<openlogi_workspaces_core::wire::WindowMenuState>,
 }
 
 /// Long-poll snapshot of the native Workspaces subsystem.
@@ -1672,4 +1676,29 @@ pub trait Agent {
     async fn workspace_desktop_add(
         display_uuid: String,
     ) -> Result<bool, openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Apply explicit live window frames in one batch, pushing an undo entry.
+    async fn workspace_live_apply(
+        placements: Vec<openlogi_workspaces_core::wire::LivePlacement>,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Rank auto-layout suggestions for the arrangeable live windows on `display_uuid`.
+    async fn workspace_live_suggestions(
+        display_uuid: String,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::arrange::ArrangeSuggestion>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+
+    /// Auto-layout arrangeable live windows on `display_uuid` using `preset`.
+    async fn workspace_live_auto_layout(
+        display_uuid: String,
+        preset: openlogi_core::workspaces::AutoLayoutPreset,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Undo the latest live window change (from Live Mode, HUD, or window menu).
+    async fn workspace_live_undo() -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Dismiss any open Arrange HUD or pointer Window Menu overlay.
+    async fn workspace_live_dismiss_overlays();
 }

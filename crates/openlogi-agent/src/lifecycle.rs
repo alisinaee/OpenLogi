@@ -455,13 +455,46 @@ impl Armed {
                         tracing::info!(%id, "RunLaunchShortcut dispatched (runner arrives in Phase 9)");
                     }
                     ActionRequest::AutoLayoutActiveDisplay(preset) => {
-                        tracing::info!(?preset, "AutoLayoutActiveDisplay dispatched (live arrange arrives in Phase 8)");
+                        let ws = running.observable.workspaces().clone();
+                        drop(tokio::task::spawn_blocking(move || {
+                            let cfg = openlogi_core::config::Config::load_or_default()
+                                .unwrap_or_default()
+                                .app_settings
+                                .workspaces;
+                            if let Ok(displays) = ws.spaces()
+                                && let Some(first) = displays.first()
+                            {
+                                let _ = ws.live_auto_layout(
+                                    &first.display_identifier,
+                                    preset,
+                                    cfg.gaps,
+                                );
+                            }
+                        }));
                     }
                     ActionRequest::ShowArrangeHud => {
-                        tracing::info!("ShowArrangeHud dispatched (HUD arrives in Phase 8)");
+                        let ws = running.observable.workspaces().clone();
+                        drop(tokio::task::spawn_blocking(move || {
+                            let cfg = openlogi_core::config::Config::load_or_default()
+                                .unwrap_or_default()
+                                .app_settings
+                                .workspaces;
+                            if let Err(err) = ws.show_arrange_hud(None, cfg.gaps) {
+                                tracing::warn!(?err, "show arrange HUD failed");
+                            }
+                        }));
                     }
                     ActionRequest::ShowWindowMenu => {
-                        tracing::info!("ShowWindowMenu dispatched (pointer menu arrives in Phase 8)");
+                        let ws = running.observable.workspaces().clone();
+                        drop(tokio::task::spawn_blocking(move || {
+                            let cfg = openlogi_core::config::Config::load_or_default()
+                                .unwrap_or_default()
+                                .app_settings
+                                .workspaces;
+                            if let Err(err) = ws.show_window_menu_at_pointer(&cfg.size_presets) {
+                                tracing::warn!(?err, "show window menu failed");
+                            }
+                        }));
                     }
                 },
                 Ok(()) = ring.changed() => {

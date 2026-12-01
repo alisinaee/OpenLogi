@@ -1,6 +1,7 @@
 //! Agent-hosted native Workspaces runtime: owns [`WorkspaceManager`] and
 //! broadcasts [`WorkspaceObservation`] updates to long-polling IPC clients.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,31 +11,37 @@ use openlogi_core::switcher_layout::{
     WorkspacePreviewWindow, WorkspaceRowData, WorkspaceRowItem,
 };
 use openlogi_core::workspaces::{
-    DesktopTarget, DisplayRole, SizeTarget, WindowGaps, WindowPlacement, WindowSizeKind,
-    WindowSizePreset,
+    AutoLayoutPreset, DesktopTarget, DisplayRole, SizeTarget, WindowGaps, WindowPlacement,
+    WindowSizeKind, WindowSizePreset,
 };
 use openlogi_ipc::{Generation, OBSERVE_HOLD, WorkspaceObservation};
 use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::host_platform;
-use openlogi_workspaces::platform::WorkspacePlatform;
+use openlogi_workspaces::platform::{StepActionOutcome, WorkspacePlatform};
 use openlogi_workspaces::snap::SnapRuntime;
 use openlogi_workspaces::store::WorkspaceStore;
 use openlogi_workspaces::virtual_ws::VirtualWorkspaceController;
+use openlogi_workspaces_core::arrange::{ArrangeSuggestion, ArrangeWindow, layout_frames, suggest};
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
 use openlogi_workspaces_core::model::{AppRef, DisplaySpaces, Rect, SpacePlacement};
-use openlogi_workspaces_core::placement::{resolve_display, resolve_preset_kind, resolve_size, usable_frame};
+use openlogi_workspaces_core::placement::{
+    apply_resize_limits, resolve_display, resolve_preset_kind, resolve_size, usable_frame,
+};
 use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
 use openlogi_workspaces_core::restore::{
     LiveWindow, RestorePlan, RestoreReport, RestoreScope, RunProgress,
 };
 use openlogi_workspaces_core::wire::{
-    CaptureSelector, WindowTarget, WorkspaceCompareReport, WorkspaceError, WorkspaceHotkeyError,
-    WorkspaceSnapshot,
+    ArrangeHudState, CaptureSelector, LivePlacement, WindowMenuState, WindowTarget,
+    WorkspaceCompareReport, WorkspaceError, WorkspaceHotkeyError, WorkspaceSnapshot,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
 
 mod services;
+
+/// Maximum depth of the Live Mode / pointer-menu undo stack.
+const LIVE_UNDO_CAP: usize = 20;
 
 /// Agent-side runtime facade around [`WorkspaceManager`] with reactive
 /// [`WorkspaceObservation`] broadcasting.
@@ -48,6 +55,9 @@ pub struct WorkspaceRuntime {
     data_revision: AtomicU64,
     last_restored: Mutex<Option<Uuid>>,
     hotkey_errors: Mutex<Vec<WorkspaceHotkeyError>>,
+    live_undo_stack: Mutex<VecDeque<Vec<LivePlacement>>>,
+    arrange_hud_tx: watch::Sender<Option<ArrangeHudState>>,
+    window_menu_tx: watch::Sender<Option<WindowMenuState>>,
     services: Mutex<Option<services::Services>>,
 }
 
@@ -58,8 +68,13 @@ impl WorkspaceRuntime {
         let store = WorkspaceStore::default_for_openlogi().unwrap_or_else(|_| {
             WorkspaceStore::new(std::env::temp_dir().join("openlogi-workspaces"))
         });
+        Self::with_platform(store, host_platform())
+    }
+
+    /// Construct the runtime around an explicit [`WorkspaceStore`] and [`WorkspacePlatform`].
+    #[must_use]
+    pub fn with_platform(store: WorkspaceStore, platform: Arc<dyn WorkspacePlatform>) -> Self {
         let root_dir = store.root().to_path_buf();
-        let platform = host_platform();
         let snap = Arc::new(SnapRuntime::new(platform.clone()));
         let virtual_ws = Arc::new(VirtualWorkspaceController::new(platform.clone(), &root_dir));
         let recovered = virtual_ws.recover_stranded_on_startup();
@@ -75,6 +90,8 @@ impl WorkspaceRuntime {
             generation: 1,
             snapshot: Box::new(initial_snapshot),
         });
+        let (arrange_hud_tx, _) = watch::channel(None);
+        let (window_menu_tx, _) = watch::channel(None);
         Self {
             manager,
             platform,
@@ -85,8 +102,29 @@ impl WorkspaceRuntime {
             data_revision: AtomicU64::new(1),
             last_restored: Mutex::new(None),
             hotkey_errors: Mutex::new(Vec::new()),
+            live_undo_stack: Mutex::new(VecDeque::new()),
+            arrange_hud_tx,
+            window_menu_tx,
             services: Mutex::new(None),
         }
+    }
+
+    /// Subscribe to on-screen Arrange HUD visibility updates.
+    #[must_use]
+    pub fn subscribe_arrange_hud(&self) -> watch::Receiver<Option<ArrangeHudState>> {
+        self.arrange_hud_tx.subscribe()
+    }
+
+    /// Subscribe to pointer-anchored Window Menu updates.
+    #[must_use]
+    pub fn subscribe_window_menu(&self) -> watch::Receiver<Option<WindowMenuState>> {
+        self.window_menu_tx.subscribe()
+    }
+
+    /// Close both the Arrange HUD and the pointer Window Menu if open.
+    pub fn dismiss_live_overlays(&self) {
+        let _ = self.arrange_hud_tx.send(None);
+        let _ = self.window_menu_tx.send(None);
     }
 
     /// Start the background loop that applies persisted Space Guard, Auto Profile and
@@ -330,10 +368,25 @@ impl WorkspaceRuntime {
         let displays = platform
             .live_displays()
             .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let pointer = platform.pointer_location();
         let (pid, window_id, current_frame, current_display) = match target {
-            WindowTarget::Frontmost | WindowTarget::UnderPointer => {
+            WindowTarget::Frontmost => {
                 let win = self.frontmost_external_window()?;
                 (win.pid, win.window_id, win.frame, win.display_uuid)
+            }
+            WindowTarget::UnderPointer => {
+                let hit = pointer.and_then(|pt| platform.window_at_position(pt.x, pt.y));
+                let windows = self.windows_list().unwrap_or_default();
+                if let Some((hp, hw)) = hit
+                    && let Some(w) = windows
+                        .iter()
+                        .find(|w| w.pid == hp && w.window_id == hw && !is_own_openlogi_window(w))
+                {
+                    (w.pid, w.window_id, w.frame, w.display_uuid.clone())
+                } else {
+                    let win = self.frontmost_external_window()?;
+                    (win.pid, win.window_id, win.frame, win.display_uuid)
+                }
             }
             WindowTarget::Window { pid, window_id } => {
                 let found = self
@@ -351,7 +404,7 @@ impl WorkspaceRuntime {
         let pick = resolve_display(
             &placement.display,
             &displays,
-            None,
+            pointer,
             current_display.as_deref(),
         )
         .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
@@ -393,6 +446,7 @@ impl WorkspaceRuntime {
             return Ok(usable);
         }
 
+        let limits = platform.read_resize_limits(pid, window_id);
         let rect = resolve_size(
             &placement.size,
             presets,
@@ -400,10 +454,16 @@ impl WorkspaceRuntime {
             usable,
             gaps,
             current_frame,
-            None,
+            limits.as_ref(),
         );
+        self.push_live_undo(vec![LivePlacement {
+            pid,
+            window_id,
+            frame: current_frame,
+        }]);
         let _ = platform.place_window(pid, window_id, rect, true);
         let _ = platform.raise_window(pid, window_id);
+        self.dismiss_live_overlays();
         Ok(rect)
     }
 
@@ -746,6 +806,316 @@ impl WorkspaceRuntime {
         self.manager.verify_profile(id)
     }
 
+    fn push_live_undo(&self, snapshot: Vec<LivePlacement>) {
+        if snapshot.is_empty() {
+            return;
+        }
+        let mut stack = self
+            .live_undo_stack
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        while stack.len() >= LIVE_UNDO_CAP {
+            let _ = stack.pop_front();
+        }
+        stack.push_back(snapshot);
+    }
+
+    fn arrangeable_live_windows(
+        &self,
+        display_uuid: &str,
+    ) -> Result<(Rect, Vec<LiveWindow>), WorkspaceError> {
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let display = displays
+            .iter()
+            .find(|d| d.uuid.eq_ignore_ascii_case(display_uuid))
+            .cloned()
+            .ok_or_else(|| WorkspaceError::NotFound(format!("display '{display_uuid}' not found")))?;
+        let stages = platform.stage_geometry(&displays);
+        let st = stages
+            .iter()
+            .find(|s| s.display_uuid.eq_ignore_ascii_case(&display.uuid));
+        let usable = usable_frame(&display, st);
+
+        let spaces = self.spaces().unwrap_or_default();
+        let current_space_id = spaces
+            .iter()
+            .find(|ds| {
+                ds.display_identifier.eq_ignore_ascii_case(&display.uuid)
+                    || (display.is_main && ds.display_identifier.eq_ignore_ascii_case("Main"))
+            })
+            .map(|ds| ds.current_space_id);
+
+        let windows = self.windows_list()?;
+        let filtered = windows
+            .into_iter()
+            .filter(|w| {
+                !is_own_openlogi_window(w)
+                    && !w.is_minimized
+                    && !w.is_full_screen
+                    && !w.is_app_hidden
+                    && !w.is_in_stage_strip
+                    && !w.is_strip_thumbnail
+                    && w.display_uuid
+                        .as_deref()
+                        .is_some_and(|du| du.eq_ignore_ascii_case(&display.uuid))
+                    && current_space_id
+                        .is_none_or(|cid| w.space_ids.is_empty() || w.space_ids.contains(&cid))
+            })
+            .collect();
+        Ok((usable, filtered))
+    }
+
+    /// Move/resize live windows onto explicit `placements`, recording an undo
+    /// snapshot beforehand and enforcing any app-reported resize bounds.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if no live display/window operation can run.
+    pub fn live_apply(&self, placements: Vec<LivePlacement>) -> Result<usize, WorkspaceError> {
+        if placements.is_empty() {
+            return Ok(0);
+        }
+        let platform = self.manager.platform();
+        let displays = platform.live_displays().unwrap_or_default();
+        let stages = platform.stage_geometry(&displays);
+        let current_wins = self.windows_list().unwrap_or_default();
+
+        let mut undo_batch = Vec::with_capacity(placements.len());
+        let mut applied = 0_usize;
+
+        for p in &placements {
+            let orig = current_wins
+                .iter()
+                .find(|w| w.pid == p.pid && w.window_id == p.window_id)
+                .map(|w| w.frame)
+                .or_else(|| platform.read_window_frame(p.pid, p.window_id));
+            if let Some(frame) = orig {
+                undo_batch.push(LivePlacement {
+                    pid: p.pid,
+                    window_id: p.window_id,
+                    frame,
+                });
+            }
+        }
+        self.push_live_undo(undo_batch);
+
+        for p in placements {
+            let usable = displays
+                .iter()
+                .find(|d| {
+                    d.frame
+                        .contains_point(openlogi_workspaces_core::model::Point::new(
+                            p.frame.mid_x(),
+                            p.frame.mid_y(),
+                        ))
+                })
+                .or_else(|| displays.iter().find(|d| d.is_main))
+                .or_else(|| displays.first())
+                .map_or(p.frame, |d| {
+                    let st = stages
+                        .iter()
+                        .find(|s| s.display_uuid.eq_ignore_ascii_case(&d.uuid));
+                    usable_frame(d, st)
+                });
+            let limits = platform.read_resize_limits(p.pid, p.window_id);
+            let target = apply_resize_limits(p.frame, usable, limits.as_ref());
+            if matches!(
+                platform.place_window(p.pid, p.window_id, target, false),
+                StepActionOutcome::Ok { .. }
+            ) {
+                applied += 1;
+            }
+        }
+        self.dismiss_live_overlays();
+        Ok(applied)
+    }
+
+    /// Compute auto-layout suggestions for arrangeable live windows on `display_uuid`.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if `display_uuid` is missing or window lookup fails.
+    pub fn live_suggestions(
+        &self,
+        display_uuid: &str,
+        gaps: WindowGaps,
+    ) -> Result<Vec<ArrangeSuggestion>, WorkspaceError> {
+        let (usable, wins) = self.arrangeable_live_windows(display_uuid)?;
+        let arrange_wins: Vec<ArrangeWindow> = wins
+            .iter()
+            .enumerate()
+            .map(|(i, w)| ArrangeWindow {
+                id: w.window_id,
+                pid: w.pid,
+                frame: w.frame,
+                min_size: self
+                    .manager
+                    .platform()
+                    .read_resize_limits(w.pid, w.window_id)
+                    .and_then(|l| l.min_size),
+                is_focused: i == 0,
+            })
+            .collect();
+        Ok(suggest(&arrange_wins, usable, gaps))
+    }
+
+    /// Auto-layout all arrangeable windows on `display_uuid` using `preset`.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if `display_uuid` is missing or placement fails.
+    pub fn live_auto_layout(
+        &self,
+        display_uuid: &str,
+        preset: AutoLayoutPreset,
+        gaps: WindowGaps,
+    ) -> Result<usize, WorkspaceError> {
+        let (usable, wins) = self.arrangeable_live_windows(display_uuid)?;
+        if wins.is_empty() {
+            return Ok(0);
+        }
+        let arrange_wins: Vec<ArrangeWindow> = wins
+            .iter()
+            .enumerate()
+            .map(|(i, w)| ArrangeWindow {
+                id: w.window_id,
+                pid: w.pid,
+                frame: w.frame,
+                min_size: None,
+                is_focused: i == 0,
+            })
+            .collect();
+        let frames = layout_frames(preset, &arrange_wins, usable, gaps);
+        let placements = frames
+            .into_iter()
+            .map(|(key, frame)| LivePlacement {
+                pid: key.pid,
+                window_id: key.window_id,
+                frame,
+            })
+            .collect();
+        self.live_apply(placements)
+    }
+
+    /// Restore the most recent batch of live window frames from the 20-entry undo stack.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError::NotFound`] if the undo stack is empty.
+    pub fn live_undo(&self) -> Result<usize, WorkspaceError> {
+        let batch = self
+            .live_undo_stack
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_back()
+            .ok_or_else(|| WorkspaceError::NotFound("nothing to undo".into()))?;
+        let platform = self.manager.platform();
+        let mut restored = 0_usize;
+        for p in batch {
+            if matches!(
+                platform.place_window(p.pid, p.window_id, p.frame, false),
+                StepActionOutcome::Ok { .. }
+            ) {
+                restored += 1;
+            }
+        }
+        self.dismiss_live_overlays();
+        Ok(restored)
+    }
+
+    /// Show (or toggle off) the on-screen Arrange HUD on `display_uuid` (or pointer display).
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if display lookup fails.
+    pub fn show_arrange_hud(
+        &self,
+        display_uuid: Option<&str>,
+        gaps: WindowGaps,
+    ) -> Result<(), WorkspaceError> {
+        if self.arrange_hud_tx.borrow().is_some() && display_uuid.is_none() {
+            let _ = self.arrange_hud_tx.send(None);
+            return Ok(());
+        }
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let pointer = platform.pointer_location();
+        let target = if let Some(du) = display_uuid {
+            displays
+                .iter()
+                .find(|d| d.uuid.eq_ignore_ascii_case(du))
+                .cloned()
+        } else {
+            resolve_display(&DisplayRole::UnderPointer, &displays, pointer, None).map(|p| p.display)
+        }
+        .ok_or_else(|| WorkspaceError::NotFound("no target display".into()))?;
+        let suggestions = self.live_suggestions(&target.uuid, gaps)?;
+        let _ = self.window_menu_tx.send(None);
+        let _ = self.arrange_hud_tx.send(Some(ArrangeHudState {
+            display_uuid: target.uuid,
+            display_frame: target.frame,
+            suggestions,
+        }));
+        Ok(())
+    }
+
+    /// Show (or dismiss) the pointer-anchored Quick Window Menu for the window under the pointer.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if display/window inspection fails.
+    pub fn show_window_menu_at_pointer(
+        &self,
+        presets: &[WindowSizePreset],
+    ) -> Result<(), WorkspaceError> {
+        if self.window_menu_tx.borrow().is_some() {
+            let _ = self.window_menu_tx.send(None);
+            return Ok(());
+        }
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let pointer = platform
+            .pointer_location()
+            .unwrap_or_else(|| openlogi_workspaces_core::model::Point::new(400.0, 300.0));
+        let hit = platform.window_at_position(pointer.x, pointer.y);
+        let windows = self.windows_list().unwrap_or_default();
+        let win = hit
+            .and_then(|(hp, hw)| {
+                windows
+                    .iter()
+                    .find(|w| w.pid == hp && w.window_id == hw && !is_own_openlogi_window(w))
+                    .cloned()
+            })
+            .or_else(|| self.frontmost_external_window().ok())
+            .ok_or_else(|| WorkspaceError::NotFound("no window under pointer".into()))?;
+        let host = resolve_display(
+            &DisplayRole::UnderPointer,
+            &displays,
+            Some(pointer),
+            win.display_uuid.as_deref(),
+        )
+        .map(|p| p.display)
+        .ok_or_else(|| WorkspaceError::NotFound("no host display".into()))?;
+        let _ = self.arrange_hud_tx.send(None);
+        let _ = self.window_menu_tx.send(Some(WindowMenuState {
+            target: WindowTarget::Window {
+                pid: win.pid,
+                window_id: win.window_id,
+            },
+            pointer,
+            display_uuid: host.uuid,
+            display_frame: host.frame,
+            app_name: win.app.name,
+            window_title: win.title,
+            is_full_screen: win.is_full_screen,
+            is_minimized: win.is_minimized,
+            displays: displays.into_iter().map(|d| (d.uuid, d.name)).collect(),
+            size_presets: presets.iter().filter(|p| p.show_in_menus).cloned().collect(),
+        }));
+        Ok(())
+    }
+
     /// Create one new macOS Desktop Space on `display_uuid` via Mission Control.
     ///
     /// # Errors
@@ -829,6 +1199,14 @@ fn compose_snapshot(
         hotkey_errors: hotkey_errors.to_vec(),
         stage,
     }
+}
+
+fn is_own_openlogi_window(w: &LiveWindow) -> bool {
+    w.app
+        .bundle_id
+        .as_deref()
+        .is_some_and(|b| b.starts_with("org.openlogi."))
+        || w.app.name.eq_ignore_ascii_case("OpenLogi")
 }
 
 fn unix_now_ms() -> i64 {
@@ -978,4 +1356,278 @@ fn build_profile_preview(
         });
     }
     (preview_displays, preview_windows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openlogi_core::workspaces::AutoLayoutPreset;
+    use openlogi_workspaces::platform::{PlatformError, StepActionOutcome};
+    use openlogi_workspaces_core::model::{CatalogWindow, DisplayIdentity, SpaceKind};
+    use openlogi_workspaces_core::profile::{SavedStage, WindowResizeLimits};
+    use openlogi_workspaces_core::stage_manager::StageGeometry;
+    use std::sync::Mutex as StdMutex;
+
+    struct FakeLivePlatform {
+        displays: Vec<DisplayIdentity>,
+        spaces: Vec<DisplaySpaces>,
+        windows: StdMutex<Vec<LiveWindow>>,
+        limits: StdMutex<std::collections::BTreeMap<(i32, u32), WindowResizeLimits>>,
+        placed: StdMutex<Vec<(i32, u32, Rect)>>,
+        pointer: Option<openlogi_workspaces_core::model::Point>,
+        hit: Option<(i32, u32)>,
+    }
+
+    impl FakeLivePlatform {
+        fn new(windows: Vec<LiveWindow>) -> Self {
+            Self {
+                displays: vec![DisplayIdentity {
+                    uuid: "MAIN".to_owned(),
+                    name: "Main".to_owned(),
+                    frame: Rect::new(0.0, 0.0, 1600.0, 900.0),
+                    visible_frame: Rect::new(0.0, 25.0, 1600.0, 875.0),
+                    vendor_id: 0,
+                    model_id: 0,
+                    serial: 0,
+                    is_main: true,
+                    is_built_in: true,
+                    scale: 2.0,
+                }],
+                spaces: vec![DisplaySpaces {
+                    display_identifier: "MAIN".to_owned(),
+                    display_name: Some("Main".to_owned()),
+                    current_space_id: 1,
+                    spaces: vec![openlogi_workspaces_core::model::SpaceInfo {
+                        id: 1,
+                        uuid: "S1".to_owned(),
+                        index: 0,
+                        kind: SpaceKind::Desktop,
+                        is_current: true,
+                        full_screen_owner_pid: None,
+                        full_screen_window_ids: Vec::new(),
+                        owner_app_names: Vec::new(),
+                    }],
+                }],
+                windows: StdMutex::new(windows),
+                limits: StdMutex::new(std::collections::BTreeMap::new()),
+                placed: StdMutex::new(Vec::new()),
+                pointer: None,
+                hit: None,
+            }
+        }
+    }
+
+    impl WorkspacePlatform for FakeLivePlatform {
+        fn accessibility_granted(&self) -> bool {
+            true
+        }
+        fn skylight_health(&self) -> openlogi_workspaces_core::wire::SkyLightHealth {
+            Default::default()
+        }
+        fn live_stage_manager(&self) -> Option<bool> {
+            Some(false)
+        }
+        fn live_displays(&self) -> Result<Vec<DisplayIdentity>, PlatformError> {
+            Ok(self.displays.clone())
+        }
+        fn display_spaces(&self) -> Result<Vec<DisplaySpaces>, PlatformError> {
+            Ok(self.spaces.clone())
+        }
+        fn window_catalog(&self) -> Result<Vec<CatalogWindow>, PlatformError> {
+            Ok(Vec::new())
+        }
+        fn live_windows(&self) -> Result<Vec<LiveWindow>, PlatformError> {
+            Ok(self.windows.lock().unwrap().clone())
+        }
+        fn launch_app(&self, _: &AppRef, _: u32) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+        fn hide_app(&self, _: &AppRef) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+        fn quit_app(&self, _: &AppRef) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+        fn move_window_to_space(&self, _: u32, _: u64) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+        fn place_window(
+            &self,
+            pid: i32,
+            window_id: u32,
+            target_frame: Rect,
+            _unminimize: bool,
+        ) -> StepActionOutcome {
+            self.placed.lock().unwrap().push((pid, window_id, target_frame));
+            let mut wins = self.windows.lock().unwrap();
+            if let Some(w) = wins.iter_mut().find(|w| w.pid == pid && w.window_id == window_id) {
+                w.frame = target_frame;
+            }
+            StepActionOutcome::ok_frame(target_frame)
+        }
+        fn set_full_screen(&self, _: i32, _: u32, _: bool) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+        fn raise_window(&self, _: i32, _: u32) -> StepActionOutcome {
+            StepActionOutcome::ok()
+        }
+        fn read_window_frame(&self, pid: i32, window_id: u32) -> Option<Rect> {
+            self.windows
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|w| w.pid == pid && w.window_id == window_id)
+                .map(|w| w.frame)
+        }
+        fn stage_geometry(&self, _: &[DisplayIdentity]) -> Vec<StageGeometry> {
+            Vec::new()
+        }
+        fn pointer_location(&self) -> Option<openlogi_workspaces_core::model::Point> {
+            self.pointer
+        }
+        fn window_at_position(&self, _: f64, _: f64) -> Option<(i32, u32)> {
+            self.hit
+        }
+        fn read_resize_limits(&self, pid: i32, window_id: u32) -> Option<WindowResizeLimits> {
+            self.limits.lock().unwrap().get(&(pid, window_id)).copied()
+        }
+    }
+
+    fn live_win(id: u32, x: f64, width: f64) -> LiveWindow {
+        LiveWindow {
+            window_id: id,
+            pid: 100 + i32::try_from(id).unwrap_or(0),
+            app: AppRef::new(Some("com.apple.TextEdit"), "TextEdit"),
+            title: Some(format!("Doc {id}")),
+            document_path: None,
+            index_in_app: id,
+            frame: Rect::new(x, 60.0, width, 400.0),
+            space_ids: vec![1],
+            display_uuid: Some("MAIN".to_owned()),
+            is_minimized: false,
+            is_full_screen: false,
+            is_on_screen: true,
+            is_app_hidden: false,
+            is_strip_thumbnail: false,
+            is_in_stage_strip: false,
+            stage: None,
+            server_bounds: None,
+        }
+    }
+
+    fn runtime_with(platform: Arc<FakeLivePlatform>) -> WorkspaceRuntime {
+        let dir = std::env::temp_dir().join(format!("openlogi-live-test-{}", Uuid::new_v4()));
+        WorkspaceRuntime::with_platform(WorkspaceStore::new(dir), platform)
+    }
+
+    #[test]
+    fn live_apply_records_undo_and_restores_old_frames() {
+        let orig = Rect::new(40.0, 60.0, 500.0, 400.0);
+        let plat = Arc::new(FakeLivePlatform::new(vec![live_win(1, orig.x, orig.width)]));
+        let rt = runtime_with(plat.clone());
+
+        let moved = Rect::new(200.0, 100.0, 700.0, 600.0);
+        let n = rt
+            .live_apply(vec![LivePlacement {
+                pid: 101,
+                window_id: 1,
+                frame: moved,
+            }])
+            .expect("apply");
+        assert_eq!(n, 1);
+        assert_eq!(plat.windows.lock().unwrap()[0].frame, moved);
+
+        let restored = rt.live_undo().expect("undo");
+        assert_eq!(restored, 1);
+        assert_eq!(plat.windows.lock().unwrap()[0].frame, orig);
+    }
+
+    #[test]
+    fn live_undo_stack_is_bounded_at_20_entries() {
+        let plat = Arc::new(FakeLivePlatform::new(vec![live_win(1, 0.0, 500.0)]));
+        let rt = runtime_with(plat.clone());
+        for i in 1..=25_u32 {
+            let x = f64::from(i) * 10.0;
+            let _ = rt
+                .live_apply(vec![LivePlacement {
+                    pid: 101,
+                    window_id: 1,
+                    frame: Rect::new(x, 60.0, 500.0, 400.0),
+                }])
+                .unwrap();
+        }
+        let mut undone = 0;
+        while rt.live_undo().is_ok() {
+            undone += 1;
+        }
+        assert_eq!(undone, 20);
+        assert!((plat.windows.lock().unwrap()[0].frame.x - 50.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn live_suggestions_filter_minimized_fullscreen_hidden_strip_and_other_desktops() {
+        let mut w_ok = live_win(1, 20.0, 400.0);
+        w_ok.title = Some("Keep".into());
+        let mut w_min = live_win(2, 100.0, 400.0);
+        w_min.is_minimized = true;
+        let mut w_fs = live_win(3, 200.0, 400.0);
+        w_fs.is_full_screen = true;
+        let mut w_hidden = live_win(4, 300.0, 400.0);
+        w_hidden.is_app_hidden = true;
+        let mut w_strip = live_win(5, 400.0, 400.0);
+        w_strip.is_in_stage_strip = true;
+        w_strip.stage = Some(SavedStage {
+            group: 2,
+            is_active: false,
+            is_heuristic: false,
+        });
+        let mut w_other_space = live_win(6, 500.0, 400.0);
+        w_other_space.space_ids = vec![99];
+
+        let plat = Arc::new(FakeLivePlatform::new(vec![
+            w_ok,
+            w_min,
+            w_fs,
+            w_hidden,
+            w_strip,
+            w_other_space,
+        ]));
+        let rt = runtime_with(plat);
+        let offers = rt
+            .live_suggestions("MAIN", WindowGaps::default())
+            .expect("suggestions");
+        assert!(!offers.is_empty());
+        assert_eq!(offers[0].frames.len(), 1);
+        assert_eq!(offers[0].frames[0].0.window_id, 1);
+
+        let applied = rt
+            .live_auto_layout("MAIN", AutoLayoutPreset::Columns, WindowGaps::default())
+            .expect("auto layout");
+        assert_eq!(applied, 1);
+    }
+
+    #[test]
+    fn live_apply_clamps_to_resize_min_size() {
+        let plat = Arc::new(FakeLivePlatform::new(vec![live_win(1, 40.0, 700.0)]));
+        plat.limits.lock().unwrap().insert(
+            (101, 1),
+            WindowResizeLimits {
+                min_size: Some(openlogi_workspaces_core::model::Size::new(620.0, 480.0)),
+                max_size: None,
+                fixed_size: false,
+                probed: true,
+            },
+        );
+        let rt = runtime_with(plat.clone());
+        let _ = rt
+            .live_apply(vec![LivePlacement {
+                pid: 101,
+                window_id: 1,
+                frame: Rect::new(40.0, 60.0, 200.0, 200.0),
+            }])
+            .expect("apply");
+        let after = plat.windows.lock().unwrap()[0].frame;
+        assert!(after.width >= 620.0);
+        assert!(after.height >= 480.0);
+    }
 }

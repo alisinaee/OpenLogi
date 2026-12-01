@@ -2119,6 +2119,31 @@ fn workspaces_wire_round_trip() {
         })
         .is_empty()
     );
+    assert!(
+        !wire_bytes(&AgentRequest::WorkspaceLiveApply {
+            placements: vec![openlogi_workspaces_core::wire::LivePlacement {
+                pid: 42,
+                window_id: 7,
+                frame: openlogi_workspaces_core::model::Rect::new(0.0, 25.0, 800.0, 600.0),
+            }],
+        })
+        .is_empty()
+    );
+    assert!(
+        !wire_bytes(&AgentRequest::WorkspaceLiveSuggestions {
+            display_uuid: "MAIN".to_owned(),
+        })
+        .is_empty()
+    );
+    assert!(
+        !wire_bytes(&AgentRequest::WorkspaceLiveAutoLayout {
+            display_uuid: "MAIN".to_owned(),
+            preset: openlogi_core::workspaces::AutoLayoutPreset::Columns,
+        })
+        .is_empty()
+    );
+    assert!(!wire_bytes(&AgentRequest::WorkspaceLiveUndo {}).is_empty());
+    assert!(!wire_bytes(&AgentRequest::WorkspaceLiveDismissOverlays {}).is_empty());
 }
 
 #[test]
@@ -2131,6 +2156,8 @@ fn snap_overlay_wire() {
     assert_round_trip(&SnapOverlayObservation {
         generation: 3,
         overlay: None,
+        arrange_hud: None,
+        window_menu: None,
     });
     assert_round_trip(&SnapOverlayObservation {
         generation: 4,
@@ -2145,5 +2172,7 @@ fn snap_overlay_wire() {
             }],
             active_zone_index: Some(0),
         }),
+        arrange_hud: None,
+        window_menu: None,
     });
 }

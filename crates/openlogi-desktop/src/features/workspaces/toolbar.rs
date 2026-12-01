@@ -30,6 +30,7 @@ pub(super) fn render_toolbar(
 ) -> impl IntoElement {
     let is_view = view.mode == StudioMode::View;
     let is_edit = view.mode == StudioMode::Edit;
+    let is_live = view.mode == StudioMode::Live;
     let is_layouts = view.mode == StudioMode::Layouts;
     let has_profile = view.selected_profile_id.is_some();
     let is_dirty = view.draft.as_ref().is_some_and(DraftSession::is_dirty);
@@ -147,6 +148,16 @@ pub(super) fn render_toolbar(
             )
             .on_click(cx.listener(|v, _, _, cx| {
                 v.enter_edit_mode(cx);
+            })),
+        )
+        .child(
+            mode_btn(
+                "studio-mode-live",
+                tr!("workspaces.toolbar.mode_live"),
+                is_live,
+            )
+            .on_click(cx.listener(|v, _, _, cx| {
+                v.enter_live_mode(cx);
             })),
         )
         .child(

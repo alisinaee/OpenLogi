@@ -1216,6 +1216,8 @@ impl Agent for MockAgent {
         openlogi_ipc::SnapOverlayObservation {
             generation: since.max(1),
             overlay: None,
+            arrange_hud: None,
+            window_menu: None,
         }
     }
 
@@ -1486,6 +1488,50 @@ impl Agent for MockAgent {
     ) -> Result<bool, openlogi_workspaces_core::wire::WorkspaceError> {
         let _ = display_uuid;
         Ok(true)
+    }
+
+    async fn workspace_live_apply(
+        self,
+        _: Context,
+        placements: Vec<openlogi_workspaces_core::wire::LivePlacement>,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.live_apply(placements)
+    }
+
+    async fn workspace_live_suggestions(
+        self,
+        _: Context,
+        display_uuid: String,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::arrange::ArrangeSuggestion>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces
+            .live_suggestions(&display_uuid, openlogi_core::workspaces::WindowGaps::default())
+    }
+
+    async fn workspace_live_auto_layout(
+        self,
+        _: Context,
+        display_uuid: String,
+        preset: openlogi_core::workspaces::AutoLayoutPreset,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.live_auto_layout(
+            &display_uuid,
+            preset,
+            openlogi_core::workspaces::WindowGaps::default(),
+        )
+    }
+
+    async fn workspace_live_undo(
+        self,
+        _: Context,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.live_undo()
+    }
+
+    async fn workspace_live_dismiss_overlays(self, _: Context) {
+        self.workspaces.dismiss_live_overlays();
     }
 
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {

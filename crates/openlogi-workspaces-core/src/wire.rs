@@ -2,11 +2,12 @@
 //! `openlogi-agent`, `openlogi-desktop`, `openlogi-overlay`, and `openlogi-cli`.
 
 use openlogi_core::binding::KeyCombo;
-use openlogi_core::workspaces::WorkspaceHotkeySlot;
+use openlogi_core::workspaces::{WindowSizePreset, WorkspaceHotkeySlot};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::{DisplayIdentity, Rect};
+use crate::arrange::ArrangeSuggestion;
+use crate::model::{DisplayIdentity, Point, Rect};
 use crate::profile::WorkspaceProfileSummary;
 use crate::restore::RunProgress;
 use crate::stage_manager::StageGeometry;
@@ -175,4 +176,57 @@ pub enum WorkspaceError {
     InvalidInput(String),
     /// Internal runtime or I/O failure.
     Runtime(String),
+}
+
+/// One live window move/resize request in global top-left display points.
+///
+/// Append-only: crosses positional bincode IPC.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LivePlacement {
+    /// Owning OS process ID.
+    pub pid: i32,
+    /// OS `CGWindowID`.
+    pub window_id: u32,
+    /// Target frame in global top-left coordinates.
+    pub frame: Rect,
+}
+
+/// Overlay snapshot for the interactive on-screen Arrange HUD.
+///
+/// Append-only: crosses positional bincode IPC.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArrangeHudState {
+    /// Target display UUID.
+    pub display_uuid: String,
+    /// Target display frame in global top-left coordinates.
+    pub display_frame: Rect,
+    /// Ranked auto-layout suggestions computed for the active Desktop on that display.
+    pub suggestions: Vec<ArrangeSuggestion>,
+}
+
+/// Overlay snapshot for the pointer-anchored Quick Window Action Menu.
+///
+/// Append-only: crosses positional bincode IPC.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowMenuState {
+    /// Target OS window captured when the menu opened.
+    pub target: WindowTarget,
+    /// Screen pointer coordinates where the menu was summoned.
+    pub pointer: Point,
+    /// Host display UUID.
+    pub display_uuid: String,
+    /// Host display frame in global top-left coordinates (for positioning).
+    pub display_frame: Rect,
+    /// Owning application name.
+    pub app_name: String,
+    /// Optional window title.
+    pub window_title: Option<String>,
+    /// Whether the target window is currently native full-screen.
+    pub is_full_screen: bool,
+    /// Whether the target window is currently minimized.
+    pub is_minimized: bool,
+    /// Connected displays `(uuid, name)`.
+    pub displays: Vec<(String, String)>,
+    /// Available `WindowSizePreset` buttons marked `show_in_menus`.
+    pub size_presets: Vec<WindowSizePreset>,
 }

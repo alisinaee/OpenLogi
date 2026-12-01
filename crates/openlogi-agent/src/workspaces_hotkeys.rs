@@ -240,10 +240,19 @@ fn dispatch_slot(observable: &Arc<ObservableState>, slot: WorkspaceHotkeySlot) {
             }
         }
         WorkspaceHotkeySlot::ArrangeHud => {
-            info!("ArrangeHud hotkey fired (HUD arrives in Phase 8)");
+            let gaps = Config::load_or_default()
+                .unwrap_or_default()
+                .app_settings
+                .workspaces
+                .gaps;
+            if let Err(err) = ws.show_arrange_hud(None, gaps) {
+                warn!(?err, "ArrangeHud shortcut failed");
+            }
         }
         WorkspaceHotkeySlot::UndoLiveChange => {
-            info!("UndoLiveChange hotkey fired (live undo stack arrives in Phase 8)");
+            if let Err(err) = ws.live_undo() {
+                warn!(?err, "UndoLiveChange shortcut failed");
+            }
         }
     }
 }

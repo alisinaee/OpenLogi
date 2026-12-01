@@ -1,8 +1,9 @@
 //! Platform abstraction traits for deterministic testing and cross-OS compilation.
 
 use openlogi_workspaces_core::model::{
-    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect,
+    AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Point, Rect,
 };
+use openlogi_workspaces_core::profile::WindowResizeLimits;
 use openlogi_workspaces_core::restore::LiveWindow;
 use openlogi_workspaces_core::wire::SkyLightHealth;
 use thiserror::Error;
@@ -123,5 +124,17 @@ pub trait WorkspacePlatform: Send + Sync {
         unminimize: bool,
     ) -> StepActionOutcome {
         self.place_window(pid, window_id, target_frame, unminimize)
+    }
+    /// Current screen pointer coordinates in global top-left display points.
+    fn pointer_location(&self) -> Option<Point> {
+        None
+    }
+    /// Hit-test the external window `(pid, window_id)` at screen point `(x, y)`.
+    fn window_at_position(&self, _x: f64, _y: f64) -> Option<(i32, u32)> {
+        None
+    }
+    /// Read Accessibility min/max resize limits (`AXMinimumSize` / `AXMaximumSize`) for `(pid, window_id)`.
+    fn read_resize_limits(&self, _pid: i32, _window_id: u32) -> Option<WindowResizeLimits> {
+        None
     }
 }

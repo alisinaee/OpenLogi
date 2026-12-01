@@ -57,6 +57,20 @@ pub(crate) enum OverlayCommand {
     SwitcherClipboard(openlogi_ipc::SwitcherClipboardAction),
     /// An interactive workspace or display-placement action from the App Switcher.
     SwitcherWorkspace(openlogi_ipc::SwitcherWorkspaceAction),
+    /// Apply a [`WindowPlacement`] from the Live Arrange HUD or pointer Window Menu.
+    WindowApply {
+        target: openlogi_workspaces_core::wire::WindowTarget,
+        placement: openlogi_core::workspaces::WindowPlacement,
+    },
+    /// Run Live Auto-layout on `display_uuid` from the Arrange HUD or pointer Window Menu.
+    LiveAutoLayout {
+        display_uuid: String,
+        preset: openlogi_core::workspaces::AutoLayoutPreset,
+    },
+    /// Undo the last Live window change.
+    LiveUndo,
+    /// Dismiss any open Arrange HUD or pointer Window Menu.
+    LiveDismissOverlays,
 }
 
 impl OverlayCommand {
@@ -208,6 +222,8 @@ const fn no_snap_overlay() -> SnapOverlayObservation {
     SnapOverlayObservation {
         generation: 0,
         overlay: None,
+        arrange_hud: None,
+        window_menu: None,
     }
 }
 
@@ -537,6 +553,22 @@ async fn send_command(client: &AgentClient, command: OverlayCommand) -> bool {
         OverlayCommand::SwitcherWorkspace(action) => {
             client.switcher_workspace_action(ctx, action).await.is_ok()
         }
+        OverlayCommand::WindowApply { target, placement } => client
+            .workspace_window_apply(ctx, target, placement)
+            .await
+            .is_ok(),
+        OverlayCommand::LiveAutoLayout {
+            display_uuid,
+            preset,
+        } => client
+            .workspace_live_auto_layout(ctx, display_uuid, preset)
+            .await
+            .is_ok(),
+        OverlayCommand::LiveUndo => client.workspace_live_undo(ctx).await.is_ok(),
+        OverlayCommand::LiveDismissOverlays => client
+            .workspace_live_dismiss_overlays(ctx)
+            .await
+            .is_ok(),
     }
 }
 

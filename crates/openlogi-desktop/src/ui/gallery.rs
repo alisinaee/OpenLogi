@@ -234,6 +234,7 @@ impl ComponentGallery {
             .child(Self::battery_panel(pal))
             .child(Self::stage_strip_panel(pal))
             .child(Self::studio_context_menu_panel(pal))
+            .child(Self::size_preset_preview_panel(pal))
             .child(gallery_panel(
                 "Status and retry",
                 IconName::Settings,
@@ -740,6 +741,46 @@ impl ComponentGallery {
                         .text_color(pal.text_muted)
                         .child("Stage Manager strip groups rendered alongside monitor cards."),
                 ),
+            pal,
+        )
+    }
+
+    fn size_preset_preview_panel(pal: Palette) -> gpui::Div {
+        use openlogi_core::workspaces::{Anchor9, WindowSizeKind};
+
+        let samples = [
+            (
+                "Left ½",
+                WindowSizeKind::RelativeRect {
+                    x_milli: 0,
+                    y_milli: 0,
+                    w_milli: 500,
+                    h_milli: 1000,
+                },
+            ),
+            (
+                "Top-Right ¼",
+                WindowSizeKind::Anchored {
+                    w_milli: 500,
+                    h_milli: 500,
+                    anchor: Anchor9::TopRight,
+                },
+            ),
+            ("Full", WindowSizeKind::NativeFullScreen),
+        ];
+        let previews = samples.into_iter().fold(h_flex().gap_3().items_center(), |row, (lbl, kind)| {
+            row.child(
+                v_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(crate::windows::settings::workspaces::size_presets::SizePresetMiniPreview::new(kind))
+                    .child(div().text_caption().text_color(pal.text_muted).child(lbl)),
+            )
+        });
+        gallery_panel(
+            "SizePresetMiniPreview",
+            IconName::LayoutDashboard,
+            previews,
             pal,
         )
     }

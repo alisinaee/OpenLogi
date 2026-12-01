@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{CFBoolean, CFData, CFRetained, CFString, CFType, CGPoint, CGSize};
+use objc2_core_graphics::CGEvent;
 use openlogi_inject::macos_platform::{
     app_services_symbol, attr_bool, attr_string, ax_window_id, copy_attr, elements,
 };
-use openlogi_workspaces_core::model::Rect;
+use openlogi_workspaces_core::model::{Point, Rect, Size};
+use openlogi_workspaces_core::profile::WindowResizeLimits;
 
 use crate::platform::StepActionOutcome;
 
@@ -161,6 +163,75 @@ fn remote_window_element(pid: i32, window_id: u32) -> Option<CFRetained<AXUIElem
 pub fn read_window_frame(pid: i32, window_id: u32) -> Option<Rect> {
     let win = find_window_element(pid, window_id)?;
     read_element_frame(&win)
+}
+
+/// Read current pointer coordinates in global top-left display points.
+#[must_use]
+pub fn pointer_location() -> Option<Point> {
+    let event = CGEvent::new(None)?;
+    let loc = CGEvent::location(Some(&event));
+    Some(Point::new(loc.x, loc.y))
+}
+
+/// Hit-test the top-most Accessibility window `(pid, window_id)` at screen point `(x, y)`.
+#[must_use]
+pub fn window_at_position(x: f64, y: f64) -> Option<(i32, u32)> {
+    // SAFETY: `new_system_wide` creates a retained system-wide `AXUIElement`.
+    let system = unsafe { AXUIElement::new_system_wide() };
+    let mut raw: *const AXUIElement = std::ptr::null();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "AXUIElementCopyElementAtPosition takes C float coordinates"
+    )]
+    // SAFETY: `system` is live and `raw` is a writable out-pointer initialized on AXError::Success.
+    let err = unsafe { system.copy_element_at_position(x as f32, y as f32, NonNull::from(&mut raw)) };
+    let ptr = NonNull::new(raw.cast_mut())?;
+    // SAFETY: Copy-rule ownership adopted into `CFRetained`.
+    let hit = unsafe { CFRetained::from_raw(ptr) };
+    if err != AXError::Success {
+        return None;
+    }
+
+    let win_el = if ax_window_id(&hit).is_some() {
+        hit
+    } else {
+        copy_attr(&hit, &CFString::from_static_str("AXWindow"))?
+            .downcast::<AXUIElement>()
+            .ok()?
+    };
+    let window_id = ax_window_id(&win_el)?;
+    let mut pid: i32 = 0;
+    // SAFETY: `win_el` is a live `AXUIElement` and `&mut pid` is valid.
+    let pid_err = unsafe { win_el.pid(NonNull::from(&mut pid)) };
+    (pid_err == AXError::Success && pid > 0).then_some((pid, window_id))
+}
+
+/// Read `AXMinimumSize` and `AXMaximumSize` for `(pid, window_id)` if the app exposes them.
+#[must_use]
+pub fn read_resize_limits(pid: i32, window_id: u32) -> Option<WindowResizeLimits> {
+    let win = find_window_element(pid, window_id)?;
+    let min_size = read_ax_size(&win, "AXMinimumSize");
+    let max_size = read_ax_size(&win, "AXMaximumSize");
+    (min_size.is_some() || max_size.is_some()).then_some(WindowResizeLimits {
+        min_size,
+        max_size,
+        ..Default::default()
+    })
+}
+
+fn read_ax_size(win: &AXUIElement, attr: &'static str) -> Option<Size> {
+    let size_val = copy_attr(win, &CFString::from_static_str(attr))?
+        .downcast::<AXValue>()
+        .ok()?;
+    let mut size = CGSize::ZERO;
+    // SAFETY: `size` is a live `CGSize` matching `AXValueType::CGSize`.
+    let got = unsafe {
+        size_val.value(
+            AXValueType::CGSize,
+            NonNull::from(&mut size).cast::<c_void>(),
+        )
+    };
+    (got && size.width > 0.0 && size.height > 0.0).then_some(Size::new(size.width, size.height))
 }
 
 fn read_element_frame(win: &AXUIElement) -> Option<Rect> {

@@ -97,8 +97,11 @@ impl AgentServer {
     ) -> (Self, tokio::sync::mpsc::UnboundedReceiver<ClientKind>) {
         let ring_haptics = RingHapticPlayer::spawn(shared.clone());
         let (demand, declarations) = tokio::sync::mpsc::unbounded_channel();
-        let snap_overlay =
-            spawn_snap_overlay_feed(observable.workspaces().snap().subscribe_overlay());
+        let snap_overlay = spawn_snap_overlay_feed(
+            observable.workspaces().snap().subscribe_overlay(),
+            observable.workspaces().subscribe_arrange_hud(),
+            observable.workspaces().subscribe_window_menu(),
+        );
         (
             Self {
                 orchestrator,
@@ -1390,6 +1393,67 @@ impl Agent for AgentServer {
         let ws = self.observable.workspaces().clone();
         ws.add_desktop(display_uuid).await
     }
+
+    async fn workspace_live_apply(
+        self,
+        _: Context,
+        placements: Vec<openlogi_workspaces_core::wire::LivePlacement>,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.live_apply(placements))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_live_suggestions(
+        self,
+        _: Context,
+        display_uuid: String,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::arrange::ArrangeSuggestion>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        let gaps = openlogi_core::config::Config::load_or_default()
+            .unwrap_or_default()
+            .app_settings
+            .workspaces
+            .gaps;
+        tokio::task::spawn_blocking(move || ws.live_suggestions(&display_uuid, gaps))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_live_auto_layout(
+        self,
+        _: Context,
+        display_uuid: String,
+        preset: openlogi_core::workspaces::AutoLayoutPreset,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        let gaps = openlogi_core::config::Config::load_or_default()
+            .unwrap_or_default()
+            .app_settings
+            .workspaces
+            .gaps;
+        tokio::task::spawn_blocking(move || ws.live_auto_layout(&display_uuid, preset, gaps))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_live_undo(
+        self,
+        _: Context,
+    ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.live_undo())
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_live_dismiss_overlays(self, _: Context) {
+        self.observable.workspaces().dismiss_live_overlays();
+    }
 }
 
 /// Close the click-mode switcher and open the clipboard panel over the app it
@@ -1953,23 +2017,55 @@ async fn reload_after_flow_pairing(server: AgentServer) {
 /// runtime does not wake observers. The task ends with the snap runtime.
 fn spawn_snap_overlay_feed(
     mut source: watch::Receiver<Option<SnapOverlayState>>,
+    mut arrange_source: watch::Receiver<Option<openlogi_workspaces_core::wire::ArrangeHudState>>,
+    mut menu_source: watch::Receiver<Option<openlogi_workspaces_core::wire::WindowMenuState>>,
 ) -> watch::Receiver<SnapOverlayObservation> {
     let first = source.borrow_and_update().clone();
+    let first_hud = arrange_source.borrow_and_update().clone();
+    let first_menu = menu_source.borrow_and_update().clone();
     let (tx, rx) = watch::channel(SnapOverlayObservation {
         generation: 1,
         overlay: first,
+        arrange_hud: first_hud,
+        window_menu: first_menu,
     });
     tokio::spawn(async move {
         let mut generation: Generation = 1;
-        while source.changed().await.is_ok() {
+        loop {
+            tokio::select! {
+                res = source.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                }
+                res = arrange_source.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                }
+                res = menu_source.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                }
+            }
             let overlay = source.borrow_and_update().clone();
-            if overlay == tx.borrow().overlay {
+            let arrange_hud = arrange_source.borrow_and_update().clone();
+            let window_menu = menu_source.borrow_and_update().clone();
+            let prev = tx.borrow();
+            if overlay == prev.overlay
+                && arrange_hud == prev.arrange_hud
+                && window_menu == prev.window_menu
+            {
                 continue;
             }
+            drop(prev);
             generation += 1;
             tx.send_replace(SnapOverlayObservation {
                 generation,
                 overlay,
+                arrange_hud,
+                window_menu,
             });
         }
     });

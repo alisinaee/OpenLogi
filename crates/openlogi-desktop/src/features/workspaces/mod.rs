@@ -16,6 +16,7 @@ mod installed_apps;
 mod launch_order;
 mod layout_editor;
 mod layout_zones;
+mod live_mode;
 mod onboarding;
 mod palette;
 mod preview_modal;
@@ -117,6 +118,12 @@ pub(super) enum StatusBanner {
     SavedMonitorDefault,
     ExportedClipboard,
     MaxDesktopsReached(u32),
+    LiveApplied(usize),
+    LiveUndone(usize),
+    LiveUndoEmpty,
+    LiveFailed(String),
+    DesktopAdded,
+    DesktopAddSkipped,
 }
 
 impl StatusBanner {
@@ -187,6 +194,12 @@ impl StatusBanner {
             Self::MaxDesktopsReached(max) => {
                 tr!("workspaces.desktop.max_reached", max => max.to_string())
             }
+            Self::LiveApplied(n) => tr!("workspaces.live.status_applied", count => n.to_string()),
+            Self::LiveUndone(n) => tr!("workspaces.live.status_undone", count => n.to_string()),
+            Self::LiveUndoEmpty => tr!("workspaces.live.status_undo_empty"),
+            Self::LiveFailed(msg) => tr!("workspaces.live.status_failed", message => msg.clone()),
+            Self::DesktopAdded => tr!("workspaces.live.status_desktop_added"),
+            Self::DesktopAddSkipped => tr!("workspaces.canvas.stage_add_desktop_unavailable"),
         }
     }
 }
@@ -266,6 +279,7 @@ actions!(
 pub(super) enum StudioMode {
     View,
     Edit,
+    Live,
     Layouts,
 }
 
@@ -362,6 +376,10 @@ pub struct WorkspacesView {
     pub(super) live_spaces: Vec<DisplaySpaces>,
     pub(super) live_windows: Vec<LiveWindow>,
     pub(super) live_stage: Vec<openlogi_workspaces_core::stage_manager::StageGeometry>,
+    pub(super) live_suggestions: Vec<openlogi_workspaces_core::arrange::ArrangeSuggestion>,
+    pub(super) hovered_live_suggestion: Option<openlogi_core::workspaces::AutoLayoutPreset>,
+    pub(super) selected_live_window: Option<(i32, u32)>,
+    live_drag: Option<live_mode::ActiveLiveDrag>,
     pub(super) accessibility_granted: bool,
     pub(super) skylight: SkyLightHealth,
     pub(super) compare: Option<WorkspaceCompareReport>,
@@ -555,6 +573,10 @@ impl WorkspacesView {
             live_spaces: Vec::new(),
             live_windows: Vec::new(),
             live_stage: Vec::new(),
+            live_suggestions: Vec::new(),
+            hovered_live_suggestion: None,
+            selected_live_window: None,
+            live_drag: None,
             accessibility_granted: false,
             skylight: SkyLightHealth::default(),
             compare: None,
@@ -1452,6 +1474,9 @@ impl WorkspacesView {
                     view.loaded_profile = loaded;
                 }
                 view.fetch_app_icons(icon_ids, cx);
+                if view.mode == StudioMode::Live {
+                    view.fetch_live_suggestions(cx);
+                }
                 cx.notify();
             });
         })
@@ -2529,6 +2554,9 @@ impl Render for WorkspacesView {
 
         let center = if self.mode == StudioMode::Layouts {
             layout_editor::render_layout_editor(self, &pal, cols.canvas_w, canvas_h, cx)
+                .into_any_element()
+        } else if self.mode == StudioMode::Live {
+            live_mode::render_live_canvas(self, &pal, cols.canvas_w, canvas_h, cx)
                 .into_any_element()
         } else {
             canvas::render_canvas(self, &pal, cols.canvas_w, canvas_h, cx).into_any_element()
