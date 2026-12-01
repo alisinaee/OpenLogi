@@ -2063,6 +2063,37 @@ fn workspaces_wire_round_trip() {
         unminimize: false,
         stage_group: 1,
     });
+    let mut wire_profile = openlogi_workspaces_core::profile::WorkspaceProfile::new(
+        uuid::Uuid::nil(),
+        "Wire Profile",
+        "MAIN",
+        0,
+    );
+    wire_profile
+        .editor
+        .set_for("MAIN", openlogi_core::workspaces::CanvasTools::default());
+    wire_profile.windows.push(openlogi_workspaces_core::profile::WindowSnapshot {
+        id: uuid::Uuid::from_u128(1),
+        app: openlogi_workspaces_core::model::AppRef::new(Some("com.apple.Safari"), "Safari"),
+        title: None,
+        title_match: openlogi_workspaces_core::profile::TitleMatch::Any,
+        document_path: None,
+        index_in_app: 0,
+        display_uuid: "MAIN".to_owned(),
+        frame: openlogi_workspaces_core::model::Rect::new(0.0, 25.0, 800.0, 600.0),
+        relative_frame: openlogi_workspaces_core::model::Rect::new(0.0, 0.0, 0.5, 0.5),
+        placement: openlogi_workspaces_core::model::SpacePlacement::Desktop { number: 1 },
+        is_full_screen: false,
+        is_minimized: false,
+        z_index: 0,
+        restore: true,
+        origin: openlogi_workspaces_core::profile::WindowOrigin::Captured,
+        zone_name: None,
+        stage: None,
+        resize_limits: None,
+        locked: true,
+    });
+    assert_round_trip(&wire_profile);
     assert_round_trip(&openlogi_core::workspaces::WindowPlacement {
         display: openlogi_core::workspaces::DisplayRole::UnderPointer,
         desktop: openlogi_core::workspaces::DesktopTarget::Current,

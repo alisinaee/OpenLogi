@@ -4,14 +4,21 @@
 //! All types here are positional-bincode-safe (no `skip_serializing_if`,
 //! `untagged`, `flatten`, or internal tags) and `wasm32-unknown-unknown`-portable.
 
+use std::collections::BTreeMap;
+
 use openlogi_core::binding::{ActionRingIcon, KeyCombo, WorkflowStep};
+use openlogi_core::workspaces::{CanvasTools, WindowGaps};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{AppRef, DisplayIdentity, Rect, Size, SpaceKind, SpacePlacement};
 
 /// Current on-disk schema version for [`WorkspaceProfile`].
-pub const PROFILE_SCHEMA_VERSION: u32 = 1;
+pub const PROFILE_SCHEMA_VERSION: u32 = 2;
+
+const fn default_true() -> bool {
+    true
+}
 
 /// Default icon used for newly created workspace profiles.
 pub const DEFAULT_PROFILE_ICON: ActionRingIcon = ActionRingIcon::Layers;
@@ -147,6 +154,9 @@ pub struct WindowSnapshot {
     pub stage: Option<SavedStage>,
     /// Known resize constraints for this window.
     pub resize_limits: Option<WindowResizeLimits>,
+    /// Whether this tile's position/size is locked in Studio and skipped by auto layout.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 /// What a restore does with running apps that are not part of the profile.
@@ -159,6 +169,145 @@ pub enum OtherAppsPolicy {
     Hide,
     /// Quit unrelated running apps.
     Quit,
+}
+
+/// Default monitor scope used when running a profile without an explicit scope override.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultRestoreScope {
+    /// Restore all displays stored in the profile.
+    #[default]
+    AllDisplays,
+    /// Restore only the display currently containing the pointer.
+    DisplayUnderPointer,
+}
+
+/// Per-display canvas tool override stored inside [`ProfileEditorSettings`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayTools {
+    /// Target [`DisplayIdentity::uuid`].
+    pub display_uuid: String,
+    /// Canvas tool settings for this display in this profile.
+    pub tools: CanvasTools,
+}
+
+/// Per-display saved zone layout selection stored inside [`ProfileEditorSettings`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayZoneLayout {
+    /// Target [`DisplayIdentity::uuid`].
+    pub display_uuid: String,
+    /// Saved [`crate::layout::ZoneLayout::id`].
+    pub layout_id: Uuid,
+}
+
+/// Per-workspace editor overrides (canvas tools, gaps, and active zone layouts).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileEditorSettings {
+    /// Per-display canvas tool overrides; absent displays fall back to global defaults.
+    #[serde(default)]
+    pub per_display: Vec<DisplayTools>,
+    /// Optional per-workspace inner/outer window gap override.
+    #[serde(default)]
+    pub gaps: Option<WindowGaps>,
+    /// Optional per-display saved zone layout selection.
+    #[serde(default)]
+    pub zone_layouts: Vec<DisplayZoneLayout>,
+}
+
+impl ProfileEditorSettings {
+    /// Return the per-workspace canvas tool override for `display_uuid`, if configured.
+    #[must_use]
+    pub fn tools_for(&self, display_uuid: &str) -> Option<&CanvasTools> {
+        self.per_display
+            .iter()
+            .find(|entry| entry.display_uuid.eq_ignore_ascii_case(display_uuid))
+            .map(|entry| &entry.tools)
+    }
+
+    /// Resolve effective canvas tools using the precedence chain:
+    /// profile `editor.per_display` → global `monitor_tools` → global `defaults`.
+    #[must_use]
+    pub fn effective_tools<'a>(
+        &'a self,
+        display_uuid: &str,
+        monitor_tools: &'a BTreeMap<String, CanvasTools>,
+        defaults: &'a CanvasTools,
+    ) -> &'a CanvasTools {
+        if let Some(local) = self.tools_for(display_uuid) {
+            return local;
+        }
+        if let Some((_, mon)) = monitor_tools
+            .iter()
+            .find(|(uuid, _)| uuid.eq_ignore_ascii_case(display_uuid))
+        {
+            return mon;
+        }
+        defaults
+    }
+
+    /// Set or update the canvas tool override for `display_uuid`.
+    pub fn set_for(&mut self, display_uuid: impl Into<String>, tools: CanvasTools) {
+        let uuid = display_uuid.into();
+        if let Some(existing) = self
+            .per_display
+            .iter_mut()
+            .find(|entry| entry.display_uuid.eq_ignore_ascii_case(&uuid))
+        {
+            existing.tools = tools;
+        } else {
+            self.per_display.push(DisplayTools {
+                display_uuid: uuid,
+                tools,
+            });
+        }
+    }
+
+    /// Apply the same canvas tool settings across every UUID in `display_uuids`.
+    pub fn set_all(&mut self, display_uuids: &[String], tools: CanvasTools) {
+        for uuid in display_uuids {
+            self.set_for(uuid.clone(), tools.clone());
+        }
+    }
+
+    /// Return the workspace's effective inner/outer window gaps (or `global_gaps` when unset).
+    #[must_use]
+    pub const fn effective_gaps(&self, global_gaps: WindowGaps) -> WindowGaps {
+        match self.gaps {
+            Some(gaps) => gaps,
+            None => global_gaps,
+        }
+    }
+
+    /// Return the selected saved zone layout ID for `display_uuid`, if any.
+    #[must_use]
+    pub fn zone_layout_for(&self, display_uuid: &str) -> Option<Uuid> {
+        self.zone_layouts
+            .iter()
+            .find(|entry| entry.display_uuid.eq_ignore_ascii_case(display_uuid))
+            .map(|entry| entry.layout_id)
+    }
+
+    /// Set or clear the selected saved zone layout ID for `display_uuid`.
+    pub fn set_zone_layout_for(&mut self, display_uuid: impl Into<String>, layout_id: Option<Uuid>) {
+        let uuid = display_uuid.into();
+        if let Some(id) = layout_id {
+            if let Some(existing) = self
+                .zone_layouts
+                .iter_mut()
+                .find(|entry| entry.display_uuid.eq_ignore_ascii_case(&uuid))
+            {
+                existing.layout_id = id;
+            } else {
+                self.zone_layouts.push(DisplayZoneLayout {
+                    display_uuid: uuid,
+                    layout_id: id,
+                });
+            }
+        } else {
+            self.zone_layouts
+                .retain(|entry| !entry.display_uuid.eq_ignore_ascii_case(&uuid));
+        }
+    }
 }
 
 /// How profile restore handles windows captured in Stage Manager strip groups.
@@ -199,6 +348,15 @@ pub struct ProfileOptions {
     /// How Stage Manager strip windows are restored when Stage Manager is enabled.
     #[serde(default)]
     pub stage_manager: StageManagerMode,
+    /// Show this workspace in the App Switcher Workspaces page.
+    #[serde(default = "default_true")]
+    pub show_in_switcher: bool,
+    /// Show this workspace in the agent tray / menu bar menu.
+    #[serde(default = "default_true")]
+    pub show_in_menu_bar: bool,
+    /// Default monitor scope when running this workspace.
+    #[serde(default)]
+    pub default_scope: DefaultRestoreScope,
 }
 
 impl Default for ProfileOptions {
@@ -213,6 +371,9 @@ impl Default for ProfileOptions {
             add_missing_desktops: false,
             restore_minimized: false,
             stage_manager: StageManagerMode::AllStages,
+            show_in_switcher: true,
+            show_in_menu_bar: true,
+            default_scope: DefaultRestoreScope::AllDisplays,
         }
     }
 }
@@ -393,6 +554,9 @@ pub struct WorkspaceProfile {
     pub launch_plan: Option<LaunchPlan>,
     /// Native OpenLogi workflows executed before and/or after restore.
     pub workflows: Vec<ProfileWorkflow>,
+    /// Per-workspace Studio editor overrides (grid, magnet, link, overlap, gaps, zone layouts).
+    #[serde(default)]
+    pub editor: ProfileEditorSettings,
 }
 
 impl WorkspaceProfile {
@@ -420,6 +584,7 @@ impl WorkspaceProfile {
             stage_manager_on: None,
             launch_plan: None,
             workflows: Vec::new(),
+            editor: ProfileEditorSettings::default(),
         }
     }
 

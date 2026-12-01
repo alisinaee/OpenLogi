@@ -411,4 +411,118 @@ mod tests {
                 .contains("Application Support/WindowsManager")
         );
     }
+
+    #[test]
+    fn schema_v1_profile_fixture_loads_with_defaults() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let id = Uuid::from_u128(0x5151);
+        let win_id = Uuid::from_u128(0x5252);
+        let profiles_dir = dir.path().join("profiles");
+        fs::create_dir_all(&profiles_dir).expect("mkdir");
+        fs::write(
+            profiles_dir.join(format!("{id}.json")),
+            format!(
+                r#"{{
+  "schema_version": 1,
+  "id": "{id}",
+  "name": "Legacy Schema 1",
+  "icon": "Layers",
+  "created_at_ms": 1700000000000,
+  "updated_at_ms": 1700000000000,
+  "monitor_set_key": "MAIN",
+  "displays": [],
+  "spaces": [],
+  "windows": [
+    {{
+      "id": "{win_id}",
+      "app": {{ "bundle_id": "com.apple.TextEdit", "name": "TextEdit", "executable_path": null }},
+      "title": "Notes.txt",
+      "title_match": "Any",
+      "document_path": null,
+      "index_in_app": 0,
+      "display_uuid": "MAIN",
+      "frame": {{ "x": 10.0, "y": 20.0, "width": 800.0, "height": 600.0 }},
+      "relative_frame": {{ "x": 0.0, "y": 0.0, "width": 0.5, "height": 0.5 }},
+      "placement": {{ "Desktop": {{ "number": 1 }} }},
+      "is_full_screen": false,
+      "is_minimized": false,
+      "z_index": 0,
+      "restore": true,
+      "origin": "Captured",
+      "zone_name": null,
+      "stage": null,
+      "resize_limits": null
+    }}
+  ],
+  "options": {{
+    "launch_missing_apps": true,
+    "restore_full_screen": true,
+    "restore_spaces": true,
+    "restore_space_order": false,
+    "other_apps": "Leave",
+    "hotkey": null,
+    "add_missing_desktops": false
+  }},
+  "notes": null,
+  "stage_manager_on": null,
+  "launch_plan": null,
+  "workflows": []
+}}"#
+            ),
+        )
+        .expect("write v1 fixture");
+
+        let loaded = store.load_profile(id).expect("load schema v1 fixture");
+        assert_eq!(loaded.schema_version, 1);
+        assert!(loaded.editor.per_display.is_empty());
+        assert!(loaded.editor.gaps.is_none());
+        assert!(!loaded.windows[0].locked);
+        assert!(loaded.options.show_in_switcher);
+        assert!(loaded.options.show_in_menu_bar);
+        assert_eq!(
+            loaded.options.default_scope,
+            openlogi_workspaces_core::profile::DefaultRestoreScope::AllDisplays
+        );
+        assert!(!loaded.options.restore_minimized);
+        assert_eq!(
+            loaded.options.stage_manager,
+            openlogi_workspaces_core::profile::StageManagerMode::AllStages
+        );
+    }
+
+    #[test]
+    fn profile_editor_tools_round_trip() {
+        use openlogi_core::workspaces::{CanvasTools, GridSpec, WindowGaps};
+        use openlogi_workspaces_core::profile::PROFILE_SCHEMA_VERSION;
+
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let id = Uuid::from_u128(0x5353);
+        let mut profile = WorkspaceProfile::new(id, "Editor Tools", "DISP-1", 1_700_000_000_000);
+        let tools = CanvasTools {
+            grid_enabled: true,
+            grid: GridSpec {
+                columns: 24,
+                rows: 12,
+                gap: 4,
+            },
+            link_enabled: true,
+            overlap_lock: true,
+            magnet_threshold_pt: 14,
+            ..CanvasTools::default()
+        };
+        profile.editor.set_for("DISP-1", tools);
+        profile.editor.gaps = Some(WindowGaps {
+            inner_pt: 10,
+            outer_pt: 12,
+        });
+
+        store.save_profile(&profile).expect("save");
+        let loaded = store.load_profile(id).expect("load");
+        assert_eq!(loaded.schema_version, PROFILE_SCHEMA_VERSION);
+        assert_eq!(loaded.schema_version, 2);
+        assert_eq!(loaded, profile);
+        assert_eq!(loaded.editor.tools_for("disp-1"), Some(&tools));
+    }
 }

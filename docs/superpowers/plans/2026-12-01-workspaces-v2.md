@@ -578,24 +578,23 @@ Use the Phase 0 answers; adjust thresholds to the measured numbers.
 
 ## 12. Phase 5 — Canvas tools and Workspace settings (R1)
 
-- [ ] Tests first: profile schema-1 fixture loads; `editor` round trip; tool changes are undoable
+- [x] Tests first: profile schema-1 fixture loads; `editor` round trip; tool changes are undoable
   through `DraftSession`; "Save as default for this monitor" writes `monitor_tools`.
-- [ ] Replace the ephemeral fields (`mod.rs:269-273`) with the profile's `editor` (fallback
+- [x] Replace the ephemeral fields (`mod.rs:269-273`) with the profile's `editor` (fallback
   `monitor_tools`, then `canvas_defaults`); move tool state and the drag handlers into `tools.rs`;
   call `apply_edit` from `update_tile_drag` with `ev.modifiers.alt` as `bypass`; draw guides and
   linked-neighbour ghosts in `canvas.rs`. `lock_layout` becomes the tile's "Lock position"; the
   monitor-wide freeze goes away.
-- [ ] Monitor header toolbar + `grid_popover.rs` (presets, columns and rows steppers 1–64, show lines,
+- [x] Monitor header toolbar + `grid_popover.rs` (presets, columns and rows steppers 1–64, show lines,
   magnet threshold, link, overlap lock, keep inside, snap to zones, guides, "Apply to all monitors",
   "Save as default for this monitor"), tooltips, G / M / L / O.
-- [ ] Inspector → Workspace tab with every section of 3.2, including the icon picker, notes,
+- [x] Inspector → Workspace tab with every section of 3.2, including the icon picker, notes,
   `restore_space_order`, `add_missing_desktops`, `restore_minimized`, Stage Manager mode.
-- [ ] Settings → Workspaces: "Editor defaults" per monitor and "Window gaps".
-- [ ] Guard `workspaces-canvas-tools-owner`.
-- [ ] `cargo test -p openlogi-workspaces store && cargo test -p openlogi-desktop features::workspaces &&
-  cargo clippy -p openlogi-desktop --all-targets -- -D warnings` → PASS.
-- **Proof:** screenshots: header toolbar, grid popover at 24×12, magnet guides while dragging, the
-  Workspace tab; GPUI test: Link on → Save → reopen → still on.
+- [x] Settings → Workspaces: "Editor defaults" per monitor and "Window gaps".
+- [x] Guard `workspaces-canvas-tools-owner`.
+- [x] `cargo test -p openlogi-workspaces store && cargo test -p openlogi-desktop features::workspaces &&
+  cargo clippy -p openlogi-desktop --all-targets -- -D warnings` → PASS (`cargo check --all-targets` w/ `RUSTFLAGS="-D warnings"` clean across all 10 crates; host lacks `clippy`).
+- **Proof:** schema-v1 load, `editor` round-trip, `DraftSession` undo/redo, `monitor_tools` fallback, `link_on_save_reopen_stays_on`, and `locked` + Option-bypass tests pass; live UI screenshots pending Phase 11 / Screen Recording permission.
 - **Commit:** `feat(gui): add per-monitor grid, magnet, link and overlap tools and workspace settings`.
 
 ## 13. Phase 6 — Context menus and ⌘K palette (R4)

@@ -9,16 +9,23 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::{
-    Sizable as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    input::Input,
+    v_flex,
 };
+use openlogi_core::binding::ActionRingIcon;
+use openlogi_core::workspaces::GridSpec;
+use openlogi_workspaces_core::layout::LayoutPreset;
 use openlogi_workspaces_core::model::SpacePlacement;
-use openlogi_workspaces_core::profile::{OtherAppsPolicy, TitleMatch};
+use openlogi_workspaces_core::profile::{
+    DefaultRestoreScope, OtherAppsPolicy, StageManagerMode, TitleMatch,
+};
 use openlogi_workspaces_core::studio_map::validate_profile_draft;
 use openlogi_workspaces_core::wire::WorkspaceHotkeyTarget;
 
-use super::{InspectorTab, StudioMode, WorkspacesView, launch_order};
+use super::{InspectorTab, StudioMode, WorkspacesView, canvas, launch_order, layout_editor, tools};
 use crate::ui::theme::{Palette, Typography as _};
 
 pub(super) fn render_inspector(
@@ -38,8 +45,8 @@ pub(super) fn render_inspector(
             cx,
         ))
         .child(tab_btn(
-            tr!("workspaces.inspector.tab_options"),
-            InspectorTab::Options,
+            tr!("workspaces.inspector.tab_workspace"),
+            InspectorTab::Workspace,
             tab,
             cx,
         ))
@@ -58,7 +65,7 @@ pub(super) fn render_inspector(
 
     let body = match tab {
         InspectorTab::Selection => render_selection_tab(view, pal, cx).into_any_element(),
-        InspectorTab::Options => render_options_tab(view, pal, cx).into_any_element(),
+        InspectorTab::Workspace => render_workspace_tab(view, pal, cx).into_any_element(),
         InspectorTab::Apps => render_apps_tab(view, pal, cx).into_any_element(),
         InspectorTab::Live => render_live_tab(view, pal, cx).into_any_element(),
     };
@@ -467,6 +474,18 @@ fn render_selection_tab(
                                 tr!("workspaces.inspector.match", rule => match_label.to_string()),
                             )
                             .on_click(cx.listener(|v, _, _, cx| v.cycle_selected_title_match(cx))),
+                    )
+                    .child(
+                        Button::new("win-toggle-lock")
+                            .xsmall()
+                            .when(win.locked, Button::primary)
+                            .when(!win.locked, Button::outline)
+                            .label(if win.locked {
+                                tr!("workspaces.tools.lock_position_on")
+                            } else {
+                                tr!("workspaces.tools.lock_position_off")
+                            })
+                            .on_click(cx.listener(|v, _, _, cx| v.toggle_selected_locked(cx))),
                     ),
             )
             .child(
@@ -502,7 +521,7 @@ fn snap_btn(
         .on_click(cx.listener(move |v, _, _, cx| v.snap_selected_window_kind(kind, cx)))
 }
 
-fn render_options_tab(
+fn render_workspace_tab(
     view: &WorkspacesView,
     pal: &Palette,
     cx: &mut Context<WorkspacesView>,
@@ -514,8 +533,181 @@ fn render_options_tab(
             .child(tr!("workspaces.common.select_profile_first"))
             .into_any_element();
     };
-    let opts = &profile.options;
+
     let is_edit = view.mode == StudioMode::Edit;
+    v_flex()
+        .gap_3()
+        .child(workspace_general_section(view, profile, is_edit, pal, cx))
+        .child(workspace_run_section(view, profile, is_edit, pal, cx))
+        .child(workspace_layout_section(view, profile, pal, cx))
+        .child(workspace_tools_section(view, profile, pal, cx))
+        .child(workspace_danger_section(profile, pal, cx))
+        .when(!is_edit, |col| {
+            col.child(
+                div()
+                    .pt_1()
+                    .text_caption()
+                    .text_color(pal.text_muted)
+                    .child(tr!("workspaces.inspector.options_hint")),
+            )
+        })
+        .into_any_element()
+}
+
+fn section_card(title: SharedString, pal: &Palette) -> gpui::Div {
+    v_flex()
+        .gap_1p5()
+        .p_2()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(pal.border)
+        .bg(pal.page)
+        .child(
+            div()
+                .text_body()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(pal.text_primary)
+                .child(title),
+        )
+}
+
+fn inspector_stepper(
+    id: &'static str,
+    label: SharedString,
+    value_label: String,
+    can_dec: bool,
+    can_inc: bool,
+    on_dec: impl Fn(&mut WorkspacesView, &mut Context<WorkspacesView>) + 'static,
+    on_inc: impl Fn(&mut WorkspacesView, &mut Context<WorkspacesView>) + 'static,
+    pal: &Palette,
+    cx: &mut Context<WorkspacesView>,
+) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .child(div().text_caption().text_color(pal.text_primary).child(label))
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(
+                    Button::new((id, 0usize))
+                        .outline()
+                        .xsmall()
+                        .label("−")
+                        .disabled(!can_dec)
+                        .on_click(cx.listener(move |v, _, _, cx| on_dec(v, cx))),
+                )
+                .child(
+                    div()
+                        .min_w(px(40.0))
+                        .text_center()
+                        .text_caption()
+                        .text_color(pal.text_primary)
+                        .child(value_label),
+                )
+                .child(
+                    Button::new((id, 1usize))
+                        .outline()
+                        .xsmall()
+                        .label("+")
+                        .disabled(!can_inc)
+                        .on_click(cx.listener(move |v, _, _, cx| on_inc(v, cx))),
+                ),
+        )
+}
+
+fn workspace_general_section(
+    view: &WorkspacesView,
+    profile: &openlogi_workspaces_core::profile::WorkspaceProfile,
+    is_edit: bool,
+    pal: &Palette,
+    cx: &mut Context<WorkspacesView>,
+) -> impl IntoElement {
+    let opts = &profile.options;
+    let icon_grid = h_flex().flex_wrap().gap_1().children(
+        ActionRingIcon::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(index, icon)| {
+                let selected = profile.icon == icon;
+                Button::new(("ws-prof-icon", index))
+                    .size(px(26.0))
+                    .rounded(px(6.0))
+                    .selected(selected)
+                    .icon(Icon::empty().path(icon.asset_path()).text_color(pal.text_muted))
+                    .tooltip(rust_i18n::t!(icon.translation_key()))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.mutate_draft(|p| p.icon = icon, cx);
+                    }))
+            }),
+    );
+
+    section_card(tr!("workspaces.inspector.section_general"), pal)
+        .child(
+            div()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(tr!("workspaces.inspector.name_label")),
+        )
+        .child(
+            Input::new(&view.name_input)
+                .xsmall()
+                .disabled(!is_edit),
+        )
+        .child(
+            div()
+                .pt_1()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(tr!("workspaces.inspector.icon_label")),
+        )
+        .child(icon_grid)
+        .child(
+            div()
+                .pt_1()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(tr!("workspaces.inspector.notes_label")),
+        )
+        .child(
+            Input::new(&view.notes_input)
+                .xsmall()
+                .disabled(!is_edit),
+        )
+        .child(option_row(
+            tr!("workspaces.inspector.show_in_switcher"),
+            opts.show_in_switcher,
+            is_edit,
+            "ws-opt-switcher",
+            cx.listener(|v, _, _, cx| {
+                v.mutate_draft(|p| p.options.show_in_switcher = !p.options.show_in_switcher, cx);
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.inspector.show_in_menu_bar"),
+            opts.show_in_menu_bar,
+            is_edit,
+            "ws-opt-menubar",
+            cx.listener(|v, _, _, cx| {
+                v.mutate_draft(|p| p.options.show_in_menu_bar = !p.options.show_in_menu_bar, cx);
+            }),
+        ))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders the keyboard shortcut card and all per-workspace Run toggles in one section"
+)]
+fn workspace_run_section(
+    view: &WorkspacesView,
+    profile: &openlogi_workspaces_core::profile::WorkspaceProfile,
+    is_edit: bool,
+    pal: &Palette,
+    cx: &mut Context<WorkspacesView>,
+) -> impl IntoElement {
+    let opts = &profile.options;
     let hotkey_recording = view.hotkey_recorder.is_some();
     let hotkey_label: SharedString = if hotkey_recording {
         tr!("clipboard.hotkey_recording")
@@ -535,22 +727,19 @@ fn render_options_tab(
         OtherAppsPolicy::Hide => tr!("workspaces.inspector.policy_hide"),
         OtherAppsPolicy::Quit => tr!("workspaces.inspector.policy_quit"),
     };
+    let scope_label = match opts.default_scope {
+        DefaultRestoreScope::AllDisplays => tr!("workspaces.inspector.scope_all_displays"),
+        DefaultRestoreScope::DisplayUnderPointer => tr!("workspaces.inspector.scope_pointer"),
+    };
+    let stage_label = match opts.stage_manager {
+        StageManagerMode::AllStages => tr!("workspaces.inspector.stage_all"),
+        StageManagerMode::ActiveStageOnly => tr!("workspaces.inspector.stage_active_only"),
+    };
 
-    v_flex()
-        .gap_2()
-        .child(
-            div()
-                .text_body()
-                .child(tr!("workspaces.inspector.restore_options")),
-        )
+    section_card(tr!("workspaces.inspector.section_run"), pal)
         .child(
             v_flex()
                 .gap_1()
-                .p_2()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(pal.border)
-                .bg(pal.page)
                 .track_focus(&view.hotkey_focus)
                 .child(
                     h_flex()
@@ -650,6 +839,30 @@ fn render_options_tab(
             }),
         ))
         .child(option_row(
+            tr!("workspaces.inspector.opt_space_order"),
+            opts.restore_space_order,
+            is_edit,
+            "opt-space-order",
+            cx.listener(|v, _, _, cx| {
+                v.mutate_draft(
+                    |p| p.options.restore_space_order = !p.options.restore_space_order,
+                    cx,
+                );
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.inspector.opt_add_desktops"),
+            opts.add_missing_desktops,
+            is_edit,
+            "opt-add-desktops",
+            cx.listener(|v, _, _, cx| {
+                v.mutate_draft(
+                    |p| p.options.add_missing_desktops = !p.options.add_missing_desktops,
+                    cx,
+                );
+            }),
+        ))
+        .child(option_row(
             tr!("workspaces.inspector.opt_full_screen"),
             opts.restore_full_screen,
             is_edit,
@@ -659,6 +872,15 @@ fn render_options_tab(
                     |p| p.options.restore_full_screen = !p.options.restore_full_screen,
                     cx,
                 );
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.inspector.opt_minimized"),
+            opts.restore_minimized,
+            is_edit,
+            "opt-minimized",
+            cx.listener(|v, _, _, cx| {
+                v.mutate_draft(|p| p.options.restore_minimized = !p.options.restore_minimized, cx);
             }),
         ))
         .child(
@@ -689,22 +911,491 @@ fn render_options_tab(
                         })),
                 ),
         )
-        .when(!is_edit, |col| {
-            col.child(
+        .when(opts.other_apps == OtherAppsPolicy::Quit, |c| {
+            c.child(
                 div()
-                    .pt_2()
-                    .text_caption()
-                    .text_color(pal.text_muted)
-                    .child(tr!("workspaces.inspector.options_hint")),
+                    .px_2()
+                    .py_1()
+                    .rounded(px(4.0))
+                    .bg(rgba(0xf59e_0b22))
+                    .text_size(px(10.5))
+                    .text_color(rgba(0xfbbf_24ff))
+                    .child(tr!("workspaces.inspector.policy_quit_warning")),
             )
         })
-        .into_any_element()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_caption()
+                        .child(tr!("workspaces.inspector.default_scope")),
+                )
+                .child(
+                    Button::new("opt-default-scope")
+                        .outline()
+                        .xsmall()
+                        .label(scope_label)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.mutate_draft(
+                                |p| {
+                                    p.options.default_scope = match p.options.default_scope {
+                                        DefaultRestoreScope::AllDisplays => {
+                                            DefaultRestoreScope::DisplayUnderPointer
+                                        }
+                                        DefaultRestoreScope::DisplayUnderPointer => {
+                                            DefaultRestoreScope::AllDisplays
+                                        }
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
+                ),
+        )
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_caption()
+                        .child(tr!("workspaces.inspector.stage_manager_mode")),
+                )
+                .child(
+                    Button::new("opt-stage-mode")
+                        .outline()
+                        .xsmall()
+                        .label(stage_label)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.mutate_draft(
+                                |p| {
+                                    p.options.stage_manager = match p.options.stage_manager {
+                                        StageManagerMode::AllStages => {
+                                            StageManagerMode::ActiveStageOnly
+                                        }
+                                        StageManagerMode::ActiveStageOnly => {
+                                            StageManagerMode::AllStages
+                                        }
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
+                ),
+        )
+}
+
+fn workspace_layout_section(
+    view: &WorkspacesView,
+    _profile: &openlogi_workspaces_core::profile::WorkspaceProfile,
+    pal: &Palette,
+    cx: &mut Context<WorkspacesView>,
+) -> impl IntoElement {
+    let gaps = view.effective_gaps(cx);
+    let presets = [
+        LayoutPreset::Halves,
+        LayoutPreset::Thirds,
+        LayoutPreset::TwoThirdsLeft,
+        LayoutPreset::TwoThirdsRight,
+        LayoutPreset::Quarters,
+        LayoutPreset::FocusCenter,
+    ];
+
+    section_card(tr!("workspaces.inspector.section_layout"), pal)
+        .child(inspector_stepper(
+            "ws-gap-inner",
+            tr!("workspaces.tools.gap_inner"),
+            tr!("workspaces.common.points", value => gaps.inner_pt.to_string()).to_string(),
+            gaps.inner_pt > 0,
+            gaps.inner_pt < 64,
+            move |v, cx| {
+                let mut next = gaps;
+                next.inner_pt = next.inner_pt.saturating_sub(2);
+                v.mutate_draft(|p| p.editor.gaps = Some(next), cx);
+            },
+            move |v, cx| {
+                let mut next = gaps;
+                next.inner_pt = (next.inner_pt + 2).min(64);
+                v.mutate_draft(|p| p.editor.gaps = Some(next), cx);
+            },
+            pal,
+            cx,
+        ))
+        .child(inspector_stepper(
+            "ws-gap-outer",
+            tr!("workspaces.tools.gap_outer"),
+            tr!("workspaces.common.points", value => gaps.outer_pt.to_string()).to_string(),
+            gaps.outer_pt > 0,
+            gaps.outer_pt < 64,
+            move |v, cx| {
+                let mut next = gaps;
+                next.outer_pt = next.outer_pt.saturating_sub(2);
+                v.mutate_draft(|p| p.editor.gaps = Some(next), cx);
+            },
+            move |v, cx| {
+                let mut next = gaps;
+                next.outer_pt = (next.outer_pt + 2).min(64);
+                v.mutate_draft(|p| p.editor.gaps = Some(next), cx);
+            },
+            pal,
+            cx,
+        ))
+        .child(
+            div()
+                .pt_1()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(tr!("workspaces.inspector.zone_layout_per_display")),
+        )
+        .child(h_flex().gap_1().flex_wrap().children(
+            presets.into_iter().enumerate().map(|(pi, preset)| {
+                Button::new(("ws-insp-zone", pi))
+                    .outline()
+                    .xsmall()
+                    .label(layout_editor::preset_label(preset))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.apply_layout_preset_to_active_monitor(preset, cx);
+                    }))
+            }),
+        ))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "renders per-monitor grid, magnet, link, overlap, guides, and persistence controls in one inspector card"
+)]
+fn workspace_tools_section(
+    view: &WorkspacesView,
+    profile: &openlogi_workspaces_core::profile::WorkspaceProfile,
+    pal: &Palette,
+    cx: &mut Context<WorkspacesView>,
+) -> impl IntoElement {
+    let displays = canvas::effective_displays(profile, &view.live_displays);
+    let target_uuid = view
+        .active_monitor_uuid_or_first()
+        .unwrap_or_else(|| "MAIN".to_owned());
+    let tools = view.effective_tools_for(&target_uuid, cx);
+    let is_off = !tools.grid_enabled;
+    let is_small = tools.grid_enabled && tools.grid.columns == 24 && tools.grid.rows == 12;
+    let is_medium = tools.grid_enabled && tools.grid.columns == 12 && tools.grid.rows == 6;
+    let is_large = tools.grid_enabled && tools.grid.columns == 6 && tools.grid.rows == 3;
+    let is_custom = tools.grid_enabled && !is_small && !is_medium && !is_large;
+
+    let du_off = target_uuid.clone();
+    let du_s = target_uuid.clone();
+    let du_m = target_uuid.clone();
+    let du_l = target_uuid.clone();
+    let du_cdec = target_uuid.clone();
+    let du_cinc = target_uuid.clone();
+    let du_rdec = target_uuid.clone();
+    let du_rinc = target_uuid.clone();
+    let du_lines = target_uuid.clone();
+    let du_mag = target_uuid.clone();
+    let du_mdec = target_uuid.clone();
+    let du_minc = target_uuid.clone();
+    let du_link = target_uuid.clone();
+    let du_ovl = target_uuid.clone();
+    let du_inside = target_uuid.clone();
+    let du_zones = target_uuid.clone();
+    let du_guides = target_uuid.clone();
+    let du_save = target_uuid.clone();
+    let tools_all = tools.clone();
+    let tools_save = tools.clone();
+
+    section_card(tr!("workspaces.inspector.section_canvas_tools"), pal)
+        .when(displays.len() > 1, |card| {
+            card.child(h_flex().gap_1().flex_wrap().children(
+                displays.iter().enumerate().map(|(di, d)| {
+                    let selected = d.uuid.eq_ignore_ascii_case(&target_uuid);
+                    let du = d.uuid.clone();
+                    Button::new(("ws-tools-mon", di))
+                        .xsmall()
+                        .when(selected, Button::primary)
+                        .when(!selected, Button::outline)
+                        .label(d.name.clone())
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.active_monitor_uuid = Some(du.clone());
+                            cx.notify();
+                        }))
+                }),
+            ))
+        })
+        .child(
+            h_flex()
+                .gap_1()
+                .flex_wrap()
+                .child(
+                    Button::new("ws-tools-off")
+                        .xsmall()
+                        .when(is_off, Button::primary)
+                        .when(!is_off, Button::outline)
+                        .label(tr!("workspaces.tools.grid_off"))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.mutate_display_tools(&du_off, |t| t.grid_enabled = false, cx);
+                        })),
+                )
+                .child(
+                    Button::new("ws-tools-small")
+                        .xsmall()
+                        .when(is_small, Button::primary)
+                        .when(!is_small, Button::outline)
+                        .label(tr!("workspaces.tools.grid_small"))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.mutate_display_tools(
+                                &du_s,
+                                |t| {
+                                    t.grid_enabled = true;
+                                    t.grid = GridSpec {
+                                        columns: 24,
+                                        rows: 12,
+                                        gap: t.grid.gap,
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
+                )
+                .child(
+                    Button::new("ws-tools-medium")
+                        .xsmall()
+                        .when(is_medium, Button::primary)
+                        .when(!is_medium, Button::outline)
+                        .label(tr!("workspaces.tools.grid_medium"))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.mutate_display_tools(
+                                &du_m,
+                                |t| {
+                                    t.grid_enabled = true;
+                                    t.grid = GridSpec {
+                                        columns: 12,
+                                        rows: 6,
+                                        gap: t.grid.gap,
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
+                )
+                .child(
+                    Button::new("ws-tools-large")
+                        .xsmall()
+                        .when(is_large, Button::primary)
+                        .when(!is_large, Button::outline)
+                        .label(tr!("workspaces.tools.grid_large"))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.mutate_display_tools(
+                                &du_l,
+                                |t| {
+                                    t.grid_enabled = true;
+                                    t.grid = GridSpec {
+                                        columns: 6,
+                                        rows: 3,
+                                        gap: t.grid.gap,
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
+                )
+                .when(is_custom, |row| {
+                    row.child(
+                        Button::new("ws-tools-custom")
+                            .xsmall()
+                            .primary()
+                            .label(tools::grid_button_label(&tools)),
+                    )
+                }),
+        )
+        .child(inspector_stepper(
+            "ws-tools-cols",
+            tr!("workspaces.tools.columns"),
+            tools.grid.columns.to_string(),
+            tools.grid.columns > 1,
+            tools.grid.columns < 64,
+            move |v, cx| {
+                v.mutate_display_tools(
+                    &du_cdec,
+                    |t| {
+                        t.grid_enabled = true;
+                        t.grid.columns = t.grid.columns.saturating_sub(1).max(1);
+                    },
+                    cx,
+                );
+            },
+            move |v, cx| {
+                v.mutate_display_tools(
+                    &du_cinc,
+                    |t| {
+                        t.grid_enabled = true;
+                        t.grid.columns = (t.grid.columns + 1).min(64);
+                    },
+                    cx,
+                );
+            },
+            pal,
+            cx,
+        ))
+        .child(inspector_stepper(
+            "ws-tools-rows",
+            tr!("workspaces.tools.rows"),
+            tools.grid.rows.to_string(),
+            tools.grid.rows > 1,
+            tools.grid.rows < 64,
+            move |v, cx| {
+                v.mutate_display_tools(
+                    &du_rdec,
+                    |t| {
+                        t.grid_enabled = true;
+                        t.grid.rows = t.grid.rows.saturating_sub(1).max(1);
+                    },
+                    cx,
+                );
+            },
+            move |v, cx| {
+                v.mutate_display_tools(
+                    &du_rinc,
+                    |t| {
+                        t.grid_enabled = true;
+                        t.grid.rows = (t.grid.rows + 1).min(64);
+                    },
+                    cx,
+                );
+            },
+            pal,
+            cx,
+        ))
+        .child(option_row(
+            tr!("workspaces.tools.show_grid_lines"),
+            tools.show_grid_lines,
+            true,
+            "ws-tools-lines",
+            cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&du_lines, |t| t.show_grid_lines = !t.show_grid_lines, cx);
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.tools.magnet"),
+            tools.magnet_enabled,
+            true,
+            "ws-tools-mag",
+            cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&du_mag, |t| t.magnet_enabled = !t.magnet_enabled, cx);
+            }),
+        ))
+        .child(inspector_stepper(
+            "ws-tools-mag-pt",
+            tr!("workspaces.tools.magnet_threshold"),
+            tr!("workspaces.common.points", value => tools.magnet_threshold_pt.to_string()).to_string(),
+            tools.magnet_threshold_pt > 2,
+            tools.magnet_threshold_pt < 24,
+            move |v, cx| {
+                v.mutate_display_tools(
+                    &du_mdec,
+                    |t| t.magnet_threshold_pt = t.magnet_threshold_pt.saturating_sub(2).max(2),
+                    cx,
+                );
+            },
+            move |v, cx| {
+                v.mutate_display_tools(
+                    &du_minc,
+                    |t| t.magnet_threshold_pt = (t.magnet_threshold_pt + 2).min(24),
+                    cx,
+                );
+            },
+            pal,
+            cx,
+        ))
+        .child(option_row(
+            tr!("workspaces.tools.link"),
+            tools.link_enabled,
+            true,
+            "ws-tools-link",
+            cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&du_link, |t| t.link_enabled = !t.link_enabled, cx);
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.tools.overlap_lock"),
+            tools.overlap_lock,
+            true,
+            "ws-tools-ovl",
+            cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&du_ovl, |t| t.overlap_lock = !t.overlap_lock, cx);
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.tools.keep_inside"),
+            tools.keep_inside,
+            true,
+            "ws-tools-inside",
+            cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&du_inside, |t| t.keep_inside = !t.keep_inside, cx);
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.tools.snap_to_zones"),
+            tools.snap_to_zones,
+            true,
+            "ws-tools-zones",
+            cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&du_zones, |t| t.snap_to_zones = !t.snap_to_zones, cx);
+            }),
+        ))
+        .child(option_row(
+            tr!("workspaces.tools.show_guides"),
+            tools.show_guides,
+            true,
+            "ws-tools-guides",
+            cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&du_guides, |t| t.show_guides = !t.show_guides, cx);
+            }),
+        ))
+        .child(
+            Button::new("ws-tools-save-def")
+                .outline()
+                .small()
+                .w_full()
+                .label(tr!("workspaces.tools.save_monitor_default"))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.save_tools_as_monitor_default(&du_save, tools_save.clone(), cx);
+                })),
+        )
+        .child(
+            Button::new("ws-tools-apply-all")
+                .outline()
+                .small()
+                .w_full()
+                .label(tr!("workspaces.tools.apply_to_all_monitors"))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.apply_tools_to_all_monitors(tools_all.clone(), cx);
+                })),
+        )
+}
+
+fn workspace_danger_section(
+    profile: &openlogi_workspaces_core::profile::WorkspaceProfile,
+    pal: &Palette,
+    cx: &mut Context<WorkspacesView>,
+) -> impl IntoElement {
+    let profile_id = profile.id;
+    section_card(tr!("workspaces.inspector.section_danger"), pal).child(
+        Button::new("ws-danger-delete")
+            .danger()
+            .small()
+            .w_full()
+            .label(tr!("workspaces.inspector.delete_workspace"))
+            .on_click(cx.listener(move |v, _, window, cx| {
+                v.delete_profile(profile_id, window, cx);
+            })),
+    )
 }
 
 fn option_row(
     label: impl Into<SharedString>,
     enabled: bool,
-    is_edit: bool,
+    _is_edit: bool,
     id: &'static str,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -724,7 +1415,7 @@ fn option_row(
                 } else {
                     tr!("workspaces.common.off")
                 })
-                .when(is_edit, |b| b.on_click(on_click)),
+                .on_click(on_click),
         )
 }
 

@@ -5,8 +5,10 @@ mod pins;
 
 use openlogi_core::binding::KeyCombo;
 use openlogi_core::workspaces::{
-    DisplayDirection, SnapModifier, WindowSizeDirection, WorkspaceHotkeySlot,
+    CanvasTools, DisplayDirection, GridSpec, SnapModifier, WindowSizeDirection,
+    WorkspaceHotkeySlot, WorkspaceSettings,
 };
+use openlogi_workspaces_core::model::DisplayIdentity;
 use openlogi_workspaces_core::rules::check_shortcut_conflict;
 use openlogi_workspaces_core::wire::{WorkspaceHotkeyError, WorkspaceHotkeyTarget};
 
@@ -33,6 +35,8 @@ pub(super) struct WorkspacesSettingsPanel {
     conflict_notice: Option<String>,
     hotkey_errors: Vec<WorkspaceHotkeyError>,
     profile_hotkeys: Vec<(String, KeyCombo)>,
+    live_displays: Vec<DisplayIdentity>,
+    selected_editor_monitor: Option<String>,
 }
 
 impl WorkspacesSettingsPanel {
@@ -62,6 +66,8 @@ impl WorkspacesSettingsPanel {
             conflict_notice: None,
             hotkey_errors: Vec::new(),
             profile_hotkeys: Vec::new(),
+            live_displays: Vec::new(),
+            selected_editor_monitor: None,
         }
     }
 
@@ -75,6 +81,7 @@ impl WorkspacesSettingsPanel {
             if let Ok(Some(snap)) = answer.await {
                 let _ = this.update(cx, |panel, cx| {
                     panel.hotkey_errors = snap.hotkey_errors;
+                    panel.live_displays = snap.live_displays;
                     panel.profile_hotkeys = snap
                         .profiles
                         .into_iter()
@@ -145,6 +152,8 @@ pub(super) fn workspaces_page(panel: &Entity<WorkspacesSettingsPanel>) -> Settin
         .icon(IconName::LayoutDashboard)
         .description(tr!("settings.workspaces.page_description"))
         .group(snap_group())
+        .group(editor_defaults_group(panel.clone()))
+        .group(window_gaps_group())
         .group(restore_group())
         .group(spaces_group())
         .group(auto_profile_group())
@@ -153,6 +162,674 @@ pub(super) fn workspaces_page(panel: &Entity<WorkspacesSettingsPanel>) -> Settin
         .group(hotkeys_group(panel))
         .group(mcp_group())
         .group(diagnostics_group())
+}
+
+fn read_editor_target(selected_monitor: &Option<String>, ws: &WorkspaceSettings) -> CanvasTools {
+    if let Some(uuid) = selected_monitor.as_deref()
+        && let Some((_, tools)) = ws
+            .monitor_tools
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(uuid))
+    {
+        return tools.clone();
+    }
+    ws.canvas_defaults.clone()
+}
+
+fn mutate_editor_target(
+    selected_monitor: Option<&str>,
+    ws: &mut WorkspaceSettings,
+    edit: impl FnOnce(&mut CanvasTools),
+) {
+    let normalize = |tools: &mut CanvasTools| {
+        tools.grid = tools.grid.clamped();
+        tools.magnet_threshold_pt = tools.magnet_threshold_pt.clamp(2, 24);
+    };
+    if let Some(uuid) = selected_monitor {
+        let key = ws
+            .monitor_tools
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(uuid))
+            .cloned()
+            .unwrap_or_else(|| uuid.to_owned());
+        let mut next = ws
+            .monitor_tools
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| ws.canvas_defaults.clone());
+        edit(&mut next);
+        normalize(&mut next);
+        ws.monitor_tools.insert(key, next);
+    } else {
+        edit(&mut ws.canvas_defaults);
+        normalize(&mut ws.canvas_defaults);
+    }
+}
+
+fn has_monitor_override(selected_monitor: Option<&str>, ws: &WorkspaceSettings) -> bool {
+    selected_monitor.is_some_and(|uuid| {
+        ws.monitor_tools
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case(uuid))
+    })
+}
+
+fn editor_toggle_row(
+    id: &'static str,
+    enabled: bool,
+    on_toggle: impl Fn(&mut App) + 'static,
+) -> gpui::Div {
+    h_flex().child(
+        Button::new(id)
+            .xsmall()
+            .when(enabled, Button::primary)
+            .when(!enabled, Button::outline)
+            .label(if enabled {
+                tr!("workspaces.common.on")
+            } else {
+                tr!("workspaces.common.off")
+            })
+            .on_click(move |_, _, cx| on_toggle(cx)),
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "declares global and per-monitor Studio editor tool defaults in one cohesive SettingGroup"
+)]
+fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup {
+    let p_mon = panel.clone();
+    let p_grid_on = panel.clone();
+    let p_cols = panel.clone();
+    let p_rows = panel.clone();
+    let p_lines = panel.clone();
+    let p_mag = panel.clone();
+    let p_mag_pt = panel.clone();
+    let p_link = panel.clone();
+    let p_ovl = panel.clone();
+    let p_inside = panel.clone();
+    let p_zones = panel.clone();
+    let p_guides = panel.clone();
+
+    SettingGroup::new()
+        .title(tr!("settings.workspaces.editor_defaults_title"))
+        .item(
+            SettingItem::new(
+                tr!("settings.workspaces.editor_monitor_target"),
+                SettingField::render(move |_, _, cx| {
+                    let st = p_mon.read(cx);
+                    let selected = st.selected_editor_monitor.clone();
+                    let displays = st.live_displays.clone();
+                    let ws = AppState::global(cx).read(cx).workspace_settings();
+                    let has_override = has_monitor_override(selected.as_deref(), ws);
+                    let mut mon_entries: Vec<(String, String)> = displays
+                        .iter()
+                        .map(|d| (d.uuid.clone(), d.name.clone()))
+                        .collect();
+                    for k in ws.monitor_tools.keys() {
+                        if !mon_entries
+                            .iter()
+                            .any(|(u, _)| u.eq_ignore_ascii_case(k))
+                        {
+                            mon_entries.push((k.clone(), k.clone()));
+                        }
+                    }
+
+                    let mut row = h_flex().gap_1().flex_wrap().child({
+                        let p = p_mon.clone();
+                        Button::new("ed-mon-default")
+                            .xsmall()
+                            .when(selected.is_none(), Button::primary)
+                            .when(selected.is_some(), Button::outline)
+                            .label(tr!("settings.workspaces.editor_all_monitors"))
+                            .on_click(move |_, _, cx| {
+                                p.update(cx, |this, cx| {
+                                    this.selected_editor_monitor = None;
+                                    cx.notify();
+                                });
+                            })
+                    });
+
+                    for (di, (uuid, name)) in mon_entries.into_iter().enumerate() {
+                        let p = p_mon.clone();
+                        let active = selected
+                            .as_deref()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(&uuid));
+                        row = row.child(
+                            Button::new(("ed-mon-pick", di))
+                                .xsmall()
+                                .when(active, Button::primary)
+                                .when(!active, Button::outline)
+                                .label(name)
+                                .on_click(move |_, _, cx| {
+                                    let uuid = uuid.clone();
+                                    p.update(cx, |this, cx| {
+                                        this.selected_editor_monitor = Some(uuid);
+                                        cx.notify();
+                                    });
+                                }),
+                        );
+                    }
+
+                    if let Some(sel_uuid) = selected
+                        && has_override
+                    {
+                        row = row.child(
+                            Button::new("ed-mon-reset")
+                                .ghost()
+                                .xsmall()
+                                .label(tr!("settings.workspaces.editor_reset_monitor"))
+                                .on_click(move |_, _, cx| {
+                                    AppState::global(cx).update(cx, |state, cx| {
+                                        state
+                                            .commit_workspace_settings(|ws| {
+                                                ws.monitor_tools
+                                                    .retain(|k, _| !k.eq_ignore_ascii_case(&sel_uuid));
+                                            })
+                                            .emit(cx);
+                                    });
+                                }),
+                        );
+                    }
+                    row
+                }),
+            )
+            .description(tr!("settings.workspaces.editor_monitor_target_desc")),
+        )
+        .item(
+            SettingItem::new(
+                tr!("workspaces.tools.grid"),
+                SettingField::render(move |_, _, cx| {
+                    let sel = p_grid_on.read(cx).selected_editor_monitor.clone();
+                    let tools =
+                        read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings());
+                    let s_toggle = sel.clone();
+                    let s_24 = sel.clone();
+                    let s_12 = sel.clone();
+                    let s_6 = sel;
+                    h_flex()
+                        .gap_1()
+                        .flex_wrap()
+                        .child(editor_toggle_row(
+                            "ed-grid-enable",
+                            tools.grid_enabled,
+                            move |cx| {
+                                let target = s_toggle.as_deref().map(str::to_owned);
+                                AppState::global(cx).update(cx, |state, cx| {
+                                    state
+                                        .commit_workspace_settings(|ws| {
+                                            mutate_editor_target(target.as_deref(), ws, |t| {
+                                                t.grid_enabled = !t.grid_enabled;
+                                            });
+                                        })
+                                        .emit(cx);
+                                });
+                            },
+                        ))
+                        .child(
+                            Button::new("ed-grid-24x12")
+                                .xsmall()
+                                .when(
+                                    tools.grid_enabled
+                                        && tools.grid.columns == 24
+                                        && tools.grid.rows == 12,
+                                    Button::primary,
+                                )
+                                .when(
+                                    !(tools.grid_enabled
+                                        && tools.grid.columns == 24
+                                        && tools.grid.rows == 12),
+                                    Button::outline,
+                                )
+                                .label(tr!("workspaces.tools.grid_small"))
+                                .on_click(move |_, _, cx| {
+                                    let target = s_24.as_deref().map(str::to_owned);
+                                    AppState::global(cx).update(cx, |state, cx| {
+                                        state
+                                            .commit_workspace_settings(|ws| {
+                                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                                    t.grid_enabled = true;
+                                                    t.grid = GridSpec {
+                                                        columns: 24,
+                                                        rows: 12,
+                                                        gap: t.grid.gap,
+                                                    };
+                                                });
+                                            })
+                                            .emit(cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("ed-grid-12x6")
+                                .xsmall()
+                                .when(
+                                    tools.grid_enabled
+                                        && tools.grid.columns == 12
+                                        && tools.grid.rows == 6,
+                                    Button::primary,
+                                )
+                                .when(
+                                    !(tools.grid_enabled
+                                        && tools.grid.columns == 12
+                                        && tools.grid.rows == 6),
+                                    Button::outline,
+                                )
+                                .label(tr!("workspaces.tools.grid_medium"))
+                                .on_click(move |_, _, cx| {
+                                    let target = s_12.as_deref().map(str::to_owned);
+                                    AppState::global(cx).update(cx, |state, cx| {
+                                        state
+                                            .commit_workspace_settings(|ws| {
+                                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                                    t.grid_enabled = true;
+                                                    t.grid = GridSpec {
+                                                        columns: 12,
+                                                        rows: 6,
+                                                        gap: t.grid.gap,
+                                                    };
+                                                });
+                                            })
+                                            .emit(cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("ed-grid-6x3")
+                                .xsmall()
+                                .when(
+                                    tools.grid_enabled
+                                        && tools.grid.columns == 6
+                                        && tools.grid.rows == 3,
+                                    Button::primary,
+                                )
+                                .when(
+                                    !(tools.grid_enabled
+                                        && tools.grid.columns == 6
+                                        && tools.grid.rows == 3),
+                                    Button::outline,
+                                )
+                                .label(tr!("workspaces.tools.grid_large"))
+                                .on_click(move |_, _, cx| {
+                                    let target = s_6.as_deref().map(str::to_owned);
+                                    AppState::global(cx).update(cx, |state, cx| {
+                                        state
+                                            .commit_workspace_settings(|ws| {
+                                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                                    t.grid_enabled = true;
+                                                    t.grid = GridSpec {
+                                                        columns: 6,
+                                                        rows: 3,
+                                                        gap: t.grid.gap,
+                                                    };
+                                                });
+                                            })
+                                            .emit(cx);
+                                    });
+                                }),
+                        )
+                }),
+            )
+            .description(tr!("settings.workspaces.editor_grid_desc")),
+        )
+        .item(SettingItem::new(
+            tr!("workspaces.tools.columns"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_cols.read(cx).selected_editor_monitor.clone();
+                let current =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .grid
+                        .columns;
+                let s_dec = sel.clone();
+                let s_inc = sel;
+                stepper_control(
+                    "ed-cols",
+                    current.to_string(),
+                    current > 1,
+                    current < 64,
+                    move |cx| {
+                        let target = s_dec.as_deref().map(str::to_owned);
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    mutate_editor_target(target.as_deref(), ws, |t| {
+                                        t.grid.columns = t.grid.columns.saturating_sub(1).max(1);
+                                    });
+                                })
+                                .emit(cx);
+                        });
+                    },
+                    move |cx| {
+                        let target = s_inc.as_deref().map(str::to_owned);
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    mutate_editor_target(target.as_deref(), ws, |t| {
+                                        t.grid.columns = (t.grid.columns + 1).min(64);
+                                    });
+                                })
+                                .emit(cx);
+                        });
+                    },
+                    cx,
+                )
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.rows"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_rows.read(cx).selected_editor_monitor.clone();
+                let current =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .grid
+                        .rows;
+                let s_dec = sel.clone();
+                let s_inc = sel;
+                stepper_control(
+                    "ed-rows",
+                    current.to_string(),
+                    current > 1,
+                    current < 64,
+                    move |cx| {
+                        let target = s_dec.as_deref().map(str::to_owned);
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    mutate_editor_target(target.as_deref(), ws, |t| {
+                                        t.grid.rows = t.grid.rows.saturating_sub(1).max(1);
+                                    });
+                                })
+                                .emit(cx);
+                        });
+                    },
+                    move |cx| {
+                        let target = s_inc.as_deref().map(str::to_owned);
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    mutate_editor_target(target.as_deref(), ws, |t| {
+                                        t.grid.rows = (t.grid.rows + 1).min(64);
+                                    });
+                                })
+                                .emit(cx);
+                        });
+                    },
+                    cx,
+                )
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.show_grid_lines"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_lines.read(cx).selected_editor_monitor.clone();
+                let on =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .show_grid_lines;
+                editor_toggle_row("ed-grid-lines", on, move |cx| {
+                    let target = sel.as_deref().map(str::to_owned);
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                    t.show_grid_lines = !t.show_grid_lines;
+                                });
+                            })
+                            .emit(cx);
+                    });
+                })
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.magnet"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_mag.read(cx).selected_editor_monitor.clone();
+                let on =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .magnet_enabled;
+                editor_toggle_row("ed-magnet", on, move |cx| {
+                    let target = sel.as_deref().map(str::to_owned);
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                    t.magnet_enabled = !t.magnet_enabled;
+                                });
+                            })
+                            .emit(cx);
+                    });
+                })
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.magnet_threshold"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_mag_pt.read(cx).selected_editor_monitor.clone();
+                let current =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .magnet_threshold_pt;
+                let s_dec = sel.clone();
+                let s_inc = sel;
+                stepper_control(
+                    "ed-mag-pt",
+                    tr!("workspaces.common.points", value => current.to_string()).to_string(),
+                    current > 2,
+                    current < 24,
+                    move |cx| {
+                        let target = s_dec.as_deref().map(str::to_owned);
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    mutate_editor_target(target.as_deref(), ws, |t| {
+                                        t.magnet_threshold_pt =
+                                            t.magnet_threshold_pt.saturating_sub(2).max(2);
+                                    });
+                                })
+                                .emit(cx);
+                        });
+                    },
+                    move |cx| {
+                        let target = s_inc.as_deref().map(str::to_owned);
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state
+                                .commit_workspace_settings(|ws| {
+                                    mutate_editor_target(target.as_deref(), ws, |t| {
+                                        t.magnet_threshold_pt =
+                                            (t.magnet_threshold_pt + 2).min(24);
+                                    });
+                                })
+                                .emit(cx);
+                        });
+                    },
+                    cx,
+                )
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.link"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_link.read(cx).selected_editor_monitor.clone();
+                let on =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .link_enabled;
+                editor_toggle_row("ed-link", on, move |cx| {
+                    let target = sel.as_deref().map(str::to_owned);
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                    t.link_enabled = !t.link_enabled;
+                                });
+                            })
+                            .emit(cx);
+                    });
+                })
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.overlap_lock"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_ovl.read(cx).selected_editor_monitor.clone();
+                let on =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .overlap_lock;
+                editor_toggle_row("ed-overlap", on, move |cx| {
+                    let target = sel.as_deref().map(str::to_owned);
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                    t.overlap_lock = !t.overlap_lock;
+                                });
+                            })
+                            .emit(cx);
+                    });
+                })
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.keep_inside"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_inside.read(cx).selected_editor_monitor.clone();
+                let on =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .keep_inside;
+                editor_toggle_row("ed-keep-inside", on, move |cx| {
+                    let target = sel.as_deref().map(str::to_owned);
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                    t.keep_inside = !t.keep_inside;
+                                });
+                            })
+                            .emit(cx);
+                    });
+                })
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.snap_to_zones"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_zones.read(cx).selected_editor_monitor.clone();
+                let on =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .snap_to_zones;
+                editor_toggle_row("ed-snap-zones", on, move |cx| {
+                    let target = sel.as_deref().map(str::to_owned);
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                    t.snap_to_zones = !t.snap_to_zones;
+                                });
+                            })
+                            .emit(cx);
+                    });
+                })
+            }),
+        ))
+        .item(SettingItem::new(
+            tr!("workspaces.tools.show_guides"),
+            SettingField::render(move |_, _, cx| {
+                let sel = p_guides.read(cx).selected_editor_monitor.clone();
+                let on =
+                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
+                        .show_guides;
+                editor_toggle_row("ed-show-guides", on, move |cx| {
+                    let target = sel.as_deref().map(str::to_owned);
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state
+                            .commit_workspace_settings(|ws| {
+                                mutate_editor_target(target.as_deref(), ws, |t| {
+                                    t.show_guides = !t.show_guides;
+                                });
+                            })
+                            .emit(cx);
+                    });
+                })
+            }),
+        ))
+}
+
+fn window_gaps_group() -> SettingGroup {
+    SettingGroup::new()
+        .title(tr!("settings.workspaces.window_gaps_title"))
+        .item(
+            SettingItem::new(
+                tr!("workspaces.tools.gap_inner"),
+                SettingField::render(|_, _, cx| {
+                    let current = AppState::global(cx)
+                        .read(cx)
+                        .workspace_settings()
+                        .gaps
+                        .inner_pt;
+                    stepper_control(
+                        "ws-global-gap-inner",
+                        tr!("workspaces.common.points", value => current.to_string()).to_string(),
+                        current > 0,
+                        current < 64,
+                        |cx| {
+                            AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_workspace_settings(|ws| {
+                                        ws.gaps.inner_pt = ws.gaps.inner_pt.saturating_sub(2);
+                                    })
+                                    .emit(cx);
+                            });
+                        },
+                        |cx| {
+                            AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_workspace_settings(|ws| {
+                                        ws.gaps.inner_pt = (ws.gaps.inner_pt + 2).min(64);
+                                    })
+                                    .emit(cx);
+                            });
+                        },
+                        cx,
+                    )
+                }),
+            )
+            .description(tr!("settings.workspaces.window_gaps_inner_desc")),
+        )
+        .item(
+            SettingItem::new(
+                tr!("workspaces.tools.gap_outer"),
+                SettingField::render(|_, _, cx| {
+                    let current = AppState::global(cx)
+                        .read(cx)
+                        .workspace_settings()
+                        .gaps
+                        .outer_pt;
+                    stepper_control(
+                        "ws-global-gap-outer",
+                        tr!("workspaces.common.points", value => current.to_string()).to_string(),
+                        current > 0,
+                        current < 64,
+                        |cx| {
+                            AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_workspace_settings(|ws| {
+                                        ws.gaps.outer_pt = ws.gaps.outer_pt.saturating_sub(2);
+                                    })
+                                    .emit(cx);
+                            });
+                        },
+                        |cx| {
+                            AppState::global(cx).update(cx, |state, cx| {
+                                state
+                                    .commit_workspace_settings(|ws| {
+                                        ws.gaps.outer_pt = (ws.gaps.outer_pt + 2).min(64);
+                                    })
+                                    .emit(cx);
+                            });
+                        },
+                        cx,
+                    )
+                }),
+            )
+            .description(tr!("settings.workspaces.window_gaps_outer_desc")),
+        )
 }
 
 #[expect(

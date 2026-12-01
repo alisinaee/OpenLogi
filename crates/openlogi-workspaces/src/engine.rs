@@ -282,6 +282,7 @@ impl WorkspaceManager {
                 zone_name: None,
                 stage: win.stage,
                 resize_limits: None,
+                locked: false,
             });
             z_index += 1;
         }
@@ -1288,6 +1289,7 @@ mod tests {
             zone_name: None,
             stage: None,
             resize_limits: None,
+            locked: false,
         });
         store.save_profile(&profile).expect("save");
 
@@ -1423,6 +1425,7 @@ mod tests {
             zone_name: None,
             stage: None,
             resize_limits: None,
+            locked: false,
         }
     }
 

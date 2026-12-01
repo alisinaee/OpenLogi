@@ -99,6 +99,9 @@ pub fn parse_legacy_profile_json(bytes: &[u8]) -> Result<WorkspaceProfile, Legac
             add_missing_desktops: o.add_missing_desktops.unwrap_or(false),
             restore_minimized: false,
             stage_manager: crate::profile::StageManagerMode::AllStages,
+            show_in_switcher: true,
+            show_in_menu_bar: true,
+            default_scope: crate::profile::DefaultRestoreScope::AllDisplays,
         }
     });
 
@@ -145,6 +148,7 @@ pub fn parse_legacy_profile_json(bytes: &[u8]) -> Result<WorkspaceProfile, Legac
         stage_manager_on: raw.stage_manager_on,
         launch_plan,
         workflows: Vec::new(),
+        editor: crate::profile::ProfileEditorSettings::default(),
     })
 }
 
@@ -509,6 +513,7 @@ impl RawWindowSnapshot {
                 fixed_size: l.fixed_size,
                 probed: l.probed,
             }),
+            locked: false,
         }
     }
 }

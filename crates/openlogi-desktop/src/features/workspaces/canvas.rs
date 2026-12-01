@@ -23,6 +23,7 @@ use gpui_component::{
     input::Input,
     v_flex,
 };
+use openlogi_workspaces_core::canvas_tools::GuideOrientation;
 use openlogi_workspaces_core::layout::LayoutPreset;
 use openlogi_workspaces_core::model::{DisplayIdentity, Rect, SpacePlacement};
 use openlogi_workspaces_core::profile::{SavedSpaceKind, WindowSnapshot, WorkspaceProfile};
@@ -30,6 +31,7 @@ use openlogi_workspaces_core::wire::{WindowCompareStatus, WorkspaceCompareReport
 use uuid::Uuid;
 
 use super::installed_apps::InstalledApp;
+use super::tools::grid_button_label;
 use super::{SpaceSelection, StudioMode, TileDragKind, WorkspacesView};
 use crate::ui::theme::{Palette, Typography as _};
 
@@ -123,6 +125,7 @@ pub(super) fn render_canvas(
         let disp_frame = disp.frame;
         let disp_uuid_click = disp.uuid.clone();
         let is_active_mon = is_edit && disp.uuid.eq_ignore_ascii_case(active_mon_uuid);
+        let mon_tools = view.effective_tools_for(&disp.uuid, cx);
 
         let active_space_label = match active_sel {
             SpaceSelection::Desktop(n) => tr!("workspaces.common.desktop", number => n.to_string()),
@@ -170,10 +173,10 @@ pub(super) fn render_canvas(
             .bg(rgba(0x0d0e_14ff))
             .overflow_hidden();
 
-        // Subtle Edit-mode grid overlay (matches Windows Manager's grid behind Claude).
-        if is_edit && view.show_grid {
-            let cols = view.grid_cols.max(2);
-            let rows = view.grid_rows().max(2);
+        // Per-monitor Edit-mode grid overlay.
+        if is_edit && mon_tools.grid_enabled && mon_tools.show_grid_lines {
+            let cols = mon_tools.grid.columns.clamp(1, 64);
+            let rows = mon_tools.grid.rows.clamp(1, 64);
             for c in 1..cols {
                 let gx = (inner_w * f64::from(c)) / f64::from(cols);
                 viewport = viewport.child(
@@ -224,6 +227,75 @@ pub(super) fn render_canvas(
                     pal,
                     cx,
                 ));
+            }
+        }
+
+        if is_edit
+            && let Some(drag) = view.active_drag.as_ref()
+            && drag.display_uuid.eq_ignore_ascii_case(&disp.uuid)
+        {
+            for (gid, ghost_rect) in &drag.active_ghosts {
+                let rx = ((ghost_rect.x - disp_frame.x) * px_per_pt_x).clamp(0.0, inner_w);
+                let ry = ((ghost_rect.y - disp_frame.y) * px_per_pt_y).clamp(0.0, inner_h);
+                let gw = (ghost_rect.width * px_per_pt_x).clamp(0.0, (inner_w - rx).max(0.0));
+                let gh = (ghost_rect.height * px_per_pt_y).clamp(0.0, (inner_h - ry).max(0.0));
+                if gw >= 2.0 && gh >= 2.0 {
+                    viewport = viewport.child(
+                        div()
+                            .id(("ws-drag-ghost", gid.as_u128() as usize))
+                            .absolute()
+                            .left(px(rx as f32))
+                            .top(px(ry as f32))
+                            .w(px(gw as f32))
+                            .h(px(gh as f32))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(rgba(0x7c8b_ffff))
+                            .bg(rgba(0x5c6b_f024)),
+                    );
+                }
+            }
+            if mon_tools.show_guides {
+                for guide in &drag.active_guides {
+                    match guide.orientation {
+                        GuideOrientation::Vertical => {
+                            let gx = ((guide.position - disp_frame.x) * px_per_pt_x)
+                                .clamp(0.0, (inner_w - 1.5).max(0.0));
+                            let gy0 =
+                                ((guide.start - disp_frame.y) * px_per_pt_y).clamp(0.0, inner_h);
+                            let gy1 =
+                                ((guide.end - disp_frame.y) * px_per_pt_y).clamp(gy0, inner_h);
+                            let gh = (gy1 - gy0).max(2.0);
+                            viewport = viewport.child(
+                                div()
+                                    .absolute()
+                                    .left(px(gx as f32))
+                                    .top(px(gy0 as f32))
+                                    .w(px(1.5))
+                                    .h(px(gh as f32))
+                                    .bg(rgba(0x60a5_faff)),
+                            );
+                        }
+                        GuideOrientation::Horizontal => {
+                            let gy = ((guide.position - disp_frame.y) * px_per_pt_y)
+                                .clamp(0.0, (inner_h - 1.5).max(0.0));
+                            let gx0 =
+                                ((guide.start - disp_frame.x) * px_per_pt_x).clamp(0.0, inner_w);
+                            let gx1 =
+                                ((guide.end - disp_frame.x) * px_per_pt_x).clamp(gx0, inner_w);
+                            let gw = (gx1 - gx0).max(2.0);
+                            viewport = viewport.child(
+                                div()
+                                    .absolute()
+                                    .left(px(gx0 as f32))
+                                    .top(px(gy as f32))
+                                    .w(px(gw as f32))
+                                    .h(px(1.5))
+                                    .bg(rgba(0x60a5_faff)),
+                            );
+                        }
+                    }
+                }
             }
         }
 
@@ -442,6 +514,89 @@ pub(super) fn render_canvas(
                             .truncate()
                             .child(header_parts),
                     )
+                    .when(is_edit, |hdr| {
+                        let grid_active = mon_tools.grid_enabled;
+                        let mag_active = mon_tools.magnet_enabled;
+                        let link_active = mon_tools.link_enabled;
+                        let ovl_active = mon_tools.overlap_lock;
+                        let du_grid = disp.uuid.clone();
+                        let du_mag = disp.uuid.clone();
+                        let du_link = disp.uuid.clone();
+                        let du_ovl = disp.uuid.clone();
+                        hdr.child(
+                            h_flex()
+                                .gap_0p5()
+                                .items_center()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    gpui_component::button::Button::new(("hdr-grid", disp_idx))
+                                        .xsmall()
+                                        .when(grid_active, gpui_component::button::Button::primary)
+                                        .when(!grid_active, gpui_component::button::Button::ghost)
+                                        .label(grid_button_label(&mon_tools))
+                                        .tooltip(tr!("workspaces.tools.header_grid_tip"))
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            let already_open = v
+                                                .grid_popover_display
+                                                .as_deref()
+                                                .is_some_and(|u| u.eq_ignore_ascii_case(&du_grid));
+                                            v.close_popovers();
+                                            if !already_open {
+                                                v.grid_popover_display = Some(du_grid.clone());
+                                            }
+                                            v.active_monitor_uuid = Some(du_grid.clone());
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    gpui_component::button::Button::new(("hdr-mag", disp_idx))
+                                        .xsmall()
+                                        .when(mag_active, gpui_component::button::Button::primary)
+                                        .when(!mag_active, gpui_component::button::Button::ghost)
+                                        .label(tr!("workspaces.tools.magnet_short"))
+                                        .tooltip(tr!("workspaces.tools.magnet_tip"))
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            v.mutate_display_tools(
+                                                &du_mag,
+                                                |t| t.magnet_enabled = !t.magnet_enabled,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    gpui_component::button::Button::new(("hdr-link", disp_idx))
+                                        .xsmall()
+                                        .when(link_active, gpui_component::button::Button::primary)
+                                        .when(!link_active, gpui_component::button::Button::ghost)
+                                        .label(tr!("workspaces.tools.link_short"))
+                                        .tooltip(tr!("workspaces.tools.link_tip"))
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            v.mutate_display_tools(
+                                                &du_link,
+                                                |t| t.link_enabled = !t.link_enabled,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    gpui_component::button::Button::new(("hdr-ovl", disp_idx))
+                                        .xsmall()
+                                        .when(ovl_active, gpui_component::button::Button::primary)
+                                        .when(!ovl_active, gpui_component::button::Button::ghost)
+                                        .label(tr!("workspaces.tools.overlap_short"))
+                                        .tooltip(tr!("workspaces.tools.overlap_lock_tip"))
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            v.mutate_display_tools(
+                                                &du_ovl,
+                                                |t| t.overlap_lock = !t.overlap_lock,
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                        )
+                    })
                     .when(stage_on, |hdr| {
                         let edge_str = match strip_edge {
                             openlogi_workspaces_core::stage_manager::StripEdge::Left => "Left",
@@ -493,7 +648,7 @@ pub(super) fn render_canvas(
                     }
                     // The button was released outside the surface, so no mouse-up arrived here.
                     if ev.pressed_button == Some(MouseButton::Left) {
-                        v.update_tile_drag(ev.position, cx);
+                        v.update_tile_drag(ev.position, ev.modifiers.alt, cx);
                     } else {
                         v.finish_tile_drag(cx);
                     }
@@ -528,7 +683,11 @@ pub(super) fn render_canvas(
                         pal,
                         cx,
                     ))
-                }),
+                })
+                .when_some(
+                    super::grid_popover::render_grid_popover(view, &displays, pal, cx),
+                    |surface, pop| surface.child(pop),
+                ),
         )
         .child(bottom_bar)
         .into_any_element()
@@ -648,6 +807,18 @@ fn render_window_tile(
                                 .truncate()
                                 .child(win.app.name.clone()),
                         )
+                        .when(win.locked, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded(px(3.0))
+                                    .bg(rgba(0xf59e_0b33))
+                                    .text_size(px(8.5))
+                                    .text_color(rgba(0xfbbf_24ff))
+                                    .child(tr!("workspaces.tools.locked_short")),
+                            )
+                        })
                         .when(win.stage.is_some_and(|s| !s.is_active), |row| {
                             row.child(
                                 div()
@@ -756,8 +927,8 @@ fn render_window_tile(
         )
         .child(inner_body);
 
-    // All 8 white circular resize handles on the selected non-FS tile in Edit mode!
-    if is_edit && selected && !view.lock_layout && !is_fs {
+    // All 8 white circular resize handles on the selected non-FS unlocked tile in Edit mode!
+    if is_edit && selected && !win.locked && !is_fs {
         let handles: [(&'static str, TileDragKind, f64, f64); 8] = [
             ("nw", TileDragKind::ResizeNW, -4.5, -4.5),
             ("n", TileDragKind::ResizeN, tile_w * 0.5 - 4.5, -4.5),
@@ -831,6 +1002,12 @@ fn render_floating_edit_pill(
             || tr!("workspaces.canvas.display").to_string(),
             |d| d.name.clone(),
         );
+    let mon_tools = view.effective_tools_for(active_mon_uuid, cx);
+    let mon_uuid_grid = active_mon_uuid.to_owned();
+    let mon_uuid_pop = active_mon_uuid.to_owned();
+    let mon_uuid_mag = active_mon_uuid.to_owned();
+    let mon_uuid_link = active_mon_uuid.to_owned();
+    let mon_uuid_ovl = active_mon_uuid.to_owned();
 
     let tool_btn = |id: &'static str, label: String, active: bool, warn: bool| {
         div()
@@ -908,56 +1085,87 @@ fn render_floating_edit_pill(
         .child(sep())
         // Grid toggle
         .child(
-            tool_btn("ws-pill-grid", "⊞".to_owned(), view.show_grid, false).on_click(
-                cx.listener(|v, _, _, cx| {
-                    v.show_grid = !v.show_grid;
-                    cx.notify();
-                }),
-            ),
+            tool_btn("ws-pill-grid", "⊞".to_owned(), mon_tools.grid_enabled, false)
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.grid_tip"))
+                        .build(window, cx)
+                })
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.mutate_display_tools(&mon_uuid_grid, |t| t.grid_enabled = !t.grid_enabled, cx);
+                })),
         )
-        // Grid size cycler (#)
+        // Grid size / tools popover
         .child(
             tool_btn(
                 "ws-pill-grid-size",
-                format!("#{}", view.grid_cols),
-                false,
+                grid_button_label(&mon_tools),
+                view.grid_popover_display
+                    .as_deref()
+                    .is_some_and(|u| u.eq_ignore_ascii_case(&mon_uuid_pop)),
                 false,
             )
-            .on_click(cx.listener(|v, _, _, cx| v.cycle_grid_size(cx))),
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.header_grid_tip"))
+                    .build(window, cx)
+            })
+            .on_click(cx.listener(move |v, _, _, cx| {
+                let already_open = v
+                    .grid_popover_display
+                    .as_deref()
+                    .is_some_and(|u| u.eq_ignore_ascii_case(&mon_uuid_pop));
+                v.close_popovers();
+                if !already_open {
+                    v.grid_popover_display = Some(mon_uuid_pop.clone());
+                }
+                cx.notify();
+            })),
         )
         // Magnetic snap toggle
         .child(
-            tool_btn("ws-pill-snap", tr!("workspaces.canvas.snap").to_string(), view.magnet_snap, false).on_click(
-                cx.listener(|v, _, _, cx| {
-                    v.magnet_snap = !v.magnet_snap;
-                    cx.notify();
-                }),
-            ),
+            tool_btn(
+                "ws-pill-snap",
+                tr!("workspaces.canvas.snap").to_string(),
+                mon_tools.magnet_enabled,
+                false,
+            )
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.magnet_tip"))
+                    .build(window, cx)
+            })
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&mon_uuid_mag, |t| t.magnet_enabled = !t.magnet_enabled, cx);
+            })),
         )
         // Linked resize toggle
         .child(
-            tool_btn("ws-pill-link", tr!("workspaces.canvas.link").to_string(), view.linked_resize, false).on_click(
-                cx.listener(|v, _, _, cx| {
-                    v.linked_resize = !v.linked_resize;
-                    cx.notify();
-                }),
-            ),
+            tool_btn(
+                "ws-pill-link",
+                tr!("workspaces.canvas.link").to_string(),
+                mon_tools.link_enabled,
+                false,
+            )
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.link_tip"))
+                    .build(window, cx)
+            })
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&mon_uuid_link, |t| t.link_enabled = !t.link_enabled, cx);
+            })),
         )
-        // Lock layout toggle
+        // Overlap lock toggle
         .child(
             tool_btn(
-                "ws-pill-lock",
-                if view.lock_layout {
-                    tr!("workspaces.canvas.locked").to_string()
-                } else {
-                    tr!("workspaces.canvas.lock").to_string()
-                },
-                view.lock_layout,
-                true,
+                "ws-pill-overlap",
+                tr!("workspaces.tools.overlap_lock").to_string(),
+                mon_tools.overlap_lock,
+                false,
             )
-            .on_click(cx.listener(|v, _, _, cx| {
-                v.lock_layout = !v.lock_layout;
-                cx.notify();
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.overlap_lock_tip"))
+                    .build(window, cx)
+            })
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.mutate_display_tools(&mon_uuid_ovl, |t| t.overlap_lock = !t.overlap_lock, cx);
             })),
         )
         .child(sep())
@@ -1273,11 +1481,7 @@ fn render_bottom_status_bar(
     if unplaced.is_empty() {
         left_strip = left_strip.child(div().text_size(px(11.0)).text_color(pal.text_muted).child(
             if is_edit {
-                if view.lock_layout {
-                    tr!("workspaces.canvas.hint_locked")
-                } else {
-                    tr!("workspaces.canvas.hint_drag")
-                }
+                tr!("workspaces.canvas.hint_drag")
             } else {
                 tr!("workspaces.canvas.hint_inspect")
             },
@@ -1710,7 +1914,7 @@ fn render_empty_canvas(pal: &Palette, cx: &mut Context<WorkspacesView>) -> impl 
         )
 }
 
-fn effective_displays(
+pub(super) fn effective_displays(
     profile: &WorkspaceProfile,
     live: &[DisplayIdentity],
 ) -> Vec<DisplayIdentity> {

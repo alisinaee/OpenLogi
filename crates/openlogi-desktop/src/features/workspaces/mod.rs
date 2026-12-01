@@ -6,6 +6,7 @@
 
 mod canvas;
 mod capture_modal;
+mod grid_popover;
 mod inspector;
 mod installed_apps;
 mod launch_order;
@@ -16,14 +17,15 @@ mod preview_modal;
 mod sidebar;
 pub(crate) mod stage_strip;
 mod toolbar;
+mod tools;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window,
-    actions, div, prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, actions, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     WindowExt as _,
@@ -34,25 +36,24 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::binding::KeyCombo;
-use openlogi_core::workspaces::GridSpec;
 use openlogi_workspaces_core::display_map::monitor_set_key;
 use openlogi_workspaces_core::layout::{LayoutPreset, ZoneLayout};
 use openlogi_workspaces_core::model::{
     AppRef, DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement,
 };
 use openlogi_workspaces_core::profile::{
-    SavedSpaceKind, SpaceSnapshot, TitleMatch, WindowOrigin, WindowResizeLimits, WindowSnapshot,
-    WorkspaceProfile, WorkspaceProfileSummary,
+    SavedSpaceKind, SpaceSnapshot, TitleMatch, WindowOrigin, WindowSnapshot, WorkspaceProfile,
+    WorkspaceProfileSummary,
 };
 use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
 use openlogi_workspaces_core::rules::{check_shortcut_conflict, suggest_free_shortcut};
 use openlogi_workspaces_core::studio_map::{
-    DraftSession, auto_layout_grid, compute_column_widths, linked_resize_horizontal,
-    snap_rect_to_grid,
+    DraftSession, auto_layout_grid, compute_column_widths,
 };
 use openlogi_workspaces_core::wire::{
     CaptureSelector, SkyLightHealth, WorkspaceCompareReport, WorkspaceHotkeyError,
 };
+use tools::{ActiveTileDrag, TileDragKind};
 use uuid::Uuid;
 
 use crate::features::binding_editor::{Recording, RecordsShortcut, ShortcutRecorder};
@@ -110,6 +111,7 @@ pub(super) enum StatusBanner {
     Imported(u32),
     ImportFailed(String),
     NotAppBundle(String),
+    SavedMonitorDefault,
 }
 
 impl StatusBanner {
@@ -175,6 +177,7 @@ impl StatusBanner {
             Self::NotAppBundle(path) => {
                 tr!("workspaces.installed.not_app_bundle", path => path.clone())
             }
+            Self::SavedMonitorDefault => tr!("workspaces.tools.saved_monitor_default"),
         }
     }
 }
@@ -196,6 +199,14 @@ actions!(
         DismissOverlay,
         /// Remove the selected window tile from the draft (Edit mode only).
         RemoveSelectedWindow,
+        /// Toggle grid snap on the active monitor (Edit mode only).
+        ToggleGrid,
+        /// Toggle magnetic neighbour/center snap on the active monitor (Edit mode only).
+        ToggleMagnet,
+        /// Toggle multi-neighbour linked resize on the active monitor (Edit mode only).
+        ToggleLink,
+        /// Toggle overlap lock on the active monitor (Edit mode only).
+        ToggleOverlapLock,
     ]
 );
 
@@ -211,7 +222,7 @@ pub(super) enum StudioMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InspectorTab {
     Selection,
-    Options,
+    Workspace,
     Apps,
     Live,
 }
@@ -223,43 +234,6 @@ pub(super) enum SpaceSelection {
     Desktop(u32),
     /// Individual Full-Screen Space identified by its Mission Control `position`.
     FullScreen(u32),
-}
-
-/// Active drag or resize operation on a window tile in Edit mode (move + all 8 handles).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TileDragKind {
-    Move,
-    ResizeN,
-    ResizeS,
-    ResizeE,
-    ResizeW,
-    ResizeNE,
-    ResizeNW,
-    ResizeSE,
-    ResizeSW,
-}
-
-/// Linked horizontally-adjacent sibling tile resized alongside an E/W drag.
-#[derive(Clone, Debug)]
-pub(super) struct LinkedNeighbor {
-    pub(super) window_id: Uuid,
-    pub(super) start_frame: Rect,
-    pub(super) limits: Option<WindowResizeLimits>,
-    /// `true` if the neighbor sits to the right of the dragged tile (shared edge on E).
-    pub(super) is_right_neighbor: bool,
-}
-
-/// Live pointer drag state for direct canvas manipulation in Edit mode.
-#[derive(Clone, Debug)]
-pub(super) struct ActiveTileDrag {
-    pub(super) window_id: Uuid,
-    pub(super) kind: TileDragKind,
-    pub(super) start_mouse: gpui::Point<gpui::Pixels>,
-    pub(super) start_frame: Rect,
-    pub(super) display_visible: Rect,
-    pub(super) px_per_pt: f64,
-    pub(super) moved: bool,
-    pub(super) linked: Option<LinkedNeighbor>,
 }
 
 /// Inline Workspace Studio & Zone Layout Editor mounted inside [`crate::app::AppView`].
@@ -280,11 +254,7 @@ pub struct WorkspacesView {
     pub(super) selected_window_id: Option<Uuid>,
     pub(super) active_space_by_display: BTreeMap<String, SpaceSelection>,
     pub(super) active_monitor_uuid: Option<String>,
-    pub(super) show_grid: bool,
-    pub(super) grid_cols: u16,
-    pub(super) magnet_snap: bool,
-    pub(super) linked_resize: bool,
-    pub(super) lock_layout: bool,
+    pub(super) grid_popover_display: Option<String>,
     pub(super) show_monitor_menu: bool,
     pub(super) show_canvas_menu: bool,
     pub(super) show_add_app_menu: bool,
@@ -297,6 +267,13 @@ pub struct WorkspacesView {
     )]
     name_sub: Subscription,
     pub(super) pending_name_sync: Option<String>,
+    pub(super) notes_input: Entity<InputState>,
+    #[expect(
+        dead_code,
+        reason = "held to keep the profile-notes InputState subscription alive"
+    )]
+    notes_sub: Subscription,
+    pub(super) pending_notes_sync: Option<String>,
     pub(super) capture_name_input: Entity<InputState>,
     #[expect(
         dead_code,
@@ -326,7 +303,7 @@ pub struct WorkspacesView {
     pub(super) zone_selection: Vec<Uuid>,
     /// Set by the Studio onboarding card's dismiss button, for this session only.
     pub(super) onboarding_dismissed: bool,
-    pub(super) active_drag: Option<ActiveTileDrag>,
+    active_drag: Option<ActiveTileDrag>,
     /// `None` until the first Add App popover open starts the background scan.
     installed_apps: Option<Vec<installed_apps::InstalledApp>>,
     pub(super) add_app_search: Entity<InputState>,
@@ -401,6 +378,30 @@ impl WorkspacesView {
             }
         });
 
+        let notes_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.inspector.notes_placeholder"))
+        });
+        let notes_sub = cx.subscribe(&notes_input, |this, input, event: &InputEvent, cx| {
+            if matches!(
+                event,
+                InputEvent::Change | InputEvent::Blur | InputEvent::PressEnter { .. }
+            ) && this.mode == StudioMode::Edit
+            {
+                let raw = input.read(cx).value().to_string();
+                let next_notes = (!raw.trim().is_empty()).then_some(raw);
+                if let Some(draft) = this.draft.as_mut()
+                    && draft.working().notes != next_notes
+                {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        draft.apply(|p| p.notes = next_notes);
+                    } else {
+                        draft.working_mut().notes = next_notes;
+                    }
+                    cx.notify();
+                }
+            }
+        });
+
         let focus_handle = cx.focus_handle();
         let hotkey_focus = cx.focus_handle();
         let view = Self {
@@ -416,11 +417,7 @@ impl WorkspacesView {
             selected_window_id: None,
             active_space_by_display: BTreeMap::new(),
             active_monitor_uuid: None,
-            show_grid: true,
-            grid_cols: 6,
-            magnet_snap: true,
-            linked_resize: false,
-            lock_layout: false,
+            grid_popover_display: None,
             show_monitor_menu: false,
             show_canvas_menu: false,
             show_add_app_menu: false,
@@ -429,6 +426,9 @@ impl WorkspacesView {
             name_input,
             name_sub,
             pending_name_sync: None,
+            notes_input,
+            notes_sub,
+            pending_notes_sync: None,
             capture_name_input,
             capture_name_sub,
             pending_capture_name_sync: None,
@@ -518,26 +518,8 @@ impl WorkspacesView {
             .or(self.loaded_profile.as_ref())
     }
 
-    pub(super) fn grid_rows(&self) -> u16 {
-        match self.grid_cols {
-            4 => 3,
-            6 | 8 => 4,
-            _ => 6,
-        }
-    }
-
-    pub(super) fn cycle_grid_size(&mut self, cx: &mut Context<Self>) {
-        self.grid_cols = match self.grid_cols {
-            4 => 6,
-            6 => 8,
-            8 => 12,
-            _ => 4,
-        };
-        self.show_grid = true;
-        cx.notify();
-    }
-
     pub(super) fn close_popovers(&mut self) {
+        self.grid_popover_display = None;
         self.show_monitor_menu = false;
         self.show_canvas_menu = false;
         self.show_add_app_menu = false;
@@ -550,11 +532,27 @@ impl WorkspacesView {
         self.focus_handle.focus(window, cx);
     }
 
+    fn is_any_text_input_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.name_input.read(cx).focus_handle(cx).is_focused(window)
+            || self.notes_input.read(cx).focus_handle(cx).is_focused(window)
+            || self
+                .capture_name_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .add_app_search
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+
     /// Escape: close the capture dialog (named or selective), the preview and
     /// any popover; with none of them open, clear the selected window instead.
     fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
         let overlay_open = self.capture_modal.is_some()
             || self.preview_plan.is_some()
+            || self.grid_popover_display.is_some()
             || self.show_monitor_menu
             || self.show_canvas_menu
             || self.show_add_app_menu
@@ -585,9 +583,11 @@ impl WorkspacesView {
             && let Some(p) = self.loaded_profile.clone()
         {
             self.pending_name_sync = Some(p.name.clone());
+            self.pending_notes_sync = Some(p.notes.clone().unwrap_or_default());
             self.draft = Some(DraftSession::new(p));
         } else if let Some(d) = self.draft.as_ref() {
             self.pending_name_sync = Some(d.working().name.clone());
+            self.pending_notes_sync = Some(d.working().notes.clone().unwrap_or_default());
         }
         if self.active_monitor_uuid.is_none()
             && let Some(first) = self
@@ -611,6 +611,7 @@ impl WorkspacesView {
         self.active_drag = None;
         if let Some(p) = self.loaded_profile.as_ref() {
             self.pending_name_sync = Some(p.name.clone());
+            self.pending_notes_sync = Some(p.notes.clone().unwrap_or_default());
         }
         self.status_banner = Some(StatusBanner::DiscardedDraft);
         cx.notify();
@@ -625,6 +626,7 @@ impl WorkspacesView {
             && let Some(p) = self.loaded_profile.clone()
         {
             self.pending_name_sync = Some(p.name.clone());
+            self.pending_notes_sync = Some(p.notes.clone().unwrap_or_default());
             self.draft = Some(DraftSession::new(p));
         }
         if let Some(draft) = self.draft.as_mut() {
@@ -638,6 +640,7 @@ impl WorkspacesView {
             && draft.undo()
         {
             self.pending_name_sync = Some(draft.working().name.clone());
+            self.pending_notes_sync = Some(draft.working().notes.clone().unwrap_or_default());
             cx.notify();
         }
     }
@@ -647,267 +650,7 @@ impl WorkspacesView {
             && draft.redo()
         {
             self.pending_name_sync = Some(draft.working().name.clone());
-            cx.notify();
-        }
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "drag start binds window id, handle kind, pointer origin, display bounds, and zoom scale"
-    )]
-    pub(super) fn begin_tile_drag(
-        &mut self,
-        window_id: Uuid,
-        kind: TileDragKind,
-        start_mouse: gpui::Point<gpui::Pixels>,
-        display_uuid: &str,
-        display_visible: Rect,
-        px_per_pt: f64,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_popovers();
-        self.selected_window_id = Some(window_id);
-        self.active_monitor_uuid = Some(display_uuid.to_owned());
-        if self.mode != StudioMode::Edit || self.lock_layout {
-            cx.notify();
-            return;
-        }
-        if self.draft.is_none()
-            && let Some(p) = self.loaded_profile.clone()
-        {
-            self.pending_name_sync = Some(p.name.clone());
-            self.draft = Some(DraftSession::new(p));
-        }
-        let (start_frame, placement, linked) = {
-            let Some(profile) = self.active_profile() else {
-                cx.notify();
-                return;
-            };
-            let Some(win) = profile.windows.iter().find(|w| w.id == window_id) else {
-                cx.notify();
-                return;
-            };
-            let linked = if self.linked_resize
-                && matches!(kind, TileDragKind::ResizeE | TileDragKind::ResizeW)
-            {
-                find_linked_neighbor(profile, win, kind == TileDragKind::ResizeE)
-            } else {
-                None
-            };
-            (win.frame, win.placement, linked)
-        };
-        let _ = placement;
-        self.active_drag = Some(ActiveTileDrag {
-            window_id,
-            kind,
-            start_mouse,
-            start_frame,
-            display_visible,
-            px_per_pt: px_per_pt.max(0.01),
-            moved: false,
-            linked,
-        });
-        cx.notify();
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "handles all 9 drag/resize modes with magnetic grid snap and linked sibling resize"
-    )]
-    pub(super) fn update_tile_drag(
-        &mut self,
-        mouse_pos: gpui::Point<gpui::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let snap_on = self.magnet_snap;
-        let show_grid = self.show_grid;
-        let grid = GridSpec {
-            columns: self.grid_cols,
-            rows: self.grid_rows(),
-            gap: 0,
-        };
-        let Some(drag) = self.active_drag.as_mut() else {
-            return;
-        };
-        let delta_x = (f64::from(f32::from(mouse_pos.x))
-            - f64::from(f32::from(drag.start_mouse.x)))
-            / drag.px_per_pt;
-        let delta_y = (f64::from(f32::from(mouse_pos.y))
-            - f64::from(f32::from(drag.start_mouse.y)))
-            / drag.px_per_pt;
-        if delta_x.abs() < 1.0 && delta_y.abs() < 1.0 && !drag.moved {
-            return;
-        }
-        drag.moved = true;
-        let vis = drag.display_visible;
-        let sf = drag.start_frame;
-        let min_w = (vis.width * 0.12).max(140.0);
-        let min_h = (vis.height * 0.12).max(100.0);
-
-        // Linked sibling horizontal resize takes precedence on E/W handles.
-        if let Some(ref linked) = drag.linked {
-            let (new_self, new_other) = if linked.is_right_neighbor {
-                linked_resize_horizontal(
-                    sf,
-                    None,
-                    linked.start_frame,
-                    linked.limits.as_ref(),
-                    delta_x,
-                )
-            } else {
-                let (l, r) = linked_resize_horizontal(
-                    linked.start_frame,
-                    linked.limits.as_ref(),
-                    sf,
-                    None,
-                    delta_x,
-                );
-                (r, l)
-            };
-            let win_id = drag.window_id;
-            let other_id = linked.window_id;
-            if let Some(draft) = self.draft.as_mut() {
-                for w in &mut draft.working_mut().windows {
-                    if w.id == win_id {
-                        apply_frame_with_relative(w, new_self, vis);
-                    } else if w.id == other_id {
-                        apply_frame_with_relative(w, new_other, vis);
-                    }
-                }
-                cx.notify();
-            }
-            return;
-        }
-
-        let vis_max_x = vis.x + vis.width;
-        let vis_max_y = vis.y + vis.height;
-        let start_right = sf.x + sf.width;
-        let start_bottom = sf.y + sf.height;
-
-        let mut next = match drag.kind {
-            TileDragKind::Move => {
-                let x = (sf.x + delta_x).clamp(vis.x, (vis_max_x - sf.width).max(vis.x));
-                let y = (sf.y + delta_y).clamp(vis.y, (vis_max_y - sf.height).max(vis.y));
-                Rect::new(x, y, sf.width, sf.height)
-            }
-            TileDragKind::ResizeE => {
-                let w = (sf.width + delta_x).clamp(min_w, (vis_max_x - sf.x).max(min_w));
-                Rect::new(sf.x, sf.y, w, sf.height)
-            }
-            TileDragKind::ResizeW => {
-                let x = (sf.x + delta_x).clamp(vis.x, (start_right - min_w).max(vis.x));
-                Rect::new(x, sf.y, (start_right - x).max(min_w), sf.height)
-            }
-            TileDragKind::ResizeS => {
-                let h = (sf.height + delta_y).clamp(min_h, (vis_max_y - sf.y).max(min_h));
-                Rect::new(sf.x, sf.y, sf.width, h)
-            }
-            TileDragKind::ResizeN => {
-                let y = (sf.y + delta_y).clamp(vis.y, (start_bottom - min_h).max(vis.y));
-                Rect::new(sf.x, y, sf.width, (start_bottom - y).max(min_h))
-            }
-            TileDragKind::ResizeSE => {
-                let w = (sf.width + delta_x).clamp(min_w, (vis_max_x - sf.x).max(min_w));
-                let h = (sf.height + delta_y).clamp(min_h, (vis_max_y - sf.y).max(min_h));
-                Rect::new(sf.x, sf.y, w, h)
-            }
-            TileDragKind::ResizeNE => {
-                let w = (sf.width + delta_x).clamp(min_w, (vis_max_x - sf.x).max(min_w));
-                let y = (sf.y + delta_y).clamp(vis.y, (start_bottom - min_h).max(vis.y));
-                Rect::new(sf.x, y, w, (start_bottom - y).max(min_h))
-            }
-            TileDragKind::ResizeSW => {
-                let x = (sf.x + delta_x).clamp(vis.x, (start_right - min_w).max(vis.x));
-                let h = (sf.height + delta_y).clamp(min_h, (vis_max_y - sf.y).max(min_h));
-                Rect::new(x, sf.y, (start_right - x).max(min_w), h)
-            }
-            TileDragKind::ResizeNW => {
-                let x = (sf.x + delta_x).clamp(vis.x, (start_right - min_w).max(vis.x));
-                let y = (sf.y + delta_y).clamp(vis.y, (start_bottom - min_h).max(vis.y));
-                Rect::new(
-                    x,
-                    y,
-                    (start_right - x).max(min_w),
-                    (start_bottom - y).max(min_h),
-                )
-            }
-        };
-
-        if snap_on && show_grid && drag.kind != TileDragKind::Move {
-            let snapped = snap_rect_to_grid(next, vis, grid, false);
-            if snapped.width >= min_w && snapped.height >= min_h {
-                next = snapped;
-            }
-        } else if snap_on && show_grid && drag.kind == TileDragKind::Move {
-            let cell_w = vis.width / f64::from(grid.columns.max(1));
-            let cell_h = vis.height / f64::from(grid.rows.max(1));
-            let snap_x = vis.x + ((next.x - vis.x) / cell_w).round() * cell_w;
-            let snap_y = vis.y + ((next.y - vis.y) / cell_h).round() * cell_h;
-            if (snap_x - next.x).abs() < cell_w * 0.22 {
-                next.x = snap_x.clamp(vis.x, (vis_max_x - next.width).max(vis.x));
-            }
-            if (snap_y - next.y).abs() < cell_h * 0.22 {
-                next.y = snap_y.clamp(vis.y, (vis_max_y - next.height).max(vis.y));
-            }
-        }
-
-        let win_id = drag.window_id;
-        if let Some(draft) = self.draft.as_mut()
-            && let Some(win) = draft
-                .working_mut()
-                .windows
-                .iter_mut()
-                .find(|w| w.id == win_id)
-        {
-            apply_frame_with_relative(win, next, vis);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn finish_tile_drag(&mut self, cx: &mut Context<Self>) {
-        if let Some(drag) = self.active_drag.take()
-            && drag.moved
-        {
-            let win_id = drag.window_id;
-            let final_self = self
-                .active_profile()
-                .and_then(|p| p.windows.iter().find(|w| w.id == win_id))
-                .map(|w| (w.frame, w.relative_frame));
-            let final_other = drag.linked.as_ref().and_then(|l| {
-                self.active_profile()
-                    .and_then(|p| p.windows.iter().find(|w| w.id == l.window_id))
-                    .map(|w| (l.window_id, l.start_frame, w.frame, w.relative_frame))
-            });
-            if let Some(final_frame) = final_self
-                && let Some(draft) = self.draft.as_mut()
-            {
-                if let Some(win) = draft
-                    .working_mut()
-                    .windows
-                    .iter_mut()
-                    .find(|w| w.id == win_id)
-                {
-                    win.frame = drag.start_frame;
-                }
-                if let Some((oid, start_other, _, _)) = final_other
-                    && let Some(other) =
-                        draft.working_mut().windows.iter_mut().find(|w| w.id == oid)
-                {
-                    other.frame = start_other;
-                }
-                draft.apply(move |p| {
-                    if let Some(win) = p.windows.iter_mut().find(|w| w.id == win_id) {
-                        win.frame = final_frame.0;
-                        win.relative_frame = final_frame.1;
-                    }
-                    if let Some((oid, _, end_other, rel_other)) = final_other
-                        && let Some(other) = p.windows.iter_mut().find(|w| w.id == oid)
-                    {
-                        other.frame = end_other;
-                        other.relative_frame = rel_other;
-                    }
-                });
-            }
+            self.pending_notes_sync = Some(draft.working().notes.clone().unwrap_or_default());
             cx.notify();
         }
     }
@@ -1212,6 +955,7 @@ impl WorkspacesView {
                     zone_name: None,
                     stage: None,
                     resize_limits: None,
+                    locked: false,
                 });
             },
             cx,
@@ -1310,6 +1054,7 @@ impl WorkspacesView {
         self.close_popovers();
         let target_disp = self.active_monitor_uuid.clone();
         let filters = self.active_space_by_display.clone();
+        let inner_gap = f64::from(self.effective_gaps(cx).inner_pt);
         self.mutate_draft(
             move |p| {
                 let displays: Vec<DisplayIdentity> = if let Some(u) = target_disp.as_deref() {
@@ -1329,6 +1074,7 @@ impl WorkspacesView {
                         .enumerate()
                         .filter(|(_, w)| {
                             w.display_uuid.eq_ignore_ascii_case(&disp.uuid)
+                                && !w.locked
                                 && !matches!(w.placement, SpacePlacement::FullScreen { .. })
                                 && match filter {
                                     Some(SpaceSelection::Desktop(n)) => matches!(
@@ -1341,7 +1087,7 @@ impl WorkspacesView {
                         })
                         .map(|(i, _)| i)
                         .collect();
-                    let rects = auto_layout_grid(idxs.len(), disp.visible_frame, 10.0);
+                    let rects = auto_layout_grid(idxs.len(), disp.visible_frame, inner_gap);
                     for (win_idx, rect) in idxs.into_iter().zip(rects) {
                         apply_frame_with_relative(
                             &mut p.windows[win_idx],
@@ -1478,6 +1224,7 @@ impl WorkspacesView {
                                 zone_name: None,
                                 stage: None,
                                 resize_limits: None,
+                                locked: false,
                             };
                             apply_frame_with_relative(&mut snap, lw.frame, vis);
                             p.windows.push(snap);
@@ -1667,6 +1414,7 @@ impl WorkspacesView {
                         .filter_map(|w| w.app.bundle_id.clone())
                         .collect();
                     view.pending_name_sync = Some(prof.name.clone());
+                    view.pending_notes_sync = Some(prof.notes.clone().unwrap_or_default());
                     view.active_monitor_uuid = prof.displays.first().map(|d| d.uuid.clone());
                     view.loaded_profile = Some(prof);
                     view.fetch_app_icons(ids, cx);
@@ -1931,6 +1679,7 @@ impl WorkspacesView {
                 zone_name: None,
                 stage: None,
                 resize_limits: None,
+                locked: false,
             };
             apply_frame_with_relative(&mut snap, lw.frame, vis);
             profile.windows.push(snap);
@@ -2329,6 +2078,7 @@ impl WorkspacesView {
     pub(super) fn save_draft(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
         let typed_name = self.name_input.read(cx).value().trim().to_owned();
+        let typed_notes = self.notes_input.read(cx).value().to_string();
         let Some(mut draft) = self.draft.take() else {
             return;
         };
@@ -2337,6 +2087,7 @@ impl WorkspacesView {
         if !typed_name.is_empty() {
             draft.working_mut().name = typed_name;
         }
+        draft.working_mut().notes = (!typed_notes.trim().is_empty()).then_some(typed_notes);
         let mut profile = draft.working().clone();
         profile.updated_at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2588,48 +2339,6 @@ fn apply_frame_with_relative(win: &mut WindowSnapshot, frame: Rect, vis: Rect) {
     }
 }
 
-fn find_linked_neighbor(
-    profile: &WorkspaceProfile,
-    win: &WindowSnapshot,
-    right_edge: bool,
-) -> Option<LinkedNeighbor> {
-    const EDGE_TOL: f64 = 24.0;
-    let target_x = if right_edge {
-        win.frame.x + win.frame.width
-    } else {
-        win.frame.x
-    };
-    profile
-        .windows
-        .iter()
-        .find(|other| {
-            if other.id == win.id
-                || !other.display_uuid.eq_ignore_ascii_case(&win.display_uuid)
-                || other.placement != win.placement
-            {
-                return false;
-            }
-            let y_overlap = (win.frame.y + win.frame.height)
-                .min(other.frame.y + other.frame.height)
-                - win.frame.y.max(other.frame.y);
-            if y_overlap < 40.0 {
-                return false;
-            }
-            let neighbor_edge = if right_edge {
-                other.frame.x
-            } else {
-                other.frame.x + other.frame.width
-            };
-            (neighbor_edge - target_x).abs() <= EDGE_TOL
-        })
-        .map(|other| LinkedNeighbor {
-            window_id: other.id,
-            start_frame: other.frame,
-            limits: other.resize_limits,
-            is_right_neighbor: right_edge,
-        })
-}
-
 impl RecordsShortcut for WorkspacesView {
     fn shortcut_recorded(
         &mut self,
@@ -2662,6 +2371,12 @@ impl Render for WorkspacesView {
             cx,
         );
         crate::ui::components::localize_placeholder(
+            &self.notes_input,
+            tr!("workspaces.inspector.notes_placeholder"),
+            window,
+            cx,
+        );
+        crate::ui::components::localize_placeholder(
             &self.capture_name_input,
             tr!("workspaces.profile.name_placeholder"),
             window,
@@ -2678,6 +2393,13 @@ impl Render for WorkspacesView {
             if current != next_name {
                 self.name_input
                     .update(cx, |input, cx| input.set_value(next_name, window, cx));
+            }
+        }
+        if let Some(next_notes) = self.pending_notes_sync.take() {
+            let current = self.notes_input.read(cx).value().to_string();
+            if current != next_notes {
+                self.notes_input
+                    .update(cx, |input, cx| input.set_value(next_notes, window, cx));
             }
         }
         if let Some(next_cap) = self.pending_capture_name_sync.take() {
@@ -2753,6 +2475,42 @@ impl Render for WorkspacesView {
             .on_action(cx.listener(|v, _: &RemoveSelectedWindow, _, cx| {
                 if v.mode == StudioMode::Edit && v.selected_window_id.is_some() {
                     v.remove_selected_window(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &ToggleGrid, window, cx| {
+                if v.mode == StudioMode::Edit
+                    && v.hotkey_recorder.is_none()
+                    && v.capture_modal.is_none()
+                    && !v.is_any_text_input_focused(window, cx)
+                {
+                    v.toggle_active_monitor_grid(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &ToggleMagnet, window, cx| {
+                if v.mode == StudioMode::Edit
+                    && v.hotkey_recorder.is_none()
+                    && v.capture_modal.is_none()
+                    && !v.is_any_text_input_focused(window, cx)
+                {
+                    v.toggle_active_monitor_magnet(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &ToggleLink, window, cx| {
+                if v.mode == StudioMode::Edit
+                    && v.hotkey_recorder.is_none()
+                    && v.capture_modal.is_none()
+                    && !v.is_any_text_input_focused(window, cx)
+                {
+                    v.toggle_active_monitor_link(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &ToggleOverlapLock, window, cx| {
+                if v.mode == StudioMode::Edit
+                    && v.hotkey_recorder.is_none()
+                    && v.capture_modal.is_none()
+                    && !v.is_any_text_input_focused(window, cx)
+                {
+                    v.toggle_active_monitor_overlap(cx);
                 }
             }))
             .child(toolbar::render_toolbar(self, &pal, cx))

@@ -1,0 +1,29 @@
+# Owner: openlogi_workspaces_core::canvas_tools — apply_edit.
+id: workspaces-canvas-tools-owner
+language: rust
+severity: error
+message: >
+  Grid snapping, magnetic alignment, linked neighbour resize, overlap lock, and display containment
+  belong once in openlogi_workspaces_core::canvas_tools::apply_edit. Call apply_edit instead of
+  calling or reimplementing grid/magnet/link/overlap helpers outside canvas_tools.rs.
+note: |
+  Single source of truth for interactive canvas manipulation (grid, magnet, 4-side multi-neighbour
+  link, overlap lock, keep inside display, Alt bypass). See Workspaces v2 Section 15.
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/openlogi-workspaces-core/src/canvas_tools.rs
+rule:
+  any:
+    - pattern: snap_rect_to_grid($$$)
+    - pattern: fn snap_rect_to_grid($$$) { $$$ }
+    - pattern: linked_resize_horizontal($$$)
+    - pattern: fn linked_resize_horizontal($$$) { $$$ }
+    - pattern: find_linked_neighbor($$$)
+    - pattern: fn find_linked_neighbor($$$) { $$$ }
+    - pattern: grid_lines_for_display($$$)
+    - pattern: magnet_targets($$$)
+    - pattern: snap_bounds($$$)
+    - pattern: apply_linked_neighbors($$$)
+    - pattern: prevent_overlap($$$)
+    - pattern: clamp_inside_display($$$)

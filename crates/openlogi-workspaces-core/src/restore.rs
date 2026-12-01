@@ -842,6 +842,7 @@ mod tests {
             zone_name: None,
             stage: None,
             resize_limits: None,
+            locked: false,
         }
     }
 

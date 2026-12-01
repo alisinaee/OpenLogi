@@ -14,8 +14,8 @@ use openlogi_core::brand::{HELP_URL, RELEASES_URL, REPO_URL};
 use url::Url;
 
 use crate::features::workspaces::{
-    DismissOverlay, EnterEdit, RedoEdit, RemoveSelectedWindow, RunSelected, SaveDraft, UndoEdit,
-    WORKSPACES_KEY_CONTEXT,
+    DismissOverlay, EnterEdit, RedoEdit, RemoveSelectedWindow, RunSelected, SaveDraft, ToggleGrid,
+    ToggleLink, ToggleMagnet, ToggleOverlapLock, UndoEdit, WORKSPACES_KEY_CONTEXT,
 };
 use crate::state::AppState;
 use crate::ui::battery::value_label;
@@ -140,6 +140,10 @@ pub fn install(cx: &mut App) {
             Some(WORKSPACES_KEY_CONTEXT),
         ),
         KeyBinding::new("delete", RemoveSelectedWindow, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("g", ToggleGrid, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("m", ToggleMagnet, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("l", ToggleLink, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("o", ToggleOverlapLock, Some(WORKSPACES_KEY_CONTEXT)),
     ]);
 
     cx.set_menus(menus(cx));

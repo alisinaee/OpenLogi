@@ -60,6 +60,7 @@ fn profile_round_trips_through_default_positional_bincode() {
         zone_name: Some("Left Half".into()),
         stage: None,
         resize_limits: None,
+        locked: false,
     });
 
     let bytes = bincode::DefaultOptions::new()

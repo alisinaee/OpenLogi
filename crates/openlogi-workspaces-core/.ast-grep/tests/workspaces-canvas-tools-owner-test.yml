@@ -1,0 +1,19 @@
+id: workspaces-canvas-tools-owner
+valid:
+  - |
+    fn handle_drag() {
+        let _res = openlogi_workspaces_core::canvas_tools::apply_edit(&edit, &tiles, usable, &tools, bypass);
+    }
+invalid:
+  - |
+    fn old_snap() {
+        let _r = snap_rect_to_grid(next, vis, grid, false);
+    }
+  - |
+    fn old_link() {
+        let _n = find_linked_neighbor(profile, win, true);
+    }
+  - |
+    fn old_helper() {
+        let _p = prevent_overlap(orig, next, kind, id, &tiles, &[]);
+    }

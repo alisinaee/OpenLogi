@@ -1,14 +1,12 @@
 //! Pure Workspace Studio canvas geometry, viewport transforms, undo/redo history,
-//! draft sessions, grid snapping, linked resize, auto-layout, validation, and
-//! responsive 3-column width clamping.
+//! draft sessions, auto-layout, validation, and responsive 3-column width clamping.
 
-use openlogi_core::workspaces::GridSpec;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{DisplayIdentity, Point, Rect};
-use crate::profile::{TitleMatch, WindowResizeLimits, WorkspaceProfile};
+use crate::profile::{TitleMatch, WorkspaceProfile};
 
 /// Minimum width/height floor for any tile during linked resize (`120 × 80 pt`).
 pub const MIN_TILE_WIDTH: f64 = 120.0;
@@ -229,63 +227,6 @@ impl DraftSession {
     }
 }
 
-/// Snap `candidate` to the nearest `grid` cell edges on `visible` unless `disable_snap`
-/// (Option key held) is true.
-#[must_use]
-pub fn snap_rect_to_grid(
-    candidate: Rect,
-    visible: Rect,
-    grid: GridSpec,
-    disable_snap: bool,
-) -> Rect {
-    if disable_snap || grid.columns == 0 || grid.rows == 0 {
-        return candidate;
-    }
-    let cell_w = visible.width / f64::from(grid.columns);
-    let cell_h = visible.height / f64::from(grid.rows);
-    let snap = |val: f64, origin: f64, step: f64| -> f64 {
-        origin + ((val - origin) / step).round() * step
-    };
-    let left = snap(candidate.x, visible.x, cell_w);
-    let top = snap(candidate.y, visible.y, cell_h);
-    let right = snap(candidate.max_x(), visible.x, cell_w).max(left + cell_w);
-    let bottom = snap(candidate.max_y(), visible.y, cell_h).max(top + cell_h);
-    Rect::new(left, top, right - left, bottom - top)
-}
-
-/// Resize two horizontally adjacent tiles together along their shared vertical edge,
-/// clamping against both tiles' `WindowResizeLimits` and the `120 × 80 pt` floor.
-#[must_use]
-pub fn linked_resize_horizontal(
-    left: Rect,
-    left_limits: Option<&WindowResizeLimits>,
-    right: Rect,
-    right_limits: Option<&WindowResizeLimits>,
-    delta_x: f64,
-) -> (Rect, Rect) {
-    let min_l = left_limits
-        .and_then(|l| l.min_size.map(|s| s.width))
-        .unwrap_or(MIN_TILE_WIDTH)
-        .max(MIN_TILE_WIDTH);
-    let min_r = right_limits
-        .and_then(|l| l.min_size.map(|s| s.width))
-        .unwrap_or(MIN_TILE_WIDTH)
-        .max(MIN_TILE_WIDTH);
-
-    let max_grow_left = (right.width - min_r).max(0.0);
-    let max_shrink_left = (left.width - min_l).max(0.0);
-    let clamped = delta_x.clamp(-max_shrink_left, max_grow_left);
-
-    let new_left = Rect::new(left.x, left.y, left.width + clamped, left.height);
-    let new_right = Rect::new(
-        right.x + clamped,
-        right.y,
-        right.width - clamped,
-        right.height,
-    );
-    (new_left, new_right)
-}
-
 /// Generate clean auto-layout tile arrangements for `window_count` windows on `visible`.
 #[must_use]
 pub fn auto_layout_grid(window_count: usize, visible: Rect, gap: f64) -> Vec<Rect> {
@@ -437,15 +378,6 @@ mod tests {
     }
 
     #[test]
-    fn linked_resize_clamps_to_minimum_floor() {
-        let left = Rect::new(0.0, 0.0, 300.0, 600.0);
-        let right = Rect::new(300.0, 0.0, 300.0, 600.0);
-        let (l, r) = linked_resize_horizontal(left, None, right, None, 500.0);
-        assert!((r.width - MIN_TILE_WIDTH).abs() < 0.01);
-        assert!((l.width - (600.0 - MIN_TILE_WIDTH)).abs() < 0.01);
-    }
-
-    #[test]
     fn column_widths_guarantee_360px_canvas_at_960px_window() {
         let cols = compute_column_widths(960.0, true, 300.0, true, 360.0);
         assert!(cols.canvas_w >= 360.0);
@@ -488,6 +420,7 @@ mod tests {
             zone_name: None,
             stage: None,
             resize_limits: None,
+            locked: false,
         });
         let probs = validate_profile_draft(&p);
         assert_eq!(probs.len(), 1);

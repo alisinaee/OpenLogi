@@ -180,6 +180,7 @@ mod tests {
             zone_name: None,
             stage: None,
             resize_limits: None,
+            locked: false,
         };
         let mapped = remap_frame(&win, Some(&saved_d), &live_d);
         assert!((mapped.width - 1280.0).abs() < 1.0);
