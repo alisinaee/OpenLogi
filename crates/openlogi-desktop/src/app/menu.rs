@@ -14,8 +14,12 @@ use openlogi_core::brand::{HELP_URL, RELEASES_URL, REPO_URL};
 use url::Url;
 
 use crate::features::workspaces::{
-    DismissOverlay, EnterEdit, RedoEdit, RemoveSelectedWindow, RunSelected, SaveDraft, ToggleGrid,
-    ToggleLink, ToggleMagnet, ToggleOverlapLock, UndoEdit, WORKSPACES_KEY_CONTEXT,
+    AssignZone1, AssignZone2, AssignZone3, AssignZone4, AssignZone5, AssignZone6, AssignZone7,
+    AssignZone8, AssignZone9, DismissOverlay, EnterEdit, NudgeDown, NudgeDownFast, NudgeLeft,
+    NudgeLeftFast, NudgeRight, NudgeRightFast, NudgeUp, NudgeUpFast, OpenAddApp,
+    OpenCommandPalette, PaletteConfirm, PreviewSelected, RedoEdit, RemoveSelectedWindow,
+    RunSelected, SaveDraft, ToggleGrid, ToggleLink, ToggleMagnet, ToggleOverlapLock, UndoEdit,
+    WORKSPACES_KEY_CONTEXT,
 };
 use crate::state::AppState;
 use crate::ui::battery::value_label;
@@ -130,9 +134,14 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some(DIALOG_KEY_CONTEXT)),
         KeyBinding::new("secondary-s", SaveDraft, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("secondary-r", RunSelected, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-enter", RunSelected, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("secondary-e", EnterEdit, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("secondary-z", UndoEdit, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("secondary-shift-z", RedoEdit, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-shift-a", OpenAddApp, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-k", OpenCommandPalette, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("secondary-shift-p", PreviewSelected, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("enter", PaletteConfirm, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("escape", DismissOverlay, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new(
             "backspace",
@@ -144,6 +153,23 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("m", ToggleMagnet, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("l", ToggleLink, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("o", ToggleOverlapLock, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("1", AssignZone1, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("2", AssignZone2, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("3", AssignZone3, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("4", AssignZone4, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("5", AssignZone5, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("6", AssignZone6, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("7", AssignZone7, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("8", AssignZone8, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("9", AssignZone9, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("up", NudgeUp, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("down", NudgeDown, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("left", NudgeLeft, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("right", NudgeRight, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("shift-up", NudgeUpFast, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("shift-down", NudgeDownFast, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("shift-left", NudgeLeftFast, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new("shift-right", NudgeRightFast, Some(WORKSPACES_KEY_CONTEXT)),
     ]);
 
     cx.set_menus(menus(cx));

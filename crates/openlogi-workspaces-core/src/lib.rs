@@ -13,6 +13,7 @@ pub mod display_map;
 pub mod layout;
 pub mod legacy_import;
 pub mod mcp;
+pub mod menu;
 pub mod model;
 pub mod placement;
 pub mod profile;

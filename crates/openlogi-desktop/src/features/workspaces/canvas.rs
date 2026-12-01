@@ -21,14 +21,17 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::Input,
+    menu::{ContextMenuExt as _, DropdownMenu as _},
     v_flex,
 };
 use openlogi_workspaces_core::canvas_tools::GuideOrientation;
-use openlogi_workspaces_core::layout::LayoutPreset;
+use openlogi_workspaces_core::menu::{self, MenuTarget};
 use openlogi_workspaces_core::model::{DisplayIdentity, Rect, SpacePlacement};
 use openlogi_workspaces_core::profile::{SavedSpaceKind, WindowSnapshot, WorkspaceProfile};
 use openlogi_workspaces_core::wire::{WindowCompareStatus, WorkspaceCompareReport};
 use uuid::Uuid;
+
+use super::context_menu::populate_popup_menu;
 
 use super::installed_apps::InstalledApp;
 use super::tools::grid_button_label;
@@ -165,8 +168,22 @@ pub(super) fn render_canvas(
             format!("{} · {}", disp.name, active_space_label)
         };
 
-        // Display viewport with optional grid lines and proportional window tiles.
+        // Display viewport with optional grid lines, proportional window tiles, and monitor menu.
+        let vp_ctx = view.menu_context_for(
+            Some(&disp.uuid),
+            None,
+            view.selected_profile_id,
+            cx,
+        );
+        let vp_entries = menu::build(
+            MenuTarget::Monitor {
+                display_uuid: disp.uuid.clone(),
+            },
+            &vp_ctx,
+        );
+        let vp_weak = cx.entity().downgrade();
         let mut viewport = div()
+            .id(("ws-mon-vp", disp_idx))
             .relative()
             .w(px(inner_w as f32))
             .h(px(inner_h as f32))
@@ -334,8 +351,22 @@ pub(super) fn render_canvas(
             let chip_id = ("ws-sp-chip", disp_idx * 100 + ei);
 
             let chip: AnyElement = match sel {
-                SpaceSelection::Desktop(_) => {
+                SpaceSelection::Desktop(desk_num) => {
                     // Miniature colored outline rectangles of every window on this Desktop + centered `D1` pill!
+                    let chip_ctx = view.menu_context_for(
+                        Some(&disp.uuid),
+                        None,
+                        view.selected_profile_id,
+                        cx,
+                    );
+                    let chip_entries = menu::build(
+                        MenuTarget::DesktopChip {
+                            display_uuid: disp.uuid.clone(),
+                            number: desk_num,
+                        },
+                        &chip_ctx,
+                    );
+                    let chip_weak = cx.entity().downgrade();
                     let mut mini_box = div()
                         .id(chip_id)
                         .relative()
@@ -398,6 +429,9 @@ pub(super) fn render_canvas(
                                         .child(entry.label.clone()),
                                 ),
                         )
+                        .context_menu(move |menu, window, cx| {
+                            populate_popup_menu(menu, &chip_entries, chip_weak.clone(), window, cx)
+                        })
                         .into_any_element()
                 }
                 SpaceSelection::FullScreen(_) => {
@@ -490,8 +524,22 @@ pub(super) fn render_canvas(
                     cx.notify();
                 }),
             )
-            .child(
+            .child({
+                let hdr_ctx = view.menu_context_for(
+                    Some(&disp.uuid),
+                    None,
+                    view.selected_profile_id,
+                    cx,
+                );
+                let hdr_entries = menu::build(
+                    MenuTarget::Monitor {
+                        display_uuid: disp.uuid.clone(),
+                    },
+                    &hdr_ctx,
+                );
+                let hdr_weak = cx.entity().downgrade();
                 h_flex()
+                    .id(("ws-mon-hdr", disp_idx))
                     .w_full()
                     .h(px(MONITOR_HEADER_H as f32))
                     .px_2p5()
@@ -612,9 +660,14 @@ pub(super) fn render_canvas(
                                 .label(tr!("workspaces.canvas.stage_manager_chip"))
                                 .tooltip(tip),
                         )
-                    }),
-            )
-            .child(viewport)
+                    })
+                    .context_menu(move |menu, window, cx| {
+                        populate_popup_menu(menu, &hdr_entries, hdr_weak.clone(), window, cx)
+                    })
+            })
+            .child(viewport.context_menu(move |menu, window, cx| {
+                populate_popup_menu(menu, &vp_entries, vp_weak.clone(), window, cx)
+            }))
             .child(space_strip);
 
         desk_stage = desk_stage.child(monitor_card);
@@ -628,6 +681,15 @@ pub(super) fn render_canvas(
         .collect();
 
     let bottom_bar = render_bottom_status_bar(view, &unplaced, is_edit, pal, cx);
+
+    let bg_ctx = view.menu_context_for(
+        Some(active_mon_uuid),
+        view.selected_window_id,
+        view.selected_profile_id,
+        cx,
+    );
+    let bg_entries = menu::build(MenuTarget::CanvasBackground, &bg_ctx);
+    let bg_weak = cx.entity().downgrade();
 
     v_flex()
         .id("ws-canvas-root")
@@ -687,7 +749,10 @@ pub(super) fn render_canvas(
                 .when_some(
                     super::grid_popover::render_grid_popover(view, &displays, pal, cx),
                     |surface, pop| surface.child(pop),
-                ),
+                )
+                .context_menu(move |menu, window, cx| {
+                    populate_popup_menu(menu, &bg_entries, bg_weak.clone(), window, cx)
+                }),
         )
         .child(bottom_bar)
         .into_any_element()
@@ -979,7 +1044,8 @@ fn render_window_tile(
     }
 
     let _ = pal;
-    tile.into_any_element()
+    view.attach_tile_menu(tile, win_id, disp_uuid.to_owned(), cx)
+        .into_any_element()
 }
 
 /// Top-center floating Edit toolbar pill modeled pixel-for-pixel on Windows Manager:
@@ -1051,6 +1117,20 @@ fn render_floating_edit_pill(
     };
 
     let sep = || div().w(px(1.0)).h(px(16.0)).bg(rgba(0x3234_40ff));
+
+    let more_ctx = view.menu_context_for(
+        Some(active_mon_uuid),
+        view.selected_window_id,
+        view.selected_profile_id,
+        cx,
+    );
+    let more_entries = menu::build(
+        MenuTarget::Monitor {
+            display_uuid: active_mon_uuid.to_owned(),
+        },
+        &more_ctx,
+    );
+    let more_weak = cx.entity().downgrade();
 
     let pill = h_flex()
         .px_2()
@@ -1169,16 +1249,15 @@ fn render_floating_edit_pill(
             })),
         )
         .child(sep())
-        // Overflow actions menu (Sync / Layout / Auto layout)
+        // Overflow actions menu (single Monitor menu model)
         .child(
-            tool_btn("ws-pill-more", "•••".to_owned(), view.show_canvas_menu, false).on_click(
-                cx.listener(|v, _, _, cx| {
-                    let next = !v.show_canvas_menu;
-                    v.close_popovers();
-                    v.show_canvas_menu = next;
-                    cx.notify();
+            Button::new("ws-pill-more")
+                .ghost()
+                .xsmall()
+                .label("•••")
+                .dropdown_menu(move |menu, window, cx| {
+                    populate_popup_menu(menu, &more_entries, more_weak.clone(), window, cx)
                 }),
-            ),
         )
         // Add app button (+)
         .child(
@@ -1235,50 +1314,6 @@ fn render_floating_edit_pill(
                             v.close_popovers();
                             cx.notify();
                         })),
-                );
-            }
-            col.child(pop)
-        })
-        // `•••` Overflow popover matching Windows Manager (Sync / Layout presets / Auto layout)
-        .when(view.show_canvas_menu, |col| {
-            let presets = [
-                (tr!("workspaces.canvas.layout_halves"), LayoutPreset::Halves),
-                (tr!("workspaces.canvas.layout_thirds"), LayoutPreset::Thirds),
-                (tr!("workspaces.canvas.layout_two_thirds_left"), LayoutPreset::TwoThirdsLeft),
-                (tr!("workspaces.canvas.layout_two_thirds_right"), LayoutPreset::TwoThirdsRight),
-                (tr!("workspaces.canvas.layout_quarters"), LayoutPreset::Quarters),
-                (tr!("workspaces.canvas.layout_focus"), LayoutPreset::FocusCenter),
-            ];
-            let mut pop = v_flex()
-                .w(px(210.0))
-                .p_1p5()
-                .gap_0p5()
-                .rounded(px(10.0))
-                .bg(rgba(0x1c1d_25fa))
-                .border_1()
-                .border_color(rgba(0x3638_46ff))
-                .child(
-                    pop_row(("ws-ovf", 0), tr!("workspaces.canvas.sync_live_mac").to_string()).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.sync_draft_from_live(cx);
-                        },
-                    )),
-                )
-                .child(
-                    pop_row(("ws-ovf", 1), tr!("workspaces.canvas.auto_layout").to_string()).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.auto_layout_active_display(cx);
-                        },
-                    )),
-                )
-                .child(div().w_full().h(px(1.0)).my_0p5().bg(rgba(0x2e30_3dff)));
-            for (pi, (label, preset)) in presets.into_iter().enumerate() {
-                pop = pop.child(
-                    pop_row(("ws-ovf-lay", pi), label.to_string()).on_click(cx.listener(
-                        move |v, _, _, cx| {
-                            v.apply_layout_preset_to_active_monitor(preset, cx);
-                        },
-                    )),
                 );
             }
             col.child(pop)
@@ -1587,6 +1622,18 @@ fn render_bottom_status_bar(
         .border_t_1()
         .border_color(pal.border)
         .child(left_strip)
+        .when(view.show_legend, |bar| {
+            bar.child(
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(4.0))
+                    .bg(rgba(0x1c1d_25ff))
+                    .text_size(px(10.0))
+                    .text_color(pal.text_muted)
+                    .child(tr!("workspaces.menu.legend_summary")),
+            )
+        })
         .child(zoom_pill)
         .into_any_element()
 }

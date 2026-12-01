@@ -1,0 +1,27 @@
+# Owner: openlogi_workspaces_core::menu — build, MenuTarget, MenuCommand.
+id: workspaces-menu-owner
+language: rust
+severity: error
+message: >
+  Window and Studio context-menu command labels belong once in openlogi_workspaces_core::menu
+  and the openlogi-ui locale catalogs. Never hardcode window-command literals in desktop or overlay.
+note: |
+  Menu trees for Studio, Live Mode, and the App Switcher must share openlogi_workspaces_core::menu::build
+  and locale keys. See Workspaces v2 Section 15.
+files:
+  - crates/openlogi-desktop/src/**/*.rs
+  - crates/openlogi-overlay/src/**/*.rs
+ignores:
+  - crates/openlogi-workspaces-core/src/menu.rs
+rule:
+  any:
+    - pattern: '"Maximize"'
+    - pattern: '"Left Half"'
+    - pattern: '"Right Half"'
+    - pattern: '"Top Half"'
+    - pattern: '"Bottom Half"'
+    - pattern: '"Left ½"'
+    - pattern: '"Right ½"'
+    - pattern: '"Almost Maximize"'
+    - pattern: '"Move to display"'
+    - pattern: '"Move to Desktop"'

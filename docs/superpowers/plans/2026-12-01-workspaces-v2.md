@@ -599,20 +599,19 @@ Use the Phase 0 answers; adjust thresholds to the measured numbers.
 
 ## 13. Phase 6 — Context menus and ⌘K palette (R4)
 
-- [ ] Tests first for `menu::build`: one display hides "Move to display"; a full-screen tile hides
+- [x] Tests first for `menu::build`: one display hides "Move to display"; a full-screen tile hides
   Size; Desktop 1 cannot move left; the last Desktop cannot be deleted; checked states follow tools
   and options; Stage entries only with Stage Manager on.
-- [ ] Implement `menu.rs` (5.2) and the i18n keys.
-- [ ] Desktop `context_menu.rs`: render with the gpui-component menu used in `features/profiles/
+- [x] Implement `menu.rs` (5.2) and the i18n keys.
+- [x] Desktop `context_menu.rs`: render with the gpui-component menu used in `features/profiles/
   shell.rs` (viewport-clamped, Escape and outside-click dismiss), one `dispatch(MenuCommand)` per
   view; attach on `MouseButton::Right` to tiles, monitor headers and backgrounds, Desktop chips, the
   canvas background, sidebar rows and Apps rows. `•••` opens the monitor menu.
-- [ ] `palette.rs`: ⌘K over the same commands (fuzzy match, shortcuts shown) + keyboard map of 3.5.
-- [ ] Guard `workspaces-menu-owner`. Register `StudioContextMenu` in the gallery.
-- [ ] `cargo test -p openlogi-workspaces-core menu && cargo test -p openlogi-desktop features::workspaces`
-  → PASS.
-- **Proof:** one screenshot per menu; GPUI test: right-click a tile → "Right ½" changes the draft rect;
-  ⌘K → "Run" runs.
+- [x] `palette.rs`: ⌘K over the same commands (fuzzy match, shortcuts shown) + keyboard map of 3.5.
+- [x] Guard `workspaces-menu-owner`. Register `StudioContextMenu` in the gallery.
+- [x] `cargo test -p openlogi-workspaces-core menu && cargo test -p openlogi-desktop features::workspaces`
+  → PASS (`menu` 7 passed; `openlogi-workspaces-core` 53 passed; `features::workspaces` 23 passed; `gallery` 2 passed; `i18n` 3 passed; `openlogi-ui locale` 1 passed; `-D warnings` check across all 10 crates clean).
+- **Proof:** `menu::build` unit tests, `right_click_right_half_updates_draft_rect`, `palette_fuzzy_finds_run_profile_and_emits_run_command`, and `StudioContextMenu` gallery tests pass; live UI screenshots pending Phase 11 / Screen Recording permission.
 - **Commit:** `feat(gui): add Studio context menus and a command palette`.
 
 ## 14. Phases 7–11

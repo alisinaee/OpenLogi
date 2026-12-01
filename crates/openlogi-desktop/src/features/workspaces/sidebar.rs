@@ -11,11 +11,15 @@ use gpui::{
 use gpui_component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    menu::ContextMenuExt as _,
+    v_flex,
 };
+use openlogi_workspaces_core::menu::{self, MenuTarget};
 use openlogi_workspaces_core::studio_map::DraftSession;
 
 use super::WorkspacesView;
+use super::context_menu::populate_popup_menu;
 use crate::ui::theme::{Palette, Typography as _};
 
 #[expect(
@@ -65,6 +69,9 @@ pub(super) fn render_sidebar(
             .to_string();
 
             let hotkey_pill = prof.hotkey.as_ref().map(|c| c.compact_macos_label());
+            let row_ctx = view.menu_context_for(None, None, Some(id), cx);
+            let row_entries = menu::build(MenuTarget::WorkspaceRow { profile_id: id }, &row_ctx);
+            let row_weak = cx.entity().downgrade();
             list = list.child(
                 div()
                     .id(("ws-profile-row", id.as_u128() as usize))
@@ -242,7 +249,10 @@ pub(super) fn render_sidebar(
                                         ),
                                 )
                             }),
-                    ),
+                    )
+                    .context_menu(move |menu, window, cx| {
+                        populate_popup_menu(menu, &row_entries, row_weak.clone(), window, cx)
+                    }),
             );
         }
     }

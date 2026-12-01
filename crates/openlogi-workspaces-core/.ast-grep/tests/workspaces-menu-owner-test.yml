@@ -1,0 +1,19 @@
+id: workspaces-menu-owner
+valid:
+  - |
+    fn resolve(key: &str) -> String {
+        rust_i18n::t!(key).into_owned()
+    }
+invalid:
+  - |
+    fn hardcoded_menu() -> &'static str {
+        "Maximize"
+    }
+  - |
+    fn hardcoded_half() -> &'static str {
+        "Right ½"
+    }
+  - |
+    fn hardcoded_move() -> &'static str {
+        "Move to Desktop"
+    }

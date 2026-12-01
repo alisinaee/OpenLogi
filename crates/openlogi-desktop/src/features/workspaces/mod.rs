@@ -6,6 +6,7 @@
 
 mod canvas;
 mod capture_modal;
+pub(crate) mod context_menu;
 mod grid_popover;
 mod inspector;
 mod installed_apps;
@@ -13,6 +14,7 @@ mod launch_order;
 mod layout_editor;
 mod layout_zones;
 mod onboarding;
+mod palette;
 mod preview_modal;
 mod sidebar;
 pub(crate) mod stage_strip;
@@ -47,9 +49,7 @@ use openlogi_workspaces_core::profile::{
 };
 use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
 use openlogi_workspaces_core::rules::{check_shortcut_conflict, suggest_free_shortcut};
-use openlogi_workspaces_core::studio_map::{
-    DraftSession, auto_layout_grid, compute_column_widths,
-};
+use openlogi_workspaces_core::studio_map::{DraftSession, compute_column_widths};
 use openlogi_workspaces_core::wire::{
     CaptureSelector, SkyLightHealth, WorkspaceCompareReport, WorkspaceHotkeyError,
 };
@@ -112,6 +112,7 @@ pub(super) enum StatusBanner {
     ImportFailed(String),
     NotAppBundle(String),
     SavedMonitorDefault,
+    ExportedClipboard,
 }
 
 impl StatusBanner {
@@ -178,6 +179,7 @@ impl StatusBanner {
                 tr!("workspaces.installed.not_app_bundle", path => path.clone())
             }
             Self::SavedMonitorDefault => tr!("workspaces.tools.saved_monitor_default"),
+            Self::ExportedClipboard => tr!("workspaces.menu.exported_clipboard"),
         }
     }
 }
@@ -207,6 +209,48 @@ actions!(
         ToggleLink,
         /// Toggle overlap lock on the active monitor (Edit mode only).
         ToggleOverlapLock,
+        /// Open the ⌘K command palette.
+        OpenCommandPalette,
+        /// Open the Add App popover (Edit mode).
+        OpenAddApp,
+        /// Open the dry-run Restore Preview modal.
+        PreviewSelected,
+        /// Confirm active item in the ⌘K command palette.
+        PaletteConfirm,
+        /// Assign selected window tile to Zone 1 (Edit mode).
+        AssignZone1,
+        /// Assign selected window tile to Zone 2 (Edit mode).
+        AssignZone2,
+        /// Assign selected window tile to Zone 3 (Edit mode).
+        AssignZone3,
+        /// Assign selected window tile to Zone 4 (Edit mode).
+        AssignZone4,
+        /// Assign selected window tile to Zone 5 (Edit mode).
+        AssignZone5,
+        /// Assign selected window tile to Zone 6 (Edit mode).
+        AssignZone6,
+        /// Assign selected window tile to Zone 7 (Edit mode).
+        AssignZone7,
+        /// Assign selected window tile to Zone 8 (Edit mode).
+        AssignZone8,
+        /// Assign selected window tile to Zone 9 (Edit mode).
+        AssignZone9,
+        /// Nudge selected window tile up 1 pt (or move palette selection up).
+        NudgeUp,
+        /// Nudge selected window tile down 1 pt (or move palette selection down).
+        NudgeDown,
+        /// Nudge selected window tile left 1 pt.
+        NudgeLeft,
+        /// Nudge selected window tile right 1 pt.
+        NudgeRight,
+        /// Nudge selected window tile up 10 pt.
+        NudgeUpFast,
+        /// Nudge selected window tile down 10 pt.
+        NudgeDownFast,
+        /// Nudge selected window tile left 10 pt.
+        NudgeLeftFast,
+        /// Nudge selected window tile right 10 pt.
+        NudgeRightFast,
     ]
 );
 
@@ -256,10 +300,19 @@ pub struct WorkspacesView {
     pub(super) active_monitor_uuid: Option<String>,
     pub(super) grid_popover_display: Option<String>,
     pub(super) show_monitor_menu: bool,
-    pub(super) show_canvas_menu: bool,
     pub(super) show_add_app_menu: bool,
     pub(super) show_new_profile_menu: bool,
     pub(super) show_problems_popover: bool,
+    pub(super) palette_open: bool,
+    pub(super) palette_input: Entity<InputState>,
+    #[expect(
+        dead_code,
+        reason = "held to keep the command-palette InputState subscription alive"
+    )]
+    palette_sub: Subscription,
+    pub(super) palette_selected_idx: usize,
+    pub(super) copied_window: Option<WindowSnapshot>,
+    pub(super) show_legend: bool,
     pub(super) name_input: Entity<InputState>,
     #[expect(
         dead_code,
@@ -402,6 +455,22 @@ impl WorkspacesView {
             }
         });
 
+        let palette_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.palette.placeholder"))
+        });
+        let palette_sub = cx.subscribe_in(&palette_input, window, |this, _, event: &InputEvent, window, cx| {
+            match event {
+                InputEvent::Change => {
+                    this.palette_selected_idx = 0;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } if this.palette_open => {
+                    this.activate_palette_selection(window, cx);
+                }
+                _ => {}
+            }
+        });
+
         let focus_handle = cx.focus_handle();
         let hotkey_focus = cx.focus_handle();
         let view = Self {
@@ -419,10 +488,15 @@ impl WorkspacesView {
             active_monitor_uuid: None,
             grid_popover_display: None,
             show_monitor_menu: false,
-            show_canvas_menu: false,
             show_add_app_menu: false,
             show_new_profile_menu: false,
             show_problems_popover: false,
+            palette_open: false,
+            palette_input,
+            palette_sub,
+            palette_selected_idx: 0,
+            copied_window: None,
+            show_legend: false,
             name_input,
             name_sub,
             pending_name_sync: None,
@@ -521,7 +595,6 @@ impl WorkspacesView {
     pub(super) fn close_popovers(&mut self) {
         self.grid_popover_display = None;
         self.show_monitor_menu = false;
-        self.show_canvas_menu = false;
         self.show_add_app_menu = false;
         self.show_new_profile_menu = false;
         self.show_problems_popover = false;
@@ -545,22 +618,28 @@ impl WorkspacesView {
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window)
+            || self
+                .palette_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
     }
 
-    /// Escape: close the capture dialog (named or selective), the preview and
-    /// any popover; with none of them open, clear the selected window instead.
+    /// Escape: close the capture dialog (named or selective), the preview,
+    /// the command palette, and any popover; with none of them open, clear the selected window instead.
     fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
         let overlay_open = self.capture_modal.is_some()
             || self.preview_plan.is_some()
+            || self.palette_open
             || self.grid_popover_display.is_some()
             || self.show_monitor_menu
-            || self.show_canvas_menu
             || self.show_add_app_menu
             || self.show_new_profile_menu
             || self.show_problems_popover;
         if overlay_open {
             self.capture_modal = None;
             self.preview_plan = None;
+            self.palette_open = false;
             self.close_popovers();
         } else {
             self.selected_window_id = None;
@@ -1047,59 +1126,6 @@ impl WorkspacesView {
             cx,
         );
         self.status_banner = Some(StatusBanner::AppliedLayout(preset));
-        cx.notify();
-    }
-
-    pub(super) fn auto_layout_active_display(&mut self, cx: &mut Context<Self>) {
-        self.close_popovers();
-        let target_disp = self.active_monitor_uuid.clone();
-        let filters = self.active_space_by_display.clone();
-        let inner_gap = f64::from(self.effective_gaps(cx).inner_pt);
-        self.mutate_draft(
-            move |p| {
-                let displays: Vec<DisplayIdentity> = if let Some(u) = target_disp.as_deref() {
-                    p.displays
-                        .iter()
-                        .filter(|d| d.uuid.eq_ignore_ascii_case(u))
-                        .cloned()
-                        .collect()
-                } else {
-                    p.displays.clone()
-                };
-                for disp in &displays {
-                    let filter = filters.get(&disp.uuid).copied();
-                    let idxs: Vec<usize> = p
-                        .windows
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, w)| {
-                            w.display_uuid.eq_ignore_ascii_case(&disp.uuid)
-                                && !w.locked
-                                && !matches!(w.placement, SpacePlacement::FullScreen { .. })
-                                && match filter {
-                                    Some(SpaceSelection::Desktop(n)) => matches!(
-                                        w.placement,
-                                        SpacePlacement::Desktop { number } if number == n
-                                    ),
-                                    None => matches!(w.placement, SpacePlacement::Desktop { .. }),
-                                    Some(SpaceSelection::FullScreen(_)) => false,
-                                }
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    let rects = auto_layout_grid(idxs.len(), disp.visible_frame, inner_gap);
-                    for (win_idx, rect) in idxs.into_iter().zip(rects) {
-                        apply_frame_with_relative(
-                            &mut p.windows[win_idx],
-                            rect,
-                            disp.visible_frame,
-                        );
-                    }
-                }
-            },
-            cx,
-        );
-        self.status_banner = Some(StatusBanner::AppliedAutoLayout);
         cx.notify();
     }
 
@@ -2388,6 +2414,12 @@ impl Render for WorkspacesView {
             window,
             cx,
         );
+        crate::ui::components::localize_placeholder(
+            &self.palette_input,
+            tr!("workspaces.palette.placeholder"),
+            window,
+            cx,
+        );
         if let Some(next_name) = self.pending_name_sync.take() {
             let current = self.name_input.read(cx).value().to_string();
             if current != next_name {
@@ -2508,9 +2540,121 @@ impl Render for WorkspacesView {
                 if v.mode == StudioMode::Edit
                     && v.hotkey_recorder.is_none()
                     && v.capture_modal.is_none()
+                    && !v.palette_open
                     && !v.is_any_text_input_focused(window, cx)
                 {
                     v.toggle_active_monitor_overlap(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &OpenCommandPalette, window, cx| {
+                if v.palette_open {
+                    v.palette_open = false;
+                    cx.notify();
+                } else {
+                    v.open_command_palette(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &OpenAddApp, _, cx| {
+                if v.mode != StudioMode::Edit {
+                    v.enter_edit_mode(cx);
+                }
+                v.toggle_add_app_menu(cx);
+            }))
+            .on_action(cx.listener(|v, _: &PreviewSelected, _, cx| {
+                v.preview_selected(cx);
+            }))
+            .on_action(cx.listener(|v, _: &PaletteConfirm, window, cx| {
+                if v.palette_open {
+                    v.activate_palette_selection(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone1, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(1, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone2, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(2, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone3, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(3, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone4, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(4, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone5, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(5, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone6, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(6, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone7, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(7, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone8, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(8, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &AssignZone9, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.assign_zone_by_number(9, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeUp, window, cx| {
+                if v.palette_open {
+                    v.step_palette_selection(-1, cx);
+                } else if v.mode == StudioMode::Edit && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(0.0, -1.0, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeDown, window, cx| {
+                if v.palette_open {
+                    v.step_palette_selection(1, cx);
+                } else if v.mode == StudioMode::Edit && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(0.0, 1.0, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeLeft, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(-1.0, 0.0, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeRight, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(1.0, 0.0, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeUpFast, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(0.0, -10.0, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeDownFast, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(0.0, 10.0, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeLeftFast, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(-10.0, 0.0, cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &NudgeRightFast, window, cx| {
+                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                    v.nudge_selected_points(10.0, 0.0, cx);
                 }
             }))
             .child(toolbar::render_toolbar(self, &pal, cx))
@@ -2591,6 +2735,9 @@ impl Render for WorkspacesView {
             })
             .when_some(self.preview_plan.as_ref(), |root, plan| {
                 root.child(preview_modal::render_preview_modal(self, plan, &pal, cx))
+            })
+            .when_some(palette::render_command_palette(self, &pal, cx), |root, pal_el| {
+                root.child(pal_el)
             })
     }
 }

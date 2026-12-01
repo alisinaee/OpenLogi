@@ -233,6 +233,7 @@ impl ComponentGallery {
             .child(self.slider_row_panel(pal))
             .child(Self::battery_panel(pal))
             .child(Self::stage_strip_panel(pal))
+            .child(Self::studio_context_menu_panel(pal))
             .child(gallery_panel(
                 "Status and retry",
                 IconName::Settings,
@@ -738,6 +739,26 @@ impl ComponentGallery {
                         .text_caption()
                         .text_color(pal.text_muted)
                         .child("Stage Manager strip groups rendered alongside monitor cards."),
+                ),
+            pal,
+        )
+    }
+
+    fn studio_context_menu_panel(pal: Palette) -> gpui::Div {
+        let menu = crate::features::workspaces::context_menu::StudioContextMenu::gallery_sample();
+        gallery_panel(
+            "StudioContextMenu",
+            IconName::Menu,
+            h_flex()
+                .gap_3()
+                .items_start()
+                .child(menu)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_caption()
+                        .text_color(pal.text_muted)
+                        .child("Context menu built from openlogi_workspaces_core::menu."),
                 ),
             pal,
         )

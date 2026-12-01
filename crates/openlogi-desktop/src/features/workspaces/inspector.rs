@@ -13,11 +13,13 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::Input,
+    menu::ContextMenuExt as _,
     v_flex,
 };
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::workspaces::GridSpec;
 use openlogi_workspaces_core::layout::LayoutPreset;
+use openlogi_workspaces_core::menu::{self, MenuTarget};
 use openlogi_workspaces_core::model::SpacePlacement;
 use openlogi_workspaces_core::profile::{
     DefaultRestoreScope, OtherAppsPolicy, StageManagerMode, TitleMatch,
@@ -25,7 +27,10 @@ use openlogi_workspaces_core::profile::{
 use openlogi_workspaces_core::studio_map::validate_profile_draft;
 use openlogi_workspaces_core::wire::WorkspaceHotkeyTarget;
 
-use super::{InspectorTab, StudioMode, WorkspacesView, canvas, launch_order, layout_editor, tools};
+use super::{
+    InspectorTab, StudioMode, WorkspacesView, canvas, context_menu::populate_popup_menu,
+    launch_order, layout_editor, tools,
+};
 use crate::ui::theme::{Palette, Typography as _};
 
 pub(super) fn render_inspector(
@@ -1432,11 +1437,11 @@ fn render_apps_tab(
             .into_any_element();
     };
     let is_edit = view.mode == StudioMode::Edit;
-    let mut counts: BTreeMap<String, (usize, Option<String>)> = BTreeMap::new();
+    let mut counts: BTreeMap<String, (usize, Option<String>, Option<uuid::Uuid>)> = BTreeMap::new();
     for w in &profile.windows {
         let entry = counts
             .entry(w.app.name.clone())
-            .or_insert_with(|| (0, w.app.bundle_id.clone()));
+            .or_insert_with(|| (0, w.app.bundle_id.clone(), Some(w.id)));
         entry.0 += 1;
     }
     let mut col = v_flex().gap_1().child(
@@ -1444,35 +1449,46 @@ fn render_apps_tab(
             .text_body()
             .child(tr!("workspaces.inspector.profile_apps", count => counts.len().to_string())),
     );
-    for (name, (count, bid)) in counts {
+    for (ai, (name, (count, bid, first_win_id))) in counts.into_iter().enumerate() {
         let icon = view.icon_for_app(bid.as_deref(), &name).cloned();
-        col = col.child(
-            h_flex()
-                .w_full()
-                .px_2()
-                .py_1()
-                .rounded(px(6.0))
-                .bg(pal.page)
-                .border_1()
-                .border_color(pal.border)
-                .justify_between()
-                .items_center()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .when_some(icon, |r, p| {
-                            r.child(img(p).w(px(15.0)).h(px(15.0)).rounded(px(3.0)))
-                        })
-                        .child(div().text_caption().child(name)),
-                )
-                .child(
-                    div()
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child(tr!("workspaces.inspector.win_count", count => count.to_string())),
-                ),
-        );
+        let row = h_flex()
+            .id(("ws-insp-app-row", ai))
+            .w_full()
+            .px_2()
+            .py_1()
+            .rounded(px(6.0))
+            .bg(pal.page)
+            .border_1()
+            .border_color(pal.border)
+            .justify_between()
+            .items_center()
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .when_some(icon, |r, p| {
+                        r.child(img(p).w(px(15.0)).h(px(15.0)).rounded(px(3.0)))
+                    })
+                    .child(div().text_caption().child(name)),
+            )
+            .child(
+                div()
+                    .text_caption()
+                    .text_color(pal.text_muted)
+                    .child(tr!("workspaces.inspector.win_count", count => count.to_string())),
+            );
+        let row_el = if let Some(wid) = first_win_id {
+            let app_ctx = view.menu_context_for(None, Some(wid), Some(profile.id), cx);
+            let app_entries = menu::build(MenuTarget::WindowTile { window_id: wid }, &app_ctx);
+            let app_weak = cx.entity().downgrade();
+            row.context_menu(move |menu, window, cx| {
+                populate_popup_menu(menu, &app_entries, app_weak.clone(), window, cx)
+            })
+            .into_any_element()
+        } else {
+            row.into_any_element()
+        };
+        col = col.child(row_el);
     }
 
     if is_edit {
