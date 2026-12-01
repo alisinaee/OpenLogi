@@ -24,7 +24,14 @@ use openlogi_core::switcher_layout::{
     FullScale, Material, PageAnimation, PageScrollState, Presentation, RowKind, ScrollInput,
     ScrollPhase, ScrollUnit, ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
 };
-use openlogi_ipc::{Notice, NoticeKind, SwitcherClipboardAction};
+use openlogi_core::workspaces::{
+    DesktopTarget, DisplayRole, SizeTarget, TilePinnedSetup, WindowPlacement,
+    default_window_size_presets,
+};
+use openlogi_ipc::{Notice, NoticeKind, SwitcherClipboardAction, SwitcherWorkspaceAction};
+use openlogi_workspaces_core::menu::{
+    self as ws_menu, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuTarget,
+};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
 use openlogi_ui::switcher_card::{
     ClipboardLabels, Selected, TileFrame, canvas_card_rows, canvas_card_shell, card_radius,
@@ -133,6 +140,8 @@ pub(crate) struct Panel {
     clipboard_labels: CachedLabels,
     /// Right-click display placement menu for an app tile, when open.
     app_menu: Option<AppContextMenu>,
+    /// Live target-display preview label while hovering a context menu item.
+    hovered_menu_preview: Option<String>,
     /// Selected workspace profile inspected in the Overlay's Workspaces page.
     pub(crate) ws_selected_profile: Option<uuid::Uuid>,
     /// Active Space selection per `(profile, display)` on the Overlay Workspaces page.
@@ -171,6 +180,7 @@ impl Panel {
             clip_scroll: BTreeMap::new(),
             clipboard_labels: CachedLabels::current(),
             app_menu: None,
+            hovered_menu_preview: None,
             ws_selected_profile: None,
             ws_space_filter: BTreeMap::new(),
         }
@@ -186,6 +196,44 @@ impl Panel {
 
     pub(crate) fn commands(&self) -> UnboundedSender<OverlayCommand> {
         self.commands.clone()
+    }
+
+    fn trigger_hovered_pin_digit(&self, digit_1_based: usize) -> bool {
+        let Some((row_id, slot)) = self.hovered else {
+            return false;
+        };
+        let Some(tile) = self
+            .view
+            .rows
+            .iter()
+            .find(|r| r.id == row_id)
+            .and_then(|r| r.tiles.get(usize::from(slot)))
+        else {
+            return false;
+        };
+        let app_id = match &tile.entry {
+            ViewEntry::App(app) => &app.app.id,
+            ViewEntry::Window(win) => &win.app.id,
+            _ => return false,
+        };
+        let Some(pins) = self
+            .view
+            .app_pinned_setups
+            .get(&app_id.to_ascii_lowercase())
+        else {
+            return false;
+        };
+        let Some(pin) = pins.get(digit_1_based.saturating_sub(1)) else {
+            return false;
+        };
+        let _ = self.commands.send(OverlayCommand::SwitcherWorkspace(
+            SwitcherWorkspaceAction::ApplyAppPlacement {
+                app_id: app_id.clone(),
+                window_id: None,
+                placement: pin.placement.clone(),
+            },
+        ));
+        true
     }
 }
 
@@ -445,7 +493,23 @@ impl Render for Panel {
 
         div()
             .size_full()
-            .when(interactive, |root| root.on_scroll_wheel(wheel))
+            .when(interactive, |root| {
+                root.on_scroll_wheel(wheel).on_key_down(cx.listener(
+                    |this, event: &gpui::KeyDownEvent, _, _| {
+                        if let Some(idx) = match event.keystroke.key.as_str() {
+                            "1" => Some(1),
+                            "2" => Some(2),
+                            "3" => Some(3),
+                            "4" => Some(4),
+                            "5" => Some(5),
+                            "6" => Some(6),
+                            _ => None,
+                        } {
+                            let _ = this.trigger_hovered_pin_digit(idx);
+                        }
+                    },
+                ))
+            })
             .flex()
             .items_center()
             .justify_center()
@@ -961,11 +1025,11 @@ impl Panel {
         crate::workspace_overlay_page::render_workspaces_page(self, row, palette, cx)
     }
 
-    /// Floating right-click context menu for an app tile: lets the user open or
-    /// full-screen the app directly on the main display or any connected monitor.
+    /// Floating right-click context menu for an app tile built from
+    /// `openlogi_workspaces_core::menu::build(MenuTarget::SwitcherAppTile …)`.
     #[expect(
         clippy::too_many_lines,
-        reason = "renders the right-click per-display placement menu for an app tile"
+        reason = "renders pinned setups, sizes, displays with inline pins and desktop moves"
     )]
     fn app_menu_layer(
         &self,
@@ -974,21 +1038,51 @@ impl Panel {
         card_size: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use openlogi_ipc::SwitcherWorkspaceAction;
         let scale = self.scale;
-        let menu_w = px(240.0 * scale);
-        let item_h = px(26.0 * scale);
+        let menu_w = px(276.0 * scale);
+        let item_h = px(25.0 * scale);
         let displays = if self.view.displays.is_empty() {
             vec![openlogi_core::switcher_layout::SwitcherDisplayItem {
-                uuid: String::new(),
+                uuid: "main".to_owned(),
                 name: "Main Display".to_owned(),
                 is_main: true,
             }]
         } else {
             self.view.displays.clone()
         };
-        let row_count = u16::try_from(1 + displays.len() * 2).unwrap_or(u16::MAX);
-        let est_h = px((26.0 * f32::from(row_count) + 16.0) * scale);
+        let presets = if self.view.size_presets.is_empty() {
+            default_window_size_presets()
+        } else {
+            self.view.size_presets.clone()
+        };
+        let app_key = menu.app_id.to_ascii_lowercase();
+        let pinned_setups = self
+            .view
+            .app_pinned_setups
+            .get(&app_key)
+            .cloned()
+            .unwrap_or_default();
+        let ctx = MenuContext {
+            displays: displays
+                .iter()
+                .map(|d| MenuDisplayInfo {
+                    uuid: d.uuid.clone(),
+                    name: d.name.clone(),
+                    desktop_count: 4,
+                })
+                .collect(),
+            size_presets: presets,
+            pinned_setups: pinned_setups.clone(),
+            ..MenuContext::default()
+        };
+        let entries = ws_menu::build(
+            MenuTarget::SwitcherAppTile {
+                app_key: app_key.clone(),
+            },
+            &ctx,
+        );
+
+        let est_h = px((28.0 * 14.0 + 24.0) * scale);
         let left = menu
             .at
             .x
@@ -1001,7 +1095,109 @@ impl Panel {
             .max(px(0.0));
         let solid = hsla(palette.card.h, palette.card.s, palette.card.l, 0.98);
 
+        let resolve_label = |entry: &MenuEntry| -> String {
+            if let Some(dyn_val) = &entry.dynamic_label {
+                if entry.label_key.is_empty() {
+                    dyn_val.clone()
+                } else {
+                    rust_i18n::t!(entry.label_key, number => dyn_val.as_str()).to_string()
+                }
+            } else if entry.label_key.is_empty() {
+                String::new()
+            } else {
+                tr(entry.label_key).to_string()
+            }
+        };
+
         let mut list = div()
+            .id("switcher-app-menu-scroll")
+            .max_h(px((f32::from(card_size.height) - 24.0).max(200.0)))
+            .overflow_y_scroll()
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .flex()
+            .flex_col()
+            .gap(px(2.0 * scale));
+
+        let mut row_idx = 0_usize;
+        for entry in &entries {
+            match &entry.command {
+                MenuCommand::Separator => {
+                    list = list.child(div().h(px(1.0)).my(px(2.0 * scale)).bg(palette.tile_border));
+                }
+                MenuCommand::Submenu => {
+                    let header = resolve_label(entry);
+                    list = list.child(
+                        div()
+                            .px(px(8.0 * scale))
+                            .pt(px(4.0 * scale))
+                            .pb(px(1.0 * scale))
+                            .text_size(px(10.0 * scale))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(palette.label)
+                            .child(header.clone()),
+                    );
+                    for child in entry.children.iter().take(6) {
+                        let label = resolve_label(child);
+                        let action_opt = menu_cmd_to_switcher_action(
+                            &child.command,
+                            &menu.app_id,
+                            &pinned_setups,
+                        );
+                        let pin_opt = menu_cmd_to_pin_setup(
+                            &child.command,
+                            &label,
+                            &header,
+                        );
+                        let preview_txt = format!("{header}: {label}");
+                        list = list.child(
+                            render_app_menu_row(
+                                row_idx,
+                                &format!("{header}: {label}"),
+                                label,
+                                child.key_hint.clone(),
+                                None,
+                                action_opt,
+                                pin_opt,
+                                preview_txt,
+                                menu.app_id.clone(),
+                                palette,
+                                item_h,
+                                scale,
+                                cx,
+                            ),
+                        );
+                        row_idx += 1;
+                    }
+                }
+                _ => {
+                    let label = resolve_label(entry);
+                    let action_opt =
+                        menu_cmd_to_switcher_action(&entry.command, &menu.app_id, &pinned_setups);
+                    let unpin_id = match entry.command {
+                        MenuCommand::SwitcherApplyPin { pin_id, .. } => Some(pin_id),
+                        _ => None,
+                    };
+                    list = list.child(render_app_menu_row(
+                        row_idx,
+                        &label,
+                        label.clone(),
+                        entry.key_hint.clone(),
+                        unpin_id,
+                        action_opt,
+                        None,
+                        label.clone(),
+                        menu.app_id.clone(),
+                        palette,
+                        item_h,
+                        scale,
+                        cx,
+                    ));
+                    row_idx += 1;
+                }
+            }
+        }
+
+        let container = div()
             .absolute()
             .left(left)
             .top(top)
@@ -1013,7 +1209,7 @@ impl Panel {
             .border_color(palette.tile_border)
             .shadow_lg()
             .occlude()
-            .text_size(px(12.0 * scale))
+            .text_size(px(11.5 * scale))
             .text_color(palette.text)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -1021,49 +1217,26 @@ impl Panel {
                     .h(px(22.0 * scale))
                     .px(px(8.0 * scale))
                     .flex()
+                    .flex_row()
                     .items_center()
+                    .justify_between()
                     .text_size(px(11.0 * scale))
-                    .text_color(palette.text.opacity(0.6))
-                    .child(menu.app_name.clone()),
-            );
-
-        let mut idx = 0usize;
-        for disp in displays {
-            let tag = if disp.is_main {
-                format!("{} (Main)", disp.name)
-            } else {
-                disp.name.clone()
-            };
-            for (full_screen, prefix) in [(true, "Full Screen on"), (false, "Open on")] {
-                let app_id = menu.app_id.clone();
-                let display_uuid = disp.uuid.clone();
-                let label = format!("{prefix} {tag}");
-                list = list.child(
-                    div()
-                        .id(("switcher-app-menu", idx))
-                        .h(item_h)
-                        .px(px(8.0 * scale))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.0 * scale))
-                        .cursor_pointer()
-                        .hover(|r| r.bg(palette.tile_selected))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.app_menu = None;
-                            let _ = this.commands.send(OverlayCommand::SwitcherWorkspace(
-                                SwitcherWorkspaceAction::OpenAppOnDisplay {
-                                    app_id: app_id.clone(),
-                                    display_uuid: display_uuid.clone(),
-                                    full_screen,
-                                },
-                            ));
-                            cx.notify();
-                        })),
-                );
-                idx += 1;
-            }
-        }
+                    .text_color(palette.text.opacity(0.65))
+                    .child(menu.app_name.clone())
+                    .when_some(self.hovered_menu_preview.clone(), |r, preview| {
+                        r.child(
+                            div()
+                                .px(px(5.0 * scale))
+                                .py(px(1.0 * scale))
+                                .rounded(px(4.0 * scale))
+                                .bg(palette.accent_soft)
+                                .text_size(px(9.5 * scale))
+                                .text_color(palette.text)
+                                .child(preview),
+                        )
+                    }),
+            )
+            .child(list);
 
         div()
             .absolute()
@@ -1072,6 +1245,7 @@ impl Panel {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.app_menu = None;
+                    this.hovered_menu_preview = None;
                     cx.notify();
                 }),
             )
@@ -1079,12 +1253,14 @@ impl Panel {
                 MouseButton::Right,
                 cx.listener(|this, _, _, cx| {
                     this.app_menu = None;
+                    this.hovered_menu_preview = None;
                     cx.notify();
                 }),
             )
-            .child(list)
+            .child(container)
             .into_any_element()
     }
+
     /// The Close button of a click-mode card, in its top-right corner.
     fn close_button(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let commands = self.commands.clone();
@@ -1216,7 +1392,218 @@ fn animate_tile_hover(
     .into_any_element()
 }
 
-/// Whether clicking `entry` does anything in click mode.
+/// Close button and menu helpers.
+fn menu_cmd_to_switcher_action(
+    cmd: &MenuCommand,
+    app_id: &str,
+    pinned_setups: &[TilePinnedSetup],
+) -> Option<SwitcherWorkspaceAction> {
+    match cmd {
+        MenuCommand::SwitcherApplyPin { pin_id, .. } => {
+            let pin = pinned_setups.iter().find(|p| p.id == *pin_id)?;
+            Some(SwitcherWorkspaceAction::ApplyAppPlacement {
+                app_id: app_id.to_owned(),
+                window_id: None,
+                placement: pin.placement.clone(),
+            })
+        }
+        MenuCommand::SwitcherPinCurrent { .. } => Some(SwitcherWorkspaceAction::PinAppSetup {
+            app_id: app_id.to_owned(),
+            setup: TilePinnedSetup {
+                id: uuid::Uuid::new_v4(),
+                title: None,
+                placement: WindowPlacement {
+                    display: DisplayRole::Current,
+                    desktop: DesktopTarget::Current,
+                    size: SizeTarget::Preset(openlogi_core::workspaces::PRESET_MAXIMIZE_ID),
+                },
+            },
+        }),
+        MenuCommand::SwitcherApplySize { preset_id, .. } => {
+            Some(SwitcherWorkspaceAction::ApplyAppPlacement {
+                app_id: app_id.to_owned(),
+                window_id: None,
+                placement: WindowPlacement {
+                    display: DisplayRole::Current,
+                    desktop: DesktopTarget::Current,
+                    size: SizeTarget::Preset(*preset_id),
+                },
+            })
+        }
+        MenuCommand::SwitcherOpenOnDisplay {
+            display_uuid,
+            full_screen,
+            ..
+        } => Some(SwitcherWorkspaceAction::OpenAppOnDisplay {
+            app_id: app_id.to_owned(),
+            display_uuid: display_uuid.clone(),
+            full_screen: *full_screen,
+        }),
+        MenuCommand::SwitcherMoveToDesktop { desktop, .. } => {
+            Some(SwitcherWorkspaceAction::ApplyAppPlacement {
+                app_id: app_id.to_owned(),
+                window_id: None,
+                placement: WindowPlacement {
+                    display: DisplayRole::Current,
+                    desktop: *desktop,
+                    size: SizeTarget::KeepCurrent,
+                },
+            })
+        }
+        MenuCommand::SwitcherEditPins { .. } => Some(SwitcherWorkspaceAction::OpenWorkspaces),
+        _ => None,
+    }
+}
+
+fn menu_cmd_to_pin_setup(
+    cmd: &MenuCommand,
+    label: &str,
+    group_label: &str,
+) -> Option<TilePinnedSetup> {
+    match cmd {
+        MenuCommand::SwitcherApplySize { preset_id, .. } => Some(TilePinnedSetup {
+            id: uuid::Uuid::new_v4(),
+            title: Some(label.to_owned()),
+            placement: WindowPlacement {
+                display: DisplayRole::Current,
+                desktop: DesktopTarget::Current,
+                size: SizeTarget::Preset(*preset_id),
+            },
+        }),
+        MenuCommand::SwitcherOpenOnDisplay {
+            display_uuid,
+            full_screen,
+            ..
+        } => Some(TilePinnedSetup {
+            id: uuid::Uuid::new_v4(),
+            title: Some(format!("{group_label}: {label}")),
+            placement: WindowPlacement {
+                display: DisplayRole::Specific {
+                    uuid: display_uuid.clone(),
+                    name: label.to_owned(),
+                },
+                desktop: DesktopTarget::Current,
+                size: if *full_screen {
+                    SizeTarget::Preset(openlogi_core::workspaces::PRESET_FULL_SCREEN_ID)
+                } else {
+                    SizeTarget::KeepCurrent
+                },
+            },
+        }),
+        _ => None,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "builds one context menu row with optional key hint, unpin button, and pin button"
+)]
+fn render_app_menu_row(
+    row_idx: usize,
+    _full_label: &str,
+    label: String,
+    key_hint: Option<String>,
+    unpin_id: Option<uuid::Uuid>,
+    action_opt: Option<SwitcherWorkspaceAction>,
+    pin_opt: Option<TilePinnedSetup>,
+    preview_txt: String,
+    app_id: String,
+    palette: &Palette,
+    item_h: Pixels,
+    scale: f32,
+    cx: &mut Context<Panel>,
+) -> AnyElement {
+    let preview_hover = preview_txt;
+    div()
+        .id(("switcher-app-menu-row", row_idx))
+        .h(item_h)
+        .px(px(8.0 * scale))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(4.0 * scale))
+        .rounded(px(6.0 * scale))
+        .cursor_pointer()
+        .hover(|r| r.bg(palette.tile_selected))
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            let next = hovered.then(|| preview_hover.clone());
+            if this.hovered_menu_preview != next {
+                this.hovered_menu_preview = next;
+                cx.notify();
+            }
+        }))
+        .when_some(action_opt, |row, act| {
+            row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.app_menu = None;
+                    this.hovered_menu_preview = None;
+                    let _ = this.commands.send(OverlayCommand::SwitcherWorkspace(act.clone()));
+                    cx.notify();
+                }))
+        })
+        .child(div().flex_1().truncate().child(label))
+        .when_some(key_hint, |row, hint| {
+            row.child(
+                div()
+                    .px(px(4.0 * scale))
+                    .rounded(px(4.0 * scale))
+                    .bg(palette.surface_muted)
+                    .text_size(px(9.5 * scale))
+                    .text_color(palette.label)
+                    .child(hint),
+            )
+        })
+        .when_some(pin_opt, |row, setup| {
+            let app_for_pin = app_id.clone();
+            row.child(
+                div()
+                    .id(("switcher-app-menu-pin", row_idx))
+                    .px(px(4.0 * scale))
+                    .rounded(px(4.0 * scale))
+                    .text_size(px(10.5 * scale))
+                    .text_color(palette.label)
+                    .hover(|s| s.bg(palette.accent_soft).text_color(palette.text))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let _ = this.commands.send(OverlayCommand::SwitcherWorkspace(
+                            SwitcherWorkspaceAction::PinAppSetup {
+                                app_id: app_for_pin.clone(),
+                                setup: setup.clone(),
+                            },
+                        ));
+                        cx.notify();
+                    }))
+                    .child("★"),
+            )
+        })
+        .when_some(unpin_id, |row, pid| {
+            let app_for_unpin = app_id.clone();
+            row.child(
+                div()
+                    .id(("switcher-app-menu-unpin", row_idx))
+                    .px(px(4.0 * scale))
+                    .rounded(px(4.0 * scale))
+                    .text_size(px(10.0 * scale))
+                    .text_color(palette.label)
+                    .hover(|s| s.bg(palette.alert).text_color(white()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let _ = this.commands.send(OverlayCommand::SwitcherWorkspace(
+                            SwitcherWorkspaceAction::UnpinAppSetup {
+                                app_id: app_for_unpin.clone(),
+                                setup_id: pid,
+                            },
+                        ));
+                        cx.notify();
+                    }))
+                    .child("✕"),
+            )
+        })
+        .into_any_element()
+}
+
+/// Whether `entry` does anything in click mode.
 fn is_clickable(entry: &ViewEntry) -> bool {
     match entry {
         ViewEntry::EmptySlot => false,
@@ -1709,6 +2096,120 @@ mod tests {
         // The button sits 10 px in from the top-right corner and is 26 px wide.
         click(&mut cx, point(px(width - 23.0), px(23.0)));
         assert!(matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)));
+    }
+
+    #[gpui::test]
+    fn right_clicking_an_app_tile_orders_pins_first_and_emits_placement_and_pin(
+        cx: &mut TestAppContext,
+    ) {
+        let mut view = sample_view(Presentation::Card);
+        let pin_id = uuid::Uuid::from_u128(0x5151);
+        view.size_presets = default_window_size_presets();
+        view.displays = vec![openlogi_core::switcher_layout::SwitcherDisplayItem {
+            uuid: "DISP-2".to_owned(),
+            name: "Display 2".to_owned(),
+            is_main: false,
+        }];
+        view.app_pinned_setups.insert(
+            "com.apple.safari".to_owned(),
+            vec![TilePinnedSetup {
+                id: pin_id,
+                title: Some("Pinned Reading".to_owned()),
+                placement: WindowPlacement {
+                    display: DisplayRole::Current,
+                    desktop: DesktopTarget::Current,
+                    size: SizeTarget::Preset(openlogi_core::workspaces::PRESET_MAXIMIZE_ID),
+                },
+            }],
+        );
+        // Ensure a Safari App tile exists on page 0.
+        let (app_id, rect) = view
+            .rows
+            .iter()
+            .flat_map(|r| r.tiles.iter())
+            .find_map(|t| match &t.entry {
+                ViewEntry::App(app) => Some((app.app.id.clone(), t.rect)),
+                ViewEntry::Window(win) => Some((win.app.id.clone(), t.rect)),
+                _ => None,
+            })
+            .expect("sample view has an app/window tile");
+        view.app_pinned_setups.insert(
+            app_id.to_ascii_lowercase(),
+            vec![TilePinnedSetup {
+                id: pin_id,
+                title: Some("Pinned Reading".to_owned()),
+                placement: WindowPlacement {
+                    display: DisplayRole::Current,
+                    desktop: DesktopTarget::Current,
+                    size: SizeTarget::Preset(openlogi_core::workspaces::PRESET_MAXIMIZE_ID),
+                },
+            }],
+        );
+
+        let (window, mut sent) = open(cx, view);
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        let centre = point(
+            px(logical_px(rect.x + rect.w / 2)),
+            px(logical_px(rect.y + rect.h / 2)),
+        );
+        vcx.run_until_parked();
+        vcx.simulate_mouse_down(centre, MouseButton::Right, Modifiers::default());
+        vcx.run_until_parked();
+
+        // Menu entries order: pinned setup comes before Pin current / Size / Open on / Full Screen on.
+        let ordered_cmds: Vec<MenuCommand> = window
+            .read_with(&vcx, |panel, _| {
+                let menu = panel.app_menu.as_ref().expect("app menu opened");
+                let app_key = menu.app_id.to_ascii_lowercase();
+                let ctx = MenuContext {
+                    displays: panel
+                        .view
+                        .displays
+                        .iter()
+                        .map(|d| MenuDisplayInfo {
+                            uuid: d.uuid.clone(),
+                            name: d.name.clone(),
+                            desktop_count: 2,
+                        })
+                        .collect(),
+                    size_presets: panel.view.size_presets.clone(),
+                    pinned_setups: panel
+                        .view
+                        .app_pinned_setups
+                        .get(&app_key)
+                        .cloned()
+                        .unwrap_or_default(),
+                    ..MenuContext::default()
+                };
+                ws_menu::build(MenuTarget::SwitcherAppTile { app_key }, &ctx)
+                    .into_iter()
+                    .map(|e| e.command)
+                    .collect()
+            })
+            .expect("read panel");
+        assert!(matches!(
+            ordered_cmds.first(),
+            Some(MenuCommand::SwitcherApplyPin { pin_id: id, .. }) if *id == pin_id
+        ));
+
+        // Hovering hovered tile and pressing digit 1 emits ApplyAppPlacement directly.
+        window
+            .update(&mut vcx, |panel, _, _| {
+                panel.hovered = panel.view.rows.iter().find_map(|r| {
+                    r.tiles
+                        .iter()
+                        .position(|t| matches!(t.entry, ViewEntry::App(_) | ViewEntry::Window(_)))
+                        .map(|idx| (r.id, u16::try_from(idx).unwrap_or(0)))
+                });
+                assert!(panel.trigger_hovered_pin_digit(1));
+            })
+            .expect("trigger pin digit 1");
+        assert!(matches!(
+            sent.try_recv(),
+            Ok(OverlayCommand::SwitcherWorkspace(
+                SwitcherWorkspaceAction::ApplyAppPlacement { .. }
+            ))
+        ));
     }
 
     #[gpui::test]

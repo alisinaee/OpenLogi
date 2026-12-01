@@ -568,16 +568,18 @@ fn switcher_canvas() {
                         workspaces_page: None,
                         displays: Vec::new(),
                         page_scroll: openlogi_core::switcher_layout::PageScrollSettings::default(),
+                        size_presets: Vec::new(),
+                        app_pinned_setups: BTreeMap::new(),
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b0064000000017801010000",
+        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b00640000000178010100000000",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),
-        "0000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000",
     );
 }
 
@@ -2014,6 +2016,16 @@ fn workspaces_wire_round_trip() {
         }],
         active_run_label: None,
         displays: Vec::new(),
+        shortcuts: vec![openlogi_core::switcher_layout::SwitcherShortcutItem {
+            id: uuid::Uuid::from_u128(9),
+            name: "Three Folders".to_owned(),
+            icon: openlogi_core::binding::ActionRingIcon::Layers,
+            hotkey_label: None,
+            item_count: 3,
+        }],
+        size_presets: openlogi_core::workspaces::default_window_size_presets(),
+        auto_layouts: vec![openlogi_core::workspaces::AutoLayoutPreset::Columns],
+        app_pinned_setups: BTreeMap::new(),
     });
     assert_round_trip(&WorkspaceObservation {
         generation: 1,
@@ -2035,6 +2047,43 @@ fn workspaces_wire_round_trip() {
     });
     assert_round_trip(&SwitcherWorkspaceAction::MaximizeFrontmost);
     assert_round_trip(&SwitcherWorkspaceAction::FullScreenFrontmost);
+    assert_round_trip(&SwitcherWorkspaceAction::RunShortcut {
+        id: uuid::Uuid::from_u128(10),
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::ApplyAppPlacement {
+        app_id: "com.apple.Safari".to_owned(),
+        window_id: None,
+        placement: openlogi_core::workspaces::WindowPlacement {
+            display: openlogi_core::workspaces::DisplayRole::Nth(1),
+            desktop: openlogi_core::workspaces::DesktopTarget::Current,
+            size: openlogi_core::workspaces::SizeTarget::Preset(
+                openlogi_core::workspaces::PRESET_FULL_SCREEN_ID,
+            ),
+        },
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::PinAppSetup {
+        app_id: "com.apple.Safari".to_owned(),
+        setup: openlogi_core::workspaces::TilePinnedSetup {
+            id: uuid::Uuid::from_u128(11),
+            title: Some("Full screen Display 2".to_owned()),
+            placement: openlogi_core::workspaces::WindowPlacement {
+                display: openlogi_core::workspaces::DisplayRole::Nth(1),
+                desktop: openlogi_core::workspaces::DesktopTarget::Current,
+                size: openlogi_core::workspaces::SizeTarget::Preset(
+                    openlogi_core::workspaces::PRESET_FULL_SCREEN_ID,
+                ),
+            },
+        },
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::UnpinAppSetup {
+        app_id: "com.apple.Safari".to_owned(),
+        setup_id: uuid::Uuid::from_u128(11),
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::AutoLayoutDisplay {
+        display_uuid: "MAIN".to_owned(),
+        preset: openlogi_core::workspaces::AutoLayoutPreset::Grid,
+    });
+    assert_round_trip(&SwitcherWorkspaceAction::UndoLiveChange);
     assert_round_trip(&Action::RunLaunchShortcut(uuid::Uuid::nil()));
     assert_round_trip(&Action::ApplyWindowSizePreset(uuid::Uuid::nil()));
     assert_round_trip(&Action::AutoLayoutActiveDisplay(

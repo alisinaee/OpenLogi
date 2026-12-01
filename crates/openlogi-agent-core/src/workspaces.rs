@@ -271,10 +271,37 @@ impl WorkspaceRuntime {
             })
             .collect();
         displays.sort_by_key(|d| !d.is_main);
+        let shortcuts = obs
+            .snapshot
+            .shortcuts
+            .into_iter()
+            .filter(|s| s.show_in_switcher)
+            .map(|s| openlogi_core::switcher_layout::SwitcherShortcutItem {
+                id: s.id,
+                name: s.name,
+                icon: s.icon,
+                hotkey_label: s.hotkey.map(|c| c.compact_macos_label()),
+                item_count: u16::try_from(s.item_count).unwrap_or(u16::MAX),
+            })
+            .collect();
+        let ws_cfg = openlogi_core::config::Config::load_or_default()
+            .unwrap_or_default()
+            .app_settings
+            .workspaces;
         WorkspaceRowData {
             profiles,
             active_run_label,
             displays,
+            shortcuts,
+            size_presets: ws_cfg.size_presets,
+            auto_layouts: vec![
+                AutoLayoutPreset::Columns,
+                AutoLayoutPreset::Rows,
+                AutoLayoutPreset::Grid,
+                AutoLayoutPreset::MainAndStack,
+                AutoLayoutPreset::CenterFocus,
+            ],
+            app_pinned_setups: ws_cfg.app_pinned_setups,
         }
     }
 
@@ -592,6 +619,68 @@ impl WorkspaceRuntime {
             let _ = platform.set_full_screen(win.pid, win.window_id, true);
         }
         Ok(())
+    }
+
+    /// Focus or launch `app_id`, acquire its matching live window (or `window_id`),
+    /// and apply `placement` via the shared [`Self::window_apply`] engine.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if the app cannot be matched or placed.
+    pub fn apply_app_placement(
+        &self,
+        app_id: &str,
+        window_id: Option<u32>,
+        placement: WindowPlacement,
+        presets: &[WindowSizePreset],
+        gaps: WindowGaps,
+    ) -> Result<Rect, WorkspaceError> {
+        let platform = self.manager.platform();
+        let find_win = || {
+            platform.live_windows().ok().and_then(|wins| {
+                wins.into_iter().find(|w| {
+                    if let Some(wid) = window_id
+                        && w.window_id == wid
+                    {
+                        return true;
+                    }
+                    w.app
+                        .bundle_id
+                        .as_deref()
+                        .is_some_and(|b| b.eq_ignore_ascii_case(app_id))
+                        || w.app.name.eq_ignore_ascii_case(app_id)
+                })
+            })
+        };
+        let win = if app_id.trim().is_empty() && window_id.is_none() {
+            self.frontmost_external_window()?
+        } else if let Some(existing) = find_win() {
+            existing
+        } else {
+            let app_ref = AppRef {
+                bundle_id: app_id.contains('.').then(|| app_id.to_owned()),
+                name: app_id.to_owned(),
+                path: None,
+            };
+            let _ = platform.launch_app(&app_ref, 1);
+            let mut found = None;
+            for _ in 0..10 {
+                if let Some(w) = find_win() {
+                    found = Some(w);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            found.ok_or_else(|| WorkspaceError::NotFound(format!("no live window found for '{app_id}'")))?
+        };
+        self.window_apply(
+            WindowTarget::Window {
+                pid: win.pid,
+                window_id: win.window_id,
+            },
+            placement,
+            presets,
+            gaps,
+        )
     }
 
     /// Capture only the currently frontmost (non-OpenLogi) application's windows

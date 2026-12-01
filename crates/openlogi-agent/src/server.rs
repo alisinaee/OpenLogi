@@ -994,6 +994,10 @@ impl Agent for AgentServer {
                 | SwitcherWorkspaceAction::UpdateProfile { .. }
                 | SwitcherWorkspaceAction::DuplicateProfile { .. }
                 | SwitcherWorkspaceAction::DeleteProfile { .. }
+                | SwitcherWorkspaceAction::PinAppSetup { .. }
+                | SwitcherWorkspaceAction::UnpinAppSetup { .. }
+                | SwitcherWorkspaceAction::AutoLayoutDisplay { .. }
+                | SwitcherWorkspaceAction::UndoLiveChange
         );
         if !stays_open {
             let obs_for_close = observable.clone();
@@ -1130,6 +1134,107 @@ impl Agent for AgentServer {
             })
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?,
+            SwitcherWorkspaceAction::RunShortcut { id } => {
+                let cfg = openlogi_core::config::Config::load_or_default()
+                    .unwrap_or_default()
+                    .app_settings
+                    .workspaces;
+                let _ = ws.shortcut_run(id, cfg.gaps, cfg.size_presets).await?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::ApplyAppPlacement {
+                app_id,
+                window_id,
+                placement,
+            } => {
+                let cfg = openlogi_core::config::Config::load_or_default()
+                    .unwrap_or_default()
+                    .app_settings
+                    .workspaces;
+                let _ = tokio::task::spawn_blocking(move || {
+                    ws.apply_app_placement(&app_id, window_id, placement, &cfg.size_presets, cfg.gaps)
+                })
+                .await
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::PinAppSetup { app_id, setup } => {
+                tokio::task::spawn_blocking(move || {
+                    let mut cfg = openlogi_core::config::Config::load_or_default()
+                        .unwrap_or_default();
+                    let key = app_id.to_ascii_lowercase();
+                    let list = cfg
+                        .app_settings
+                        .workspaces
+                        .app_pinned_setups
+                        .entry(key)
+                        .or_default();
+                    list.retain(|s| s.id != setup.id);
+                    list.insert(0, setup);
+                    list.truncate(6);
+                    cfg.save_atomic().map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })
+                })
+                .await
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::UnpinAppSetup { app_id, setup_id } => {
+                tokio::task::spawn_blocking(move || {
+                    let mut cfg = openlogi_core::config::Config::load_or_default()
+                        .unwrap_or_default();
+                    let key = app_id.to_ascii_lowercase();
+                    if let Some(list) = cfg
+                        .app_settings
+                        .workspaces
+                        .app_pinned_setups
+                        .get_mut(&key)
+                    {
+                        list.retain(|s| s.id != setup_id);
+                        if list.is_empty() {
+                            cfg.app_settings.workspaces.app_pinned_setups.remove(&key);
+                        }
+                    }
+                    cfg.save_atomic().map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })
+                })
+                .await
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::AutoLayoutDisplay {
+                display_uuid,
+                preset,
+            } => {
+                let cfg = openlogi_core::config::Config::load_or_default()
+                    .unwrap_or_default()
+                    .app_settings
+                    .workspaces;
+                let _ = tokio::task::spawn_blocking(move || {
+                    ws.live_auto_layout(&display_uuid, preset, cfg.gaps)
+                })
+                .await
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::UndoLiveChange => {
+                let _ = tokio::task::spawn_blocking(move || ws.live_undo())
+                    .await
+                    .map_err(|e| {
+                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    })??;
+                Ok(())
+            }
         };
         if stays_open {
             let obs_for_refresh = observable.clone();

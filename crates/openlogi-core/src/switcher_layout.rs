@@ -37,8 +37,8 @@ pub use page_scroll::{
 pub use templates::Template;
 pub use view::{
     COUNTS_PER_TILE, CanvasSelection, CanvasView, ClipboardRowData, ClipboardViewData, Fit, Pick,
-    SwitcherDisplayItem, SwitcherSources, ViewEntry, ViewRow, ViewScope, ViewTile,
-    WorkspacePreviewDisplay, WorkspacePreviewWindow, WorkspaceRowData, WorkspaceRowItem,
+    SwitcherDisplayItem, SwitcherShortcutItem, SwitcherSources, ViewEntry, ViewRow, ViewScope,
+    ViewTile, WorkspacePreviewDisplay, WorkspacePreviewWindow, WorkspaceRowData, WorkspaceRowItem,
     centre_shown, centres_shown, fit, fit_fill,
 };
 pub use widget::{

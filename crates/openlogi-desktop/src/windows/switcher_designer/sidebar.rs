@@ -27,11 +27,17 @@ use openlogi_core::switcher_layout::{
     Presentation, Rgb, RowAlign, RowFilter, RowKind, StartOn, StatusColors, StatusStyle,
     SwitcherLayout, Theme, TileContent, TileStyle, TileTint, Visibility, Widget, WindowsMode,
 };
+use openlogi_core::workspaces::{
+    DesktopTarget, DisplayRole, SizeTarget, TilePinnedSetup, WindowPlacement, WindowSizeKind,
+    default_window_size_presets,
+};
 use openlogi_ui::switcher_card::{letter_tint, widget_icon};
+use uuid::Uuid;
 
 use super::model::Selection;
 use super::stage::{MINUS_ICON, PLUS_ICON, lucide};
 use super::{Gesture, PathChoice, SidebarTab, SwitcherDesignerView, TILE_SIZES};
+use crate::state::AppState;
 use crate::ui::components::{Pill, Toggle, control_button, control_input};
 use crate::ui::slider_row::SliderRow;
 use crate::ui::theme::{self, Palette, SelectableStyle as _, Typography as _};
@@ -373,7 +379,86 @@ fn actions_body(
                 ))
                 .child(grid),
         )
+        .child(workspaces_actions_section(view, pal, cx))
         .child(custom_actions(view, pal, cx))
+        .into_any_element()
+}
+
+fn workspaces_actions_section(
+    view: &SwitcherDesignerView,
+    pal: Palette,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let mut specs: Vec<(Action, String)> = Vec::new();
+    for p in &view.sources.workspaces.profiles {
+        specs.push((Action::RunWorkspaceProfile(p.id), p.name.clone()));
+    }
+    for sc in &view.sources.workspaces.shortcuts {
+        specs.push((Action::RunLaunchShortcut(sc.id), sc.name.clone()));
+    }
+    let presets = AppState::try_read(cx)
+        .map(|s| s.workspace_settings().size_presets.clone())
+        .unwrap_or_else(default_window_size_presets);
+    for preset in presets.into_iter().filter(|p| p.show_in_menus).take(6) {
+        specs.push((Action::ApplyWindowSizePreset(preset.id), preset.title));
+    }
+    for &layout in &view.sources.workspaces.auto_layouts {
+        let key = match layout {
+            openlogi_core::workspaces::AutoLayoutPreset::Columns => {
+                "workspaces.live.preset_columns"
+            }
+            openlogi_core::workspaces::AutoLayoutPreset::Rows => "workspaces.live.preset_rows",
+            openlogi_core::workspaces::AutoLayoutPreset::Grid => "workspaces.live.preset_grid",
+            openlogi_core::workspaces::AutoLayoutPreset::MainAndStack => {
+                "workspaces.live.preset_main_stack"
+            }
+            openlogi_core::workspaces::AutoLayoutPreset::CenterFocus => {
+                "workspaces.live.preset_center_focus"
+            }
+        };
+        specs.push((Action::AutoLayoutActiveDisplay(layout), tr!(key).to_string()));
+    }
+    specs.push((
+        Action::ShowArrangeHud,
+        tr!("workspaces.settings.slot_arrange_hud").to_string(),
+    ));
+    specs.push((
+        Action::ShowWindowMenu,
+        tr!("switcher_designer.window_menu_action").to_string(),
+    ));
+
+    let items: Vec<AnyElement> = specs
+        .into_iter()
+        .enumerate()
+        .filter_map(|(offset, (action, name))| {
+            let icon_path = ActionRingIcon::for_action(&action).asset_path();
+            let ring = RingAction::new(action).ok()?;
+            let entry = ActionRingEntry::new(ring).with_label(name.clone());
+            Some(action_tile_button(pal, 1000 + offset, entry, icon_path, name, cx))
+        })
+        .collect();
+    let mut grid = v_flex().gap_1p5();
+    let mut iter = items.into_iter();
+    while let Some(left) = iter.next() {
+        let mut row = h_flex().gap_1p5().child(left);
+        if let Some(right) = iter.next() {
+            row = row.child(right);
+        } else {
+            row = row.child(div().flex_1());
+        }
+        grid = grid.child(row);
+    }
+
+    v_flex()
+        .gap_2()
+        .pt_3()
+        .border_t_1()
+        .border_color(pal.border)
+        .child(heading(
+            pal,
+            tr!("switcher_designer.workspaces_section").to_string().into(),
+        ))
+        .child(grid)
         .into_any_element()
 }
 
@@ -1915,9 +2000,139 @@ fn tile_inspector(
     if let TileContent::Action(entry) = &tile.content {
         column = action_style_editor(view, pal, cx, row_id, index, entry, column);
     }
+    if let TileContent::App(app_id) = &tile.content {
+        column = column.child(pinned_setups_inspector(pal, app_id, cx));
+    }
     column
         .child(tile_footer(pal, row_id, index, &tile.content, cx))
         .into_any_element()
+}
+
+fn pinned_setups_inspector(
+    pal: Palette,
+    app_id: &str,
+    cx: &mut gpui::Context<SwitcherDesignerView>,
+) -> AnyElement {
+    let app_key = app_id.to_ascii_lowercase();
+    let (pins, presets) = AppState::try_read(cx).map_or_else(
+        || (Vec::new(), default_window_size_presets()),
+        |state| {
+            let ws = state.workspace_settings();
+            (
+                ws.app_pinned_setups.get(&app_key).cloned().unwrap_or_default(),
+                ws.size_presets.clone(),
+            )
+        },
+    );
+
+    let mut list = v_flex().gap_1p5();
+    if pins.is_empty() {
+        list = list.child(
+            div()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(tr!("switcher_designer.pinned_setups_empty")),
+        );
+    } else {
+        for (idx, pin) in pins.iter().enumerate() {
+            let pin_id = pin.id;
+            let key_rm = app_key.clone();
+            let title = pin
+                .title
+                .clone()
+                .unwrap_or_else(|| format!("Setup {}", idx + 1));
+            list = list.child(
+                h_flex()
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .rounded(pal.control_radius)
+                    .bg(pal.page)
+                    .border_1()
+                    .border_color(pal.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_caption()
+                            .truncate()
+                            .child(format!("{}. {title}", idx + 1)),
+                    )
+                    .child(
+                        Button::new(("pin-setup-rm", idx))
+                            .xsmall()
+                            .ghost()
+                            .label("✕")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let k = key_rm.clone();
+                                AppState::apply(cx, move |state| {
+                                    state.commit_workspace_settings(|ws| {
+                                        if let Some(entries) = ws.app_pinned_setups.get_mut(&k) {
+                                            entries.retain(|s| s.id != pin_id);
+                                            if entries.is_empty() {
+                                                ws.app_pinned_setups.remove(&k);
+                                            }
+                                        }
+                                    })
+                                });
+                            })),
+                    ),
+            );
+        }
+    }
+
+    let mut quick_adds = h_flex().gap_1p5().flex_wrap();
+    if pins.len() < 6 {
+        let quick_choices: Vec<(String, DisplayRole, SizeTarget)> = presets
+            .iter()
+            .filter(|p| p.show_in_menus)
+            .take(3)
+            .map(|p| {
+                let role = if matches!(p.kind, WindowSizeKind::NativeFullScreen) {
+                    DisplayRole::Nth(1)
+                } else {
+                    DisplayRole::Current
+                };
+                (p.title.clone(), role, SizeTarget::Preset(p.id))
+            })
+            .collect();
+        for (qi, (title, role, size)) in quick_choices.into_iter().enumerate() {
+            let k_add = app_key.clone();
+            quick_adds = quick_adds.child(
+                Pill::new(ElementId::Name(format!("pin-add-{qi}").into()), format!("+ {title}"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let k = k_add.clone();
+                        let setup = TilePinnedSetup {
+                            id: Uuid::new_v4(),
+                            title: Some(title.clone()),
+                            placement: WindowPlacement {
+                                display: role.clone(),
+                                desktop: DesktopTarget::Current,
+                                size: size.clone(),
+                            },
+                        };
+                        AppState::apply(cx, move |state| {
+                            state.commit_workspace_settings(|ws| {
+                                let list = ws.app_pinned_setups.entry(k).or_default();
+                                if list.len() < 6 {
+                                    list.push(setup);
+                                }
+                            })
+                        });
+                    })),
+            );
+        }
+    }
+
+    field(
+        pal,
+        tr!("switcher_designer.pinned_setups").to_string(),
+        v_flex().gap_2().child(list).child(quick_adds),
+    )
+    .into_any_element()
 }
 
 /// The Label box and the Icon grid of an action tile.

@@ -1306,6 +1306,45 @@ impl Agent for MockAgent {
             } => self
                 .workspaces
                 .snap_frontmost_to_display(&display_uuid, full_screen),
+            SwitcherWorkspaceAction::RunShortcut { id } => {
+                let presets = openlogi_core::workspaces::default_window_size_presets();
+                let gaps = openlogi_core::workspaces::WindowGaps::default();
+                let _ = self.workspaces.shortcut_run(id, gaps, presets).await?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::ApplyAppPlacement {
+                app_id,
+                window_id,
+                placement,
+            } => {
+                let presets = openlogi_core::workspaces::default_window_size_presets();
+                let gaps = openlogi_core::workspaces::WindowGaps::default();
+                let _ = self.workspaces.apply_app_placement(
+                    &app_id,
+                    window_id,
+                    placement,
+                    &presets,
+                    gaps,
+                )?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::PinAppSetup { .. }
+            | SwitcherWorkspaceAction::UnpinAppSetup { .. } => Ok(()),
+            SwitcherWorkspaceAction::AutoLayoutDisplay {
+                display_uuid,
+                preset,
+            } => {
+                let _ = self.workspaces.live_auto_layout(
+                    &display_uuid,
+                    preset,
+                    openlogi_core::workspaces::WindowGaps::default(),
+                )?;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::UndoLiveChange => {
+                let _ = self.workspaces.live_undo()?;
+                Ok(())
+            }
         }
     }
 

@@ -963,4 +963,57 @@ mod render {
             assert_eq!((row.tiles[0].w, row.tiles[0].h), (2, 2));
         });
     }
+
+    #[gpui::test]
+    fn workspace_shortcut_and_size_action_tiles_can_be_placed(cx: &mut TestAppContext) {
+        use openlogi_core::binding::{Action, ActionRingEntry, RingAction};
+        use uuid::Uuid;
+
+        init_state(cx);
+        let (view, cx) = cx.add_window_view(SwitcherDesignerView::new);
+        let list_row = view.read_with(cx, |designer, _| {
+            designer
+                .draft()
+                .rows
+                .iter()
+                .find(|row| row.kind == RowKind::List)
+                .map(|row| row.id)
+                .expect("default layout has a List row")
+        });
+        view.update(cx, |designer, cx| {
+            let prof_entry = ActionRingEntry::new(
+                RingAction::new(Action::RunWorkspaceProfile(Uuid::from_u128(1))).unwrap(),
+            );
+            let sc_entry = ActionRingEntry::new(
+                RingAction::new(Action::RunLaunchShortcut(Uuid::from_u128(2))).unwrap(),
+            );
+            let size_entry = ActionRingEntry::new(
+                RingAction::new(Action::ApplyWindowSizePreset(
+                    openlogi_core::workspaces::PRESET_LEFT_HALF_ID,
+                ))
+                .unwrap(),
+            );
+            let auto_entry = ActionRingEntry::new(
+                RingAction::new(Action::AutoLayoutActiveDisplay(
+                    openlogi_core::workspaces::AutoLayoutPreset::Columns,
+                ))
+                .unwrap(),
+            );
+            designer
+                .edit(cx, |layout| {
+                    layout.place(list_row, (0, 0), (1, 1), TileContent::Action(prof_entry))?;
+                    layout.place(list_row, (1, 0), (1, 1), TileContent::Action(sc_entry))?;
+                    layout.place(list_row, (2, 0), (1, 1), TileContent::Action(size_entry))?;
+                    layout.place(list_row, (3, 0), (1, 1), TileContent::Action(auto_entry))
+                })
+                .expect("place workspace, shortcut, size, and auto-layout tiles");
+            let row = designer
+                .draft()
+                .rows
+                .iter()
+                .find(|r| r.id == list_row)
+                .expect("list row exists");
+            assert_eq!(row.tiles.len(), 4);
+        });
+    }
 }

@@ -679,17 +679,17 @@ Use the Phase 0 answers; adjust thresholds to the measured numbers.
 - **Commit:** `feat(workspaces,gui): add Shortcuts that open apps, folders and URLs in place`.
 
 ### Phase 10 — App Switcher sync (R9)
-- [ ] Tests first: GPUI overlay test — right-click an app tile shows pinned setups first, then sizes and
+- [x] Tests first: GPUI overlay test — right-click an app tile shows pinned setups first, then sizes and
   displays, and emits `ApplyAppPlacement` / `PinAppSetup`; designer unit test adds Workspace,
   Shortcut and window-size tiles; config round trip of `app_pinned_setups`.
-- [ ] Agent: enrich `WorkspaceRowData` / `CanvasView`; handle the new `SwitcherWorkspaceAction`s (pins
+- [x] Agent: enrich `WorkspaceRowData` / `CanvasView`; handle the new `SwitcherWorkspaceAction`s (pins
   persist to `WorkspaceSettings::app_pinned_setups` and refresh the open overlay in place);
   `ApplyAppPlacement` → focus or launch the app → acquire → place (the Phase 9 runner path).
-- [ ] Designer: "Workspaces, Shortcuts & Layouts" section in the Actions tab; "Pinned window setups"
+- [x] Designer: "Workspaces, Shortcuts & Layouts" section in the Actions tab; "Pinned window setups"
   editor in `tile_inspector`.
-- [ ] Overlay: rebuild `app_menu_layer` from `menu::build(MenuTarget::SwitcherAppTile …)` (3.5), hover
+- [x] Overlay: rebuild `app_menu_layer` from `menu::build(MenuTarget::SwitcherAppTile …)` (3.5), hover
   outlines, keys 1–6; Workspaces page Shortcuts strip, size and auto-layout chips, card menu.
-- [ ] `cargo test -p openlogi-overlay app_switcher && cargo test -p openlogi-ipc --test wire_format &&
+- [x] `cargo test -p openlogi-overlay app_switcher && cargo test -p openlogi-ipc --test wire_format &&
   cargo test -p openlogi-desktop switcher_designer && cargo clippy -p openlogi-overlay -p
   openlogi-desktop --all-targets -- -D warnings` → PASS.
 - **Proof:** pin "Full screen on Display 2" to Safari, use it from the switcher, screenshot.

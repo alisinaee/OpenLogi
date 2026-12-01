@@ -22,9 +22,13 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgba,
 };
 use openlogi_core::switcher_layout::{
-    ViewRow, WorkspacePreviewDisplay, WorkspacePreviewWindow, WorkspaceRowItem, logical_px,
+    ViewRow, WorkspacePreviewDisplay, WorkspacePreviewWindow, WorkspaceRowData, WorkspaceRowItem,
+    logical_px,
 };
-use openlogi_core::workspaces::{DisplayDirection, WindowSizeDirection};
+use openlogi_core::workspaces::{
+    AutoLayoutPreset, DesktopTarget, DisplayDirection, DisplayRole, SizeTarget, WindowPlacement,
+    WindowSizeDirection,
+};
 use openlogi_ipc::SwitcherWorkspaceAction;
 use openlogi_ui::switcher_palette::Palette;
 use tokio::sync::mpsc::UnboundedSender;
@@ -32,6 +36,7 @@ use uuid::Uuid;
 
 use crate::app_switcher::Panel;
 use crate::ipc::OverlayCommand;
+use crate::text::tr;
 
 /// Active Space chip selection for one `(profile, display)` in the Overlay preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,8 +326,57 @@ pub(crate) fn render_workspaces_page(
         .child(profile_list)
         .child(right_stage);
 
+    let shortcuts_strip = if ws.shortcuts.is_empty() {
+        None
+    } else {
+        let mut strip = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0 * scale))
+            .child(
+                div()
+                    .text_size(px(10.0 * scale))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(palette.label)
+                    .child("SHORTCUTS:"),
+            );
+        for (si, sc) in ws.shortcuts.iter().enumerate() {
+            let sid = sc.id;
+            let cmd_tx = commands.clone();
+            let hk = sc
+                .hotkey_label
+                .as_deref()
+                .map_or_else(String::new, |h| format!(" ({h})"));
+            strip = strip.child(
+                div()
+                    .id(("ws-ov-sc", si))
+                    .px(px(8.0 * scale))
+                    .py(px(3.5 * scale))
+                    .rounded(px(6.0 * scale))
+                    .bg(palette.tile)
+                    .border_1()
+                    .border_color(palette.tile_border)
+                    .cursor_pointer()
+                    .hover(|el| el.bg(palette.tile_selected))
+                    .text_size(px(10.5 * scale))
+                    .text_color(palette.text)
+                    .child(format!("⚡ {}{hk}", sc.name))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = cmd_tx.send(OverlayCommand::SwitcherWorkspace(
+                            SwitcherWorkspaceAction::RunShortcut { id: sid },
+                        ));
+                    }),
+            );
+        }
+        Some(strip)
+    };
+
     // ── 4. BOTTOM QUICK WINDOW TILING & MONITOR CONTROL DOCK ────────────
-    let bottom_dock = render_bottom_control_dock(&displays, palette, scale, &commands);
+    let bottom_dock = render_bottom_control_dock(&displays, &ws, palette, scale, &commands);
 
     div()
         .id(("ws-ov-section", u32::from(row.id)))
@@ -339,6 +393,7 @@ pub(crate) fn render_workspaces_page(
         .gap(px(10.0 * scale))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(top_bar)
+        .when_some(shortcuts_strip, |col, strip| col.child(strip))
         .child(main_split)
         .child(bottom_dock)
         .into_any_element()
@@ -1439,6 +1494,7 @@ fn resolve_overlay_icon(
 )]
 fn render_bottom_control_dock(
     displays: &[openlogi_core::switcher_layout::SwitcherDisplayItem],
+    ws: &WorkspaceRowData,
     palette: &Palette,
     scale: f32,
     commands: &UnboundedSender<OverlayCommand>,
@@ -1628,6 +1684,105 @@ fn render_bottom_control_dock(
         );
     }
 
+    let primary_uuid = displays
+        .iter()
+        .find(|d| d.is_main)
+        .or_else(|| displays.first())
+        .map(|d| d.uuid.clone())
+        .unwrap_or_default();
+
+    let mut presets_row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(5.0 * scale));
+    for (pi, pr) in ws
+        .size_presets
+        .iter()
+        .filter(|p| p.show_in_menus)
+        .take(4)
+        .enumerate()
+    {
+        let pid = pr.id;
+        let cmd_tx = commands.clone();
+        presets_row = presets_row.child(
+            div()
+                .id(("ws-ov-preset", pi))
+                .px(px(7.0 * scale))
+                .py(px(3.0 * scale))
+                .rounded(px(6.0 * scale))
+                .bg(palette.tile)
+                .border_1()
+                .border_color(palette.tile_border)
+                .cursor_pointer()
+                .hover(|el| el.bg(palette.tile_selected))
+                .text_size(px(10.5 * scale))
+                .text_color(palette.text)
+                .child(pr.title.clone())
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = cmd_tx.send(OverlayCommand::SwitcherWorkspace(
+                        SwitcherWorkspaceAction::ApplyAppPlacement {
+                            app_id: String::new(),
+                            window_id: None,
+                            placement: WindowPlacement {
+                                display: DisplayRole::Current,
+                                desktop: DesktopTarget::Current,
+                                size: SizeTarget::Preset(pid),
+                            },
+                        },
+                    ));
+                }),
+        );
+    }
+    if !primary_uuid.is_empty() {
+        for (ai, &preset) in ws.auto_layouts.iter().take(3).enumerate() {
+            let du = primary_uuid.clone();
+            let label = match preset {
+                AutoLayoutPreset::Columns => tr("workspaces.live.preset_columns"),
+                AutoLayoutPreset::Rows => tr("workspaces.live.preset_rows"),
+                AutoLayoutPreset::Grid => tr("workspaces.live.preset_grid"),
+                AutoLayoutPreset::MainAndStack => tr("workspaces.live.preset_main_stack"),
+                AutoLayoutPreset::CenterFocus => tr("workspaces.live.preset_center_focus"),
+            };
+            let cmd_tx = commands.clone();
+            presets_row = presets_row.child(
+                div()
+                    .id(("ws-ov-autolay", ai))
+                    .px(px(7.0 * scale))
+                    .py(px(3.0 * scale))
+                    .rounded(px(6.0 * scale))
+                    .bg(palette.accent_soft)
+                    .border_1()
+                    .border_color(palette.tile_border)
+                    .cursor_pointer()
+                    .hover(|el| el.bg(palette.tile_selected))
+                    .text_size(px(10.5 * scale))
+                    .text_color(palette.text)
+                    .child(label.to_string())
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = cmd_tx.send(OverlayCommand::SwitcherWorkspace(
+                            SwitcherWorkspaceAction::AutoLayoutDisplay {
+                                display_uuid: du.clone(),
+                                preset,
+                            },
+                        ));
+                    }),
+            );
+        }
+        presets_row = presets_row.child(cmd_button(
+            ("ws-ov-undo", 0),
+            "↩ Undo",
+            false,
+            palette,
+            scale * 0.9,
+            SwitcherWorkspaceAction::UndoLiveChange,
+            commands.clone(),
+        ));
+    }
+
     div()
         .w_full()
         .pt(px(8.0 * scale))
@@ -1637,6 +1792,9 @@ fn render_bottom_control_dock(
         .flex_col()
         .gap(px(6.0 * scale))
         .child(tiling_row)
+        .when(!ws.size_presets.is_empty() || !ws.auto_layouts.is_empty(), |col| {
+            col.child(presets_row)
+        })
         .when(!displays.is_empty(), |col| col.child(monitors_row))
         .into_any_element()
 }

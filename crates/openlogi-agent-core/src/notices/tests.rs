@@ -380,5 +380,7 @@ fn empty_canvas() -> openlogi_core::switcher_layout::CanvasView {
         workspaces_page: None,
         displays: Vec::new(),
         page_scroll: openlogi_core::switcher_layout::PageScrollSettings::default(),
+        size_presets: Vec::new(),
+        app_pinned_setups: std::collections::BTreeMap::new(),
     }
 }

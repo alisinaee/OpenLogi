@@ -911,6 +911,18 @@ mod tests {
             hotkey: None,
             show_in_menus: true,
         });
+        custom.app_pinned_setups.insert(
+            "com.apple.safari".to_owned(),
+            vec![TilePinnedSetup {
+                id: Uuid::from_u128(0x77),
+                title: Some("Full screen on Display 2".to_owned()),
+                placement: WindowPlacement {
+                    display: DisplayRole::Nth(1),
+                    desktop: DesktopTarget::Current,
+                    size: SizeTarget::Preset(PRESET_FULL_SCREEN_ID),
+                },
+            }],
+        );
         let encoded = toml::to_string(&custom).expect("serialize");
         let decoded: WorkspaceSettings = toml::from_str(&encoded).expect("deserialize");
         assert_eq!(decoded, custom);

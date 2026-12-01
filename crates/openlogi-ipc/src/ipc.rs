@@ -1165,6 +1165,43 @@ pub enum SwitcherWorkspaceAction {
         /// Whether to enter native full-screen (`AXFullScreen = true`).
         full_screen: bool,
     },
+    /// Run a saved Launch Shortcut by UUID.
+    RunShortcut {
+        /// Saved Launch Shortcut UUID.
+        id: uuid::Uuid,
+    },
+    /// Focus or launch `app_id`, acquire `window_id` (or frontmost window), and apply `placement`.
+    ApplyAppPlacement {
+        /// Canonical bundle ID or app name.
+        app_id: String,
+        /// Optional OS window ID when acting on a specific window tile.
+        window_id: Option<u32>,
+        /// Target display, Desktop, and size preset.
+        placement: openlogi_core::workspaces::WindowPlacement,
+    },
+    /// Pin a window setup onto `app_id` (max 6 per app) and refresh the overlay in place.
+    PinAppSetup {
+        /// Canonical bundle ID or app name.
+        app_id: String,
+        /// Setup entry to pin.
+        setup: openlogi_core::workspaces::TilePinnedSetup,
+    },
+    /// Remove pinned setup `setup_id` from `app_id` and refresh the overlay in place.
+    UnpinAppSetup {
+        /// Canonical bundle ID or app name.
+        app_id: String,
+        /// Setup UUID to unpin.
+        setup_id: uuid::Uuid,
+    },
+    /// Auto-layout arrangeable live windows on `display_uuid` using `preset`.
+    AutoLayoutDisplay {
+        /// Target display UUID.
+        display_uuid: String,
+        /// Selected auto-layout preset family.
+        preset: openlogi_core::workspaces::AutoLayoutPreset,
+    },
+    /// Undo the latest live window change from the overlay Workspaces page.
+    UndoLiveChange,
 }
 
 /// Why an Actions Ring interaction command was rejected.

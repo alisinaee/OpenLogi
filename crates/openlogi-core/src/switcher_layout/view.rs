@@ -12,9 +12,10 @@ use super::{
     expand_tabs, logical_px, shift,
 };
 use crate::app::ForegroundApp;
-use crate::binding::{ActionRingEntry, StepPx};
+use crate::binding::{ActionRingEntry, ActionRingIcon, StepPx};
 use crate::clipboard::ClipSummary;
 use crate::switcher_rows::{RowApp, SwitcherRows, SwitcherWindow};
+use crate::workspaces::{AutoLayoutPreset, TilePinnedSetup, WindowSizePreset};
 
 /// Mouse counts that carry the pointer across one tile. The gain is per tile, so
 /// the same hand travel moves the selection the same number of tiles whatever the
@@ -122,6 +123,22 @@ pub struct SwitcherDisplayItem {
     pub is_main: bool,
 }
 
+/// Compact summary of one saved Launch Shortcut shown on the App Switcher
+/// Workspaces page (`show_in_switcher == true`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitcherShortcutItem {
+    /// Stable Launch Shortcut UUID.
+    pub id: uuid::Uuid,
+    /// User-visible shortcut name.
+    pub name: String,
+    /// Icon for toolbar and pill rendering.
+    pub icon: ActionRingIcon,
+    /// Optional compact hotkey badge text.
+    pub hotkey_label: Option<String>,
+    /// Number of items launched by this shortcut.
+    pub item_count: u16,
+}
+
 /// Live workspace profiles and status carried in [`SwitcherSources`] for
 /// [`RowKind::Workspaces`] sections.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +150,18 @@ pub struct WorkspaceRowData {
     /// Connected displays for quick visibility on the Workspaces page.
     #[serde(default)]
     pub displays: Vec<SwitcherDisplayItem>,
+    /// Saved Launch Shortcuts marked `show_in_switcher`.
+    #[serde(default)]
+    pub shortcuts: Vec<SwitcherShortcutItem>,
+    /// Configured reusable window-size presets shown on the Workspaces page & menus.
+    #[serde(default)]
+    pub size_presets: Vec<WindowSizePreset>,
+    /// Available Auto-layout presets for 1-click display tiling.
+    #[serde(default)]
+    pub auto_layouts: Vec<AutoLayoutPreset>,
+    /// App-keyed pinned window setups persisted in `WorkspaceSettings`.
+    #[serde(default)]
+    pub app_pinned_setups: BTreeMap<String, Vec<TilePinnedSetup>>,
 }
 
 /// Resolved clipboard section payload inside [`ViewRow::clipboard`].
@@ -404,6 +433,12 @@ pub struct CanvasView {
     /// Scroll-to-page threshold and transition settings.
     #[serde(default)]
     pub page_scroll: super::PageScrollSettings,
+    /// Reusable window-size presets carried for app-tile right-click menus.
+    #[serde(default)]
+    pub size_presets: Vec<WindowSizePreset>,
+    /// App-keyed pinned window setups shown at the top of app-tile context menus.
+    #[serde(default)]
+    pub app_pinned_setups: BTreeMap<String, Vec<TilePinnedSetup>>,
 }
 
 const fn default_view_window_scale() -> u8 {
@@ -817,6 +852,8 @@ impl SwitcherLayout {
             workspaces_page: None,
             displays: sources.workspaces.displays.clone(),
             page_scroll: self.page_scroll,
+            size_presets: sources.workspaces.size_presets.clone(),
+            app_pinned_setups: sources.workspaces.app_pinned_setups.clone(),
         }
     }
 
