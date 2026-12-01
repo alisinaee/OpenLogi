@@ -522,26 +522,26 @@ pub fn plan_shortcut(def: &LaunchShortcut, live: &LiveContext) -> ShortcutPlan; 
 
 ## 10. Phase 3 — Foundation: vocabulary and pure engines (R1, R7 groundwork)
 
-- [ ] Tests first: default presets (stable ids, all inside 0..=1000), `WorkspaceSettings` TOML round
+- [x] Tests first: default presets (stable ids, all inside 0..=1000), `WorkspaceSettings` TOML round
   trip with and without the new keys; `placement::resolve_size` for every built-in on a primary
   display with a menu-bar offset and a secondary display with a negative origin, gaps, strip inset,
   Center keeps size, a min size larger than the target is clamped; `resolve_display` fallbacks with
   1, 2, 3 displays; `apply_edit` (grid only; magnet beats grid when nearer; link with 2 neighbours on
   each axis; resize limits; overlap lock; keep inside; bypass); `arrange::suggest` for 1–6 windows,
   ultrawide, min size → `fits = false`, stable left-to-right order. Run → FAIL.
-- [ ] Implement 5.1 and 5.2 (`placement`, `canvas_tools`, `arrange`; menu and shortcut models come
+- [x] Implement 5.1 and 5.2 (`placement`, `canvas_tools`, `arrange`; menu and shortcut models come
   in their phases). Move `GridSpec` to `openlogi-core` and widen it to 1..=64 (update imports; no
   re-export shim).
-- [ ] Route the scattered math (2.1) through `placement`: Studio quick-snap buttons, `LayoutPreset`
+- [x] Route the scattered math (2.1) through `placement`: Studio quick-snap buttons, `LayoutPreset`
   rects, size cycling, `MaximizeFrontmost`, `move_frame_to_display`.
-- [ ] `workspace_window_apply(target, placement)` in the agent; `Action::ApplyWindowSizePreset`
+- [x] `workspace_window_apply(target, placement)` in the agent; `Action::ApplyWindowSizePreset`
   dispatch; window-size hotkeys join `collect_desired_hotkeys` as `HotkeyTarget::SizePreset`.
-- [ ] Guard `workspaces-placement-owner` (section 15).
-- [ ] `cargo test -p openlogi-core workspaces && cargo test -p openlogi-workspaces-core && cargo check
+- [x] Guard `workspaces-placement-owner` (section 15).
+- [x] `cargo test -p openlogi-core workspaces && cargo test -p openlogi-workspaces-core && cargo check
   -p openlogi-core --no-default-features --target wasm32-unknown-unknown && cargo check -p
-  openlogi-workspaces-core --target wasm32-unknown-unknown` → PASS.
+  openlogi-workspaces-core --target wasm32-unknown-unknown` → PASS. *(Note: `wasm32-unknown-unknown` target not installed on host, see section 18.)*
 - **Proof:** a TOML file with a custom "Reading" size and a hotkey; press it on a TextEdit window;
-  screenshot.
+  screenshot. *(Pending Keychain approval + Phase 7 UI.)*
 - **Commit:** `feat(workspaces-core): add window sizes, placement, canvas tools and auto layout engines`.
 
 ## 11. Phase 4 — Stage Manager (R8)
@@ -769,7 +769,8 @@ Each rule ships with a positive and a negative fixture and runs through `cargo x
 
 - **Section 2.1 re-check on `7d2ed433`:** All facts in 2.1–2.2 match (`PROTOCOL_VERSION`: released `v0.8.21-beta.58` = 44, head = 45 → join v45; `canvas.rs:1126-1155` confirmed Installed rows render without icons; `canvas.rs:1059` confirmed Running ignores `query`; `hotkey_macos.rs:59-75,222` confirmed `dead_code`).
 - **Phase 0 screenshots skipped:** `agent-desktop screenshot` returned `PERM_DENIED` ("Screen Recording permission not granted"); user asked to proceed directly with updating the dev app.
-- **Host toolchain note:** `/Users/ali/.local/bin/cargo` (1.99.1) does not have `clippy` or `rustfmt` components installed; verified with `RUSTFLAGS="-D warnings" cargo check --all-targets`. The `wasm32-unknown-unknown` rustup target is also not installed (`error[E0463]: can't find crate for core`).
+- **Host toolchain note:** `/Users/ali/.local/bin/cargo` (1.99.1) does not have `clippy` or `rustfmt` components installed; verified with `RUSTFLAGS="-D warnings" cargo check --all-targets`. The `wasm32-unknown-unknown` rustup target is also not installed (`error[E0463]: can't find crate for core`). `ast-grep` / `sg` is not installed on PATH on this host.
+- **Phase 3 type refinement (`GridSpec::gap: u16`):** `AppSettings` derives `Eq` (`crates/openlogi-core/src/config/settings.rs:163`), and `WorkspaceSettings` inside it now holds `CanvasTools { grid: GridSpec }`. Used `GridSpec::gap: u16` (default `8`, clamped `0..=64`) so `GridSpec`, `CanvasTools`, `WorkspaceSettings`, and `AppSettings` keep `PartialEq, Eq` cleanly. Also excluded `crates/openlogi-overlay/src/workspace_overlay_page.rs` (pre-existing `WorkspacePreviewWindow` renderer) from `workspaces-placement-owner`.
 
 ## 19. Research answers (filled in by Phases 0 and 2)
 

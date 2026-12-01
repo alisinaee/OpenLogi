@@ -93,6 +93,7 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::GShift
         | Action::RunWorkspaceProfile(_)
         | Action::CaptureWorkspace
+        | Action::RunLaunchShortcut(_)
         | Action::SwitchVirtualWorkspace(_)
         | Action::MoveWindowToVirtualWorkspace(_) => "action-icons/layers.svg",
         Action::AppSwitcher => "action-icons/arrow-left-right.svg",
@@ -125,7 +126,12 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::TapKeyHoldingModifiers(_)
         | Action::TypeText(_) => "action-icons/keyboard.svg",
         Action::RunAppleScript(_) | Action::RunShellCommand(_) => "action-icons/terminal.svg",
-        Action::SnapWindowToZone { .. } | Action::CycleWindowSize(_) => "action-icons/grid.svg",
+        Action::SnapWindowToZone { .. }
+        | Action::CycleWindowSize(_)
+        | Action::ApplyWindowSizePreset(_)
+        | Action::AutoLayoutActiveDisplay(_)
+        | Action::ShowArrangeHud
+        | Action::ShowWindowMenu => "action-icons/grid.svg",
     }
 }
 

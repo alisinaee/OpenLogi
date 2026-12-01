@@ -33,6 +33,7 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::binding::KeyCombo;
+use openlogi_core::workspaces::GridSpec;
 use openlogi_workspaces_core::display_map::monitor_set_key;
 use openlogi_workspaces_core::layout::{LayoutPreset, ZoneLayout};
 use openlogi_workspaces_core::model::{
@@ -45,7 +46,7 @@ use openlogi_workspaces_core::profile::{
 use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
 use openlogi_workspaces_core::rules::{check_shortcut_conflict, suggest_free_shortcut};
 use openlogi_workspaces_core::studio_map::{
-    DraftSession, GridSpec, auto_layout_grid, compute_column_widths, linked_resize_horizontal,
+    DraftSession, auto_layout_grid, compute_column_widths, linked_resize_horizontal,
     snap_rect_to_grid,
 };
 use openlogi_workspaces_core::wire::{
@@ -720,7 +721,7 @@ impl WorkspacesView {
         let grid = GridSpec {
             columns: self.grid_cols,
             rows: self.grid_rows(),
-            gap: 0.0,
+            gap: 0,
         };
         let Some(drag) = self.active_drag.as_mut() else {
             return;
@@ -905,6 +906,16 @@ impl WorkspacesView {
                 });
             }
             cx.notify();
+        }
+    }
+
+    pub(super) fn snap_selected_window_kind(
+        &mut self,
+        kind: openlogi_core::workspaces::WindowSizeKind,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(norm) = openlogi_workspaces_core::placement::preset_to_normalized_rect(&kind) {
+            self.snap_selected_window_fraction((norm.x, norm.y, norm.width, norm.height), cx);
         }
     }
 

@@ -8,23 +8,13 @@ use openlogi_workspaces_core::layout::{NormalizedRect, Zone, ZoneLayout};
 use openlogi_workspaces_core::model::AppRef;
 use uuid::Uuid;
 
+pub(super) use openlogi_workspaces_core::layout::MergeError;
+
 /// Largest row or column count the grid steppers offer.
 pub(super) const MAX_GRID_DIM: u16 = 6;
 
-/// Area tolerance for the exact-rectangle test on normalized coordinates.
-const AREA_EPS: f64 = 1e-6;
-
 /// Tolerance for matching a zone edge to a grid line.
 const GRID_EPS: f64 = 1e-4;
-
-/// Why a set of zones cannot be merged into one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MergeError {
-    /// Fewer than two zones are selected.
-    TooFew,
-    /// The selected zones leave a gap, overlap, or do not fill their bounding box.
-    NotRectangle,
-}
 
 /// Step a grid dimension by `delta`, staying within `1..=MAX_GRID_DIM`.
 pub(super) fn step_grid_dim(current: u16, delta: i16) -> u16 {
@@ -83,86 +73,20 @@ pub(super) fn grid_dims(layout: &ZoneLayout) -> Option<(u16, u16)> {
 /// An even `rows` x `cols` grid of zones in row-major order, both dimensions
 /// clamped to `1..=MAX_GRID_DIM`.
 pub(super) fn grid_layout(rows: u16, cols: u16, gap: f64) -> ZoneLayout {
-    let rows = rows.clamp(1, MAX_GRID_DIM);
-    let cols = cols.clamp(1, MAX_GRID_DIM);
-    let row_frac = 1.0 / f64::from(rows);
-    let col_frac = 1.0 / f64::from(cols);
-    let mut zones = Vec::with_capacity(usize::from(rows) * usize::from(cols));
-    for row in 0..rows {
-        for col in 0..cols {
-            let index = u16::try_from(zones.len()).unwrap_or(u16::MAX);
-            zones.push(Zone {
-                id: Uuid::new_v4(),
-                index,
-                rect: NormalizedRect::new(
-                    f64::from(col) * col_frac,
-                    f64::from(row) * row_frac,
-                    col_frac,
-                    row_frac,
-                ),
-                label: None,
-            });
-        }
+    let mut layout =
+        ZoneLayout::from_grid(rows.clamp(1, MAX_GRID_DIM), cols.clamp(1, MAX_GRID_DIM), gap);
+    for z in &mut layout.zones {
+        z.id = Uuid::new_v4();
     }
-    ZoneLayout {
-        id: Uuid::nil(),
-        name: format!("{rows}x{cols}"),
-        display_uuid: None,
-        gap,
-        zones,
-    }
+    layout
 }
 
 /// The bounding rectangle of the selected zones, when they tile it exactly.
-///
-/// Zones are inside their bounding box by construction, so the union is a
-/// rectangle exactly when the zones do not overlap and their areas add up to
-/// the box's area. Ids that are not in `layout` are ignored.
 pub(super) fn merge_bounds(
     layout: &ZoneLayout,
     ids: &[Uuid],
 ) -> Result<NormalizedRect, MergeError> {
-    let picked: Vec<&Zone> = layout
-        .zones
-        .iter()
-        .filter(|z| ids.contains(&z.id))
-        .collect();
-    if picked.len() < 2 {
-        return Err(MergeError::TooFew);
-    }
-    let x0 = picked
-        .iter()
-        .map(|z| z.rect.x)
-        .fold(f64::INFINITY, f64::min);
-    let y0 = picked
-        .iter()
-        .map(|z| z.rect.y)
-        .fold(f64::INFINITY, f64::min);
-    let x1 = picked
-        .iter()
-        .map(|z| z.rect.x + z.rect.width)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let y1 = picked
-        .iter()
-        .map(|z| z.rect.y + z.rect.height)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let box_area = (x1 - x0) * (y1 - y0);
-    let total_area: f64 = picked.iter().map(|z| z.rect.width * z.rect.height).sum();
-    if (box_area - total_area).abs() > AREA_EPS {
-        return Err(MergeError::NotRectangle);
-    }
-    for (i, a) in picked.iter().enumerate() {
-        for b in &picked[i + 1..] {
-            let overlap_w =
-                (a.rect.x + a.rect.width).min(b.rect.x + b.rect.width) - a.rect.x.max(b.rect.x);
-            let overlap_h =
-                (a.rect.y + a.rect.height).min(b.rect.y + b.rect.height) - a.rect.y.max(b.rect.y);
-            if overlap_w > AREA_EPS && overlap_h > AREA_EPS {
-                return Err(MergeError::NotRectangle);
-            }
-        }
-    }
-    Ok(NormalizedRect::new(x0, y0, x1 - x0, y1 - y0))
+    layout.merge_bounds(ids)
 }
 
 /// Replace the selected zones with one zone covering their bounding box.

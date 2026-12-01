@@ -442,12 +442,17 @@ fn persisted_action_variant_names_are_stable() {
         Action::MoveWindowToDisplay(crate::workspaces::DisplayDirection::Next),
         Action::SwitchVirtualWorkspace(1),
         Action::MoveWindowToVirtualWorkspace(1),
+        Action::RunLaunchShortcut(uuid::Uuid::nil()),
+        Action::ApplyWindowSizePreset(uuid::Uuid::nil()),
+        Action::AutoLayoutActiveDisplay(crate::workspaces::AutoLayoutPreset::Columns),
     ]);
     let mut actual: Vec<String> = actions.into_iter().map(persisted_name).collect();
     actual.sort();
     let mut expected = [
         "AppExpose",
         "AppSwitcher",
+        "ApplyWindowSizePreset",
+        "AutoLayoutActiveDisplay",
         "BrowserBack",
         "BrowserForward",
         "CaptureRegion",
@@ -496,6 +501,7 @@ fn persisted_action_variant_names_are_stable() {
         "ReopenTab",
         "RightClick",
         "RunAppleScript",
+        "RunLaunchShortcut",
         "RunShellCommand",
         "RunWorkspaceProfile",
         "Save",
@@ -505,8 +511,10 @@ fn persisted_action_variant_names_are_stable() {
         "SelectAll",
         "SetDpiPreset",
         "ShowActionsRing",
+        "ShowArrangeHud",
         "ClipboardHistory",
         "ShowDesktop",
+        "ShowWindowMenu",
         "Sleep",
         "SnapWindowToZone",
         "SwitchVirtualWorkspace",

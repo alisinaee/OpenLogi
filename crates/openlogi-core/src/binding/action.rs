@@ -285,6 +285,16 @@ pub enum Action {
     /// Move the frontmost window into a 1-based virtual workspace index.
     /// Appended — variant order is wire format.
     MoveWindowToVirtualWorkspace(u32),
+    /// Run a saved Launch Shortcut by UUID. Appended — variant order is wire format.
+    RunLaunchShortcut(uuid::Uuid),
+    /// Apply a saved window-size preset (`WindowSizePreset`) by UUID. Appended — variant order is wire format.
+    ApplyWindowSizePreset(uuid::Uuid),
+    /// Auto-layout windows on the active display using `AutoLayoutPreset`. Appended — variant order is wire format.
+    AutoLayoutActiveDisplay(crate::workspaces::AutoLayoutPreset),
+    /// Open or toggle the Arrange HUD for the display under the pointer. Appended — variant order is wire format.
+    ShowArrangeHud,
+    /// Open the Live window menu at the pointer for the hovered window. Appended — variant order is wire format.
+    ShowWindowMenu,
 }
 
 /// Which of a held chord's keys stay down for the lifetime of the press.
@@ -412,6 +422,8 @@ macro_rules! for_each_unit_action {
             CaptureWorkspace "Capture Workspace" "nav.workspaces" Workspaces Layers,
             NextVirtualWorkspace "Next Virtual Workspace" "actions.next_desktop" Workspaces NextDesktop,
             PrevVirtualWorkspace "Previous Virtual Workspace" "actions.previous_desktop" Workspaces PreviousDesktop,
+            ShowArrangeHud "Arrange HUD" "nav.workspaces" Workspaces Grid,
+            ShowWindowMenu "Window Menu at Pointer" "nav.workspaces" Workspaces Grid,
         }
     };
 }
@@ -459,6 +471,11 @@ macro_rules! derive_action_core {
                     Action::MoveWindowToVirtualWorkspace(idx) => {
                         format!("Move Window to Virtual Workspace {idx}")
                     }
+                    Action::RunLaunchShortcut(id) => format!("Run Shortcut ({id})"),
+                    Action::ApplyWindowSizePreset(id) => format!("Apply Window Size ({id})"),
+                    Action::AutoLayoutActiveDisplay(preset) => {
+                        format!("Auto Layout Display ({preset:?})")
+                    }
                 }
             }
 
@@ -485,7 +502,10 @@ macro_rules! derive_action_core {
                     | Action::CycleWindowSize(_)
                     | Action::MoveWindowToDisplay(_)
                     | Action::SwitchVirtualWorkspace(_)
-                    | Action::MoveWindowToVirtualWorkspace(_) => None,
+                    | Action::MoveWindowToVirtualWorkspace(_)
+                    | Action::RunLaunchShortcut(_)
+                    | Action::ApplyWindowSizePreset(_)
+                    | Action::AutoLayoutActiveDisplay(_) => None,
                 }
             }
 
@@ -523,7 +543,10 @@ macro_rules! derive_action_core {
                     | Action::CycleWindowSize(_)
                     | Action::MoveWindowToDisplay(_)
                     | Action::SwitchVirtualWorkspace(_)
-                    | Action::MoveWindowToVirtualWorkspace(_) => Category::Workspaces,
+                    | Action::MoveWindowToVirtualWorkspace(_)
+                    | Action::RunLaunchShortcut(_)
+                    | Action::ApplyWindowSizePreset(_)
+                    | Action::AutoLayoutActiveDisplay(_) => Category::Workspaces,
                 }
             }
 

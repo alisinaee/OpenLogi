@@ -294,7 +294,12 @@ impl Action {
             | Action::SwitchVirtualWorkspace(_)
             | Action::NextVirtualWorkspace
             | Action::PrevVirtualWorkspace
-            | Action::MoveWindowToVirtualWorkspace(_) => Effect::AgentSide,
+            | Action::MoveWindowToVirtualWorkspace(_)
+            | Action::RunLaunchShortcut(_)
+            | Action::ApplyWindowSizePreset(_)
+            | Action::AutoLayoutActiveDisplay(_)
+            | Action::ShowArrangeHud
+            | Action::ShowWindowMenu => Effect::AgentSide,
 
             Action::ScrollUp => Effect::Scroll { dx: 0, dy: 1 },
             Action::ScrollDown => Effect::Scroll { dx: 0, dy: -1 },

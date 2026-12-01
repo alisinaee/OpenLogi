@@ -2035,7 +2035,36 @@ fn workspaces_wire_round_trip() {
     });
     assert_round_trip(&SwitcherWorkspaceAction::MaximizeFrontmost);
     assert_round_trip(&SwitcherWorkspaceAction::FullScreenFrontmost);
+    assert_round_trip(&Action::RunLaunchShortcut(uuid::Uuid::nil()));
+    assert_round_trip(&Action::ApplyWindowSizePreset(uuid::Uuid::nil()));
+    assert_round_trip(&Action::AutoLayoutActiveDisplay(
+        openlogi_core::workspaces::AutoLayoutPreset::CenterFocus,
+    ));
+    assert_round_trip(&Action::ShowArrangeHud);
+    assert_round_trip(&Action::ShowWindowMenu);
+    assert_round_trip(&openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::SizePreset(
+        uuid::Uuid::nil(),
+    ));
+    assert_round_trip(&openlogi_workspaces_core::wire::WindowTarget::UnderPointer);
+    assert_round_trip(&openlogi_core::workspaces::WindowPlacement {
+        display: openlogi_core::workspaces::DisplayRole::UnderPointer,
+        desktop: openlogi_core::workspaces::DesktopTarget::Current,
+        size: openlogi_core::workspaces::SizeTarget::Preset(
+            openlogi_core::workspaces::PRESET_LEFT_HALF_ID,
+        ),
+    });
     assert!(!wire_bytes(&AgentRequest::ObserveWorkspaces { since: 1 }).is_empty());
+    assert!(
+        !wire_bytes(&AgentRequest::WorkspaceWindowApply {
+            target: openlogi_workspaces_core::wire::WindowTarget::Frontmost,
+            placement: openlogi_core::workspaces::WindowPlacement {
+                display: openlogi_core::workspaces::DisplayRole::Current,
+                desktop: openlogi_core::workspaces::DesktopTarget::Current,
+                size: openlogi_core::workspaces::SizeTarget::KeepCurrent,
+            },
+        })
+        .is_empty()
+    );
 }
 
 #[test]

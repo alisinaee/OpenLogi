@@ -88,6 +88,455 @@ pub enum WorkspaceHotkeySlot {
     WindowSize(WindowSizeDirection),
     /// Move the frontmost window to another display.
     MoveDisplay(DisplayDirection),
+    /// Open or toggle the Arrange HUD for the display under the pointer.
+    ArrangeHud,
+    /// Undo the last Live Layout / window arrange change.
+    UndoLiveChange,
+}
+
+/// 9-point anchor for [`WindowSizeKind::Anchored`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Anchor9 {
+    /// Top-left corner.
+    TopLeft,
+    /// Top center edge.
+    Top,
+    /// Top-right corner.
+    TopRight,
+    /// Left center edge.
+    Left,
+    /// Dead center.
+    Center,
+    /// Right center edge.
+    Right,
+    /// Bottom-left corner.
+    BottomLeft,
+    /// Bottom center edge.
+    Bottom,
+    /// Bottom-right corner.
+    BottomRight,
+}
+
+/// Geometry recipe for a [`WindowSizePreset`].
+///
+/// Append-only: crosses positional bincode IPC inside [`WindowSizePreset`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowSizeKind {
+    /// Rectangle in `0..=1000` normalized milli-units of the display's usable frame.
+    RelativeRect {
+        /// Left offset (`0..=1000`).
+        x_milli: u16,
+        /// Top offset (`0..=1000`).
+        y_milli: u16,
+        /// Width (`0..=1000`).
+        w_milli: u16,
+        /// Height (`0..=1000`).
+        h_milli: u16,
+    },
+    /// Sized in milli-units and anchored to an edge or corner of the usable frame.
+    Anchored {
+        /// Width (`0..=1000`).
+        w_milli: u16,
+        /// Height (`0..=1000`).
+        h_milli: u16,
+        /// Anchor point within the usable frame.
+        anchor: Anchor9,
+    },
+    /// Fill the display's usable frame (respecting outer window gaps).
+    Maximize,
+    /// Center the window at its current size without resizing (clamped to usable frame).
+    CenterKeepSize,
+    /// Enter native macOS full-screen (`AXFullScreen = true`).
+    NativeFullScreen,
+}
+
+/// Named, editable window-size preset shared across menus, Shortcuts, pins, and hotkeys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSizePreset {
+    /// Stable preset UUID.
+    pub id: Uuid,
+    /// User-visible title (e.g. `"Left Half"`, `"Reading"`).
+    pub title: String,
+    /// Geometry recipe.
+    pub kind: WindowSizeKind,
+    /// Optional target display UUID (`None` applies to active / target display).
+    #[serde(default)]
+    pub target_display: Option<String>,
+    /// Optional global keyboard shortcut.
+    #[serde(default)]
+    pub hotkey: Option<KeyCombo>,
+    /// Show this preset in window context menus and palettes.
+    #[serde(default = "default_true")]
+    pub show_in_menus: bool,
+}
+
+/// Stable UUID for built-in "Left ½" preset.
+pub const PRESET_LEFT_HALF_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0001);
+/// Stable UUID for built-in "Right ½" preset.
+pub const PRESET_RIGHT_HALF_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0002);
+/// Stable UUID for built-in "Top ½" preset.
+pub const PRESET_TOP_HALF_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0003);
+/// Stable UUID for built-in "Bottom ½" preset.
+pub const PRESET_BOTTOM_HALF_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0004);
+/// Stable UUID for built-in "Left ⅓" preset.
+pub const PRESET_LEFT_THIRD_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0005);
+/// Stable UUID for built-in "Center ⅓" preset.
+pub const PRESET_CENTER_THIRD_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0006);
+/// Stable UUID for built-in "Right ⅓" preset.
+pub const PRESET_RIGHT_THIRD_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0007);
+/// Stable UUID for built-in "Left ⅔" preset.
+pub const PRESET_LEFT_TWO_THIRDS_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0008);
+/// Stable UUID for built-in "Right ⅔" preset.
+pub const PRESET_RIGHT_TWO_THIRDS_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0009);
+/// Stable UUID for built-in "Top Left ¼" preset.
+pub const PRESET_TOP_LEFT_QUARTER_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_000a);
+/// Stable UUID for built-in "Top Right ¼" preset.
+pub const PRESET_TOP_RIGHT_QUARTER_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_000b);
+/// Stable UUID for built-in "Bottom Left ¼" preset.
+pub const PRESET_BOTTOM_LEFT_QUARTER_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_000c);
+/// Stable UUID for built-in "Bottom Right ¼" preset.
+pub const PRESET_BOTTOM_RIGHT_QUARTER_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_000d);
+/// Stable UUID for built-in "Maximize" preset.
+pub const PRESET_MAXIMIZE_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_000e);
+/// Stable UUID for built-in "Almost Maximize" (90% centered) preset.
+pub const PRESET_ALMOST_MAXIMIZE_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_000f);
+/// Stable UUID for built-in "Center" (keep size) preset.
+pub const PRESET_CENTER_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0010);
+/// Stable UUID for built-in "Full Screen" preset.
+pub const PRESET_FULL_SCREEN_ID: Uuid =
+    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0011);
+
+/// Default built-in window size presets (used to seed settings and "Reset defaults").
+#[must_use]
+pub fn default_window_size_presets() -> Vec<WindowSizePreset> {
+    let mk = |id: Uuid, title: &str, kind: WindowSizeKind| WindowSizePreset {
+        id,
+        title: title.to_owned(),
+        kind,
+        target_display: None,
+        hotkey: None,
+        show_in_menus: true,
+    };
+    let rel = |x_milli, y_milli, w_milli, h_milli| WindowSizeKind::RelativeRect {
+        x_milli,
+        y_milli,
+        w_milli,
+        h_milli,
+    };
+    vec![
+        mk(PRESET_LEFT_HALF_ID, "Left Half", rel(0, 0, 500, 1000)),
+        mk(PRESET_RIGHT_HALF_ID, "Right Half", rel(500, 0, 500, 1000)),
+        mk(PRESET_TOP_HALF_ID, "Top Half", rel(0, 0, 1000, 500)),
+        mk(PRESET_BOTTOM_HALF_ID, "Bottom Half", rel(0, 500, 1000, 500)),
+        mk(PRESET_LEFT_THIRD_ID, "Left Third", rel(0, 0, 333, 1000)),
+        mk(
+            PRESET_CENTER_THIRD_ID,
+            "Center Third",
+            rel(333, 0, 334, 1000),
+        ),
+        mk(PRESET_RIGHT_THIRD_ID, "Right Third", rel(667, 0, 333, 1000)),
+        mk(
+            PRESET_LEFT_TWO_THIRDS_ID,
+            "Left Two-Thirds",
+            rel(0, 0, 667, 1000),
+        ),
+        mk(
+            PRESET_RIGHT_TWO_THIRDS_ID,
+            "Right Two-Thirds",
+            rel(333, 0, 667, 1000),
+        ),
+        mk(
+            PRESET_TOP_LEFT_QUARTER_ID,
+            "Top Left",
+            rel(0, 0, 500, 500),
+        ),
+        mk(
+            PRESET_TOP_RIGHT_QUARTER_ID,
+            "Top Right",
+            rel(500, 0, 500, 500),
+        ),
+        mk(
+            PRESET_BOTTOM_LEFT_QUARTER_ID,
+            "Bottom Left",
+            rel(0, 500, 500, 500),
+        ),
+        mk(
+            PRESET_BOTTOM_RIGHT_QUARTER_ID,
+            "Bottom Right",
+            rel(500, 500, 500, 500),
+        ),
+        mk(PRESET_MAXIMIZE_ID, "Maximize", WindowSizeKind::Maximize),
+        mk(
+            PRESET_ALMOST_MAXIMIZE_ID,
+            "Almost Maximize",
+            WindowSizeKind::Anchored {
+                w_milli: 900,
+                h_milli: 900,
+                anchor: Anchor9::Center,
+            },
+        ),
+        mk(
+            PRESET_CENTER_ID,
+            "Center",
+            WindowSizeKind::CenterKeepSize,
+        ),
+        mk(
+            PRESET_FULL_SCREEN_ID,
+            "Full Screen",
+            WindowSizeKind::NativeFullScreen,
+        ),
+    ]
+}
+
+/// How a target display is resolved across hardware changes (fall back to Main when missing).
+///
+/// Append-only: crosses positional bincode IPC inside [`WindowPlacement`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayRole {
+    /// The window's current display (or Main if unknown).
+    #[default]
+    Current,
+    /// The display currently containing the pointer.
+    UnderPointer,
+    /// The primary display.
+    Main,
+    /// The built-in laptop panel, if present.
+    BuiltIn,
+    /// 1-based connected display index in spatial left-to-right order.
+    Nth(u8),
+    /// A specific display identified by UUID with human-readable fallback name.
+    Specific {
+        /// Display UUID.
+        uuid: String,
+        /// Cached display name for UI labels.
+        name: String,
+    },
+}
+
+/// Target macOS Desktop (Space) for window placement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopTarget {
+    /// Keep the window on whichever Desktop is currently active.
+    #[default]
+    Current,
+    /// Move to 1-based Desktop number on the target display.
+    Number(u32),
+    /// Assign to all Desktops (`kCGNullWindowID`-style sticky window).
+    AllDesktops,
+}
+
+/// Target size recipe for a [`WindowPlacement`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SizeTarget {
+    /// Resolve from [`WorkspaceSettings::size_presets`] by UUID.
+    Preset(Uuid),
+    /// Explicit normalized rectangle in `0..=1000` milli-units.
+    RelativeRect {
+        /// Left offset (`0..=1000`).
+        x_milli: u16,
+        /// Top offset (`0..=1000`).
+        y_milli: u16,
+        /// Width (`0..=1000`).
+        w_milli: u16,
+        /// Height (`0..=1000`).
+        h_milli: u16,
+    },
+    /// Snap into a zone of a saved [`ZoneLayout`].
+    Zone {
+        /// Saved layout UUID.
+        layout: Uuid,
+        /// 0-based zone index.
+        index: u16,
+    },
+    /// Span `(x..x+w, y..y+h)` cells on a `cols × rows` grid.
+    GridCells {
+        /// Grid columns (`1..=64`).
+        cols: u16,
+        /// Grid rows (`1..=64`).
+        rows: u16,
+        /// Starting column (`0..cols`).
+        x: u16,
+        /// Starting row (`0..rows`).
+        y: u16,
+        /// Column span (`>= 1`).
+        w: u16,
+        /// Row span (`>= 1`).
+        h: u16,
+    },
+    /// Move display/Desktop while keeping the window's current pixel dimensions.
+    KeepCurrent,
+}
+
+/// Complete placement specification (display + Desktop + size) used by Shortcuts,
+/// pinned switcher setups, and `workspace_window_apply`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WindowPlacement {
+    /// Target display role.
+    #[serde(default)]
+    pub display: DisplayRole,
+    /// Target Desktop / Space.
+    #[serde(default)]
+    pub desktop: DesktopTarget,
+    /// Target window size recipe.
+    pub size: SizeTarget,
+}
+
+/// App-keyed pinned window setup shown at the top of the App Switcher tile context menu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TilePinnedSetup {
+    /// Stable pin UUID.
+    pub id: Uuid,
+    /// Optional user-chosen label (`None` derives label from `placement`).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Placement executed when this pin is chosen.
+    pub placement: WindowPlacement,
+}
+
+/// Auto-layout arrangement family offered by Live mode, the Arrange HUD, and Shortcuts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoLayoutPreset {
+    /// Side-by-side equal columns.
+    Columns,
+    /// Stacked equal horizontal rows.
+    Rows,
+    /// Balanced 2D grid.
+    Grid,
+    /// Primary focus column + stacked side column for remaining windows.
+    MainAndStack,
+    /// Ultrawide center-focus column + side wings.
+    CenterFocus,
+}
+
+/// Per-monitor canvas grid specification (`1..=64` cells per axis).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GridSpec {
+    /// Number of equal columns (`1..=64`).
+    #[serde(default = "default_grid_columns")]
+    pub columns: u16,
+    /// Number of equal rows (`1..=64`).
+    #[serde(default = "default_grid_rows")]
+    pub rows: u16,
+    /// Gap between grid cells in points (`0..=64`).
+    #[serde(default = "default_grid_gap_pt")]
+    pub gap: u16,
+}
+
+impl Default for GridSpec {
+    fn default() -> Self {
+        Self {
+            columns: default_grid_columns(),
+            rows: default_grid_rows(),
+            gap: default_grid_gap_pt(),
+        }
+    }
+}
+
+impl GridSpec {
+    /// Clamp columns and rows into `1..=64` and gap into `0..=64`.
+    #[must_use]
+    pub const fn clamped(self) -> Self {
+        let cols = if self.columns < 1 {
+            1
+        } else if self.columns > 64 {
+            64
+        } else {
+            self.columns
+        };
+        let rows = if self.rows < 1 {
+            1
+        } else if self.rows > 64 {
+            64
+        } else {
+            self.rows
+        };
+        let gap = if self.gap > 64 { 64 } else { self.gap };
+        Self {
+            columns: cols,
+            rows,
+            gap,
+        }
+    }
+}
+
+/// Interactive drag/resize tools persisted globally per monitor and optionally per workspace.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "canvas editor toggles (grid, lines, magnet, link, overlap lock, keep inside, zone snap, guides)"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CanvasTools {
+    /// Snap moved/resized edges to grid lines.
+    #[serde(default = "default_true")]
+    pub grid_enabled: bool,
+    /// Grid cell counts and cell gap.
+    #[serde(default)]
+    pub grid: GridSpec,
+    /// Draw grid lines on the canvas background.
+    #[serde(default = "default_true")]
+    pub show_grid_lines: bool,
+    /// Snap moved/resized edges to nearby neighbour edges and display center lines.
+    #[serde(default = "default_true")]
+    pub magnet_enabled: bool,
+    /// Magnet capture distance in points (`2..=24`, default `8`).
+    #[serde(default = "default_magnet_threshold_pt")]
+    pub magnet_threshold_pt: u16,
+    /// Resize adjacent neighbour edges together when dragging a shared boundary.
+    #[serde(default)]
+    pub link_enabled: bool,
+    /// Prevent overlapping sibling tiles on the same display and Desktop.
+    #[serde(default)]
+    pub overlap_lock: bool,
+    /// Keep tiles completely inside the display's usable frame.
+    #[serde(default = "default_true")]
+    pub keep_inside: bool,
+    /// Snap tiles to zone rectangles when zones exist.
+    #[serde(default = "default_true")]
+    pub snap_to_zones: bool,
+    /// Show dynamic alignment guides while dragging.
+    #[serde(default = "default_true")]
+    pub show_guides: bool,
+}
+
+impl Default for CanvasTools {
+    fn default() -> Self {
+        Self {
+            grid_enabled: true,
+            grid: GridSpec::default(),
+            show_grid_lines: true,
+            magnet_enabled: true,
+            magnet_threshold_pt: default_magnet_threshold_pt(),
+            link_enabled: false,
+            overlap_lock: false,
+            keep_inside: true,
+            snap_to_zones: true,
+            show_guides: true,
+        }
+    }
+}
+
+/// Global spacing between placed windows and display edges (`0..=64` pt).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WindowGaps {
+    /// Gap between adjacent windows in points.
+    #[serde(default)]
+    pub inner_pt: u16,
+    /// Inset from display usable-frame edges in points.
+    #[serde(default)]
+    pub outer_pt: u16,
 }
 
 /// Snap-on-drag zone overlay settings.
@@ -308,6 +757,21 @@ pub struct WorkspaceSettings {
     /// Automatic Space-pinning rules for newly opened windows.
     #[serde(default)]
     pub pins: Vec<PinRule>,
+    /// Global editable list of named window-size presets.
+    #[serde(default = "default_window_size_presets")]
+    pub size_presets: Vec<WindowSizePreset>,
+    /// Per-app pinned window setups (`AppRef::identity_key` -> pinned setups).
+    #[serde(default)]
+    pub app_pinned_setups: BTreeMap<String, Vec<TilePinnedSetup>>,
+    /// Fallback Studio canvas tools when a monitor has no per-display entry.
+    #[serde(default)]
+    pub canvas_defaults: CanvasTools,
+    /// Per-monitor default canvas tools (keyed by display UUID).
+    #[serde(default)]
+    pub monitor_tools: BTreeMap<String, CanvasTools>,
+    /// Global inner/outer window placement gaps.
+    #[serde(default)]
+    pub gaps: WindowGaps,
 }
 
 impl Default for WorkspaceSettings {
@@ -324,6 +788,11 @@ impl Default for WorkspaceSettings {
             switcher_page: true,
             auto_profile: AutoProfileConfig::default(),
             pins: Vec::new(),
+            size_presets: default_window_size_presets(),
+            app_pinned_setups: BTreeMap::new(),
+            canvas_defaults: CanvasTools::default(),
+            monitor_tools: BTreeMap::new(),
+            gaps: WindowGaps::default(),
         }
     }
 }
@@ -359,4 +828,100 @@ const fn default_inspector_height_px() -> u16 {
 
 const fn default_inspector_width_px() -> u16 {
     260
+}
+
+const fn default_grid_columns() -> u16 {
+    12
+}
+
+const fn default_grid_rows() -> u16 {
+    6
+}
+
+const fn default_grid_gap_pt() -> u16 {
+    8
+}
+
+const fn default_magnet_threshold_pt() -> u16 {
+    8
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn default_window_size_presets_have_unique_ids_and_valid_milli_bounds() {
+        let presets = default_window_size_presets();
+        assert_eq!(presets.len(), 17);
+        let ids: BTreeSet<Uuid> = presets.iter().map(|p| p.id).collect();
+        assert_eq!(ids.len(), presets.len(), "preset UUIDs must be unique");
+
+        for p in &presets {
+            match p.kind {
+                WindowSizeKind::RelativeRect {
+                    x_milli,
+                    y_milli,
+                    w_milli,
+                    h_milli,
+                } => {
+                    assert!(x_milli <= 1000 && y_milli <= 1000);
+                    assert!(w_milli <= 1000 && h_milli <= 1000);
+                    assert!(x_milli + w_milli <= 1000);
+                    assert!(y_milli + h_milli <= 1000);
+                }
+                WindowSizeKind::Anchored {
+                    w_milli, h_milli, ..
+                } => {
+                    assert!(w_milli <= 1000 && h_milli <= 1000);
+                }
+                WindowSizeKind::Maximize
+                | WindowSizeKind::CenterKeepSize
+                | WindowSizeKind::NativeFullScreen => {}
+            }
+        }
+    }
+
+    #[test]
+    fn workspace_settings_toml_round_trip_with_and_without_new_keys() {
+        // Legacy / minimal TOML without new keys gets populated defaults.
+        let legacy: WorkspaceSettings =
+            toml::from_str("switcher_page = true\n").expect("minimal TOML must parse");
+        assert_eq!(legacy.size_presets, default_window_size_presets());
+        assert_eq!(legacy.canvas_defaults.grid.columns, 12);
+        assert_eq!(legacy.canvas_defaults.grid.rows, 6);
+        assert_eq!(legacy.canvas_defaults.magnet_threshold_pt, 8);
+        assert_eq!(legacy.gaps, WindowGaps::default());
+        assert!(legacy.is_default());
+
+        // Customized round trip preserves new keys.
+        let mut custom = WorkspaceSettings::default();
+        custom.gaps = WindowGaps {
+            inner_pt: 8,
+            outer_pt: 12,
+        };
+        custom.canvas_defaults.link_enabled = true;
+        custom.canvas_defaults.grid = GridSpec {
+            columns: 24,
+            rows: 12,
+            gap: 4,
+        };
+        custom.size_presets.push(WindowSizePreset {
+            id: Uuid::from_u128(0x99),
+            title: "Reading".to_owned(),
+            kind: WindowSizeKind::Anchored {
+                w_milli: 600,
+                h_milli: 900,
+                anchor: Anchor9::Center,
+            },
+            target_display: None,
+            hotkey: None,
+            show_in_menus: true,
+        });
+        let encoded = toml::to_string(&custom).expect("serialize");
+        let decoded: WorkspaceSettings = toml::from_str(&encoded).expect("deserialize");
+        assert_eq!(decoded, custom);
+    }
 }

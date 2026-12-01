@@ -1,11 +1,18 @@
-//! Pure zone layouts, snap-on-drag state machine, window size cycling, and
-//! cross-display window movement geometry.
+//! Pure zone layouts and snap-on-drag state machine.
 
-use openlogi_core::workspaces::{DisplayDirection, WindowSizeDirection};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{DisplayIdentity, Point, Rect};
+
+/// Why a set of zones cannot be merged into one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeError {
+    /// Fewer than two zones are selected.
+    TooFew,
+    /// The selected zones leave a gap, overlap, or do not fill their bounding box.
+    NotRectangle,
+}
 
 /// Normalized rectangle in `[0.0, 1.0]` display-visible-frame coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,36 +124,7 @@ impl ZoneLayout {
         display_uuid: Option<String>,
         gap: f64,
     ) -> Self {
-        let rects: Vec<NormalizedRect> = match preset {
-            LayoutPreset::Halves => vec![
-                NormalizedRect::new(0.0, 0.0, 0.5, 1.0),
-                NormalizedRect::new(0.5, 0.0, 0.5, 1.0),
-            ],
-            LayoutPreset::Thirds => vec![
-                NormalizedRect::new(0.0, 0.0, 1.0 / 3.0, 1.0),
-                NormalizedRect::new(1.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
-                NormalizedRect::new(2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
-            ],
-            LayoutPreset::TwoThirdsLeft => vec![
-                NormalizedRect::new(0.0, 0.0, 2.0 / 3.0, 1.0),
-                NormalizedRect::new(2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
-            ],
-            LayoutPreset::TwoThirdsRight => vec![
-                NormalizedRect::new(0.0, 0.0, 1.0 / 3.0, 1.0),
-                NormalizedRect::new(1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0),
-            ],
-            LayoutPreset::Quarters => vec![
-                NormalizedRect::new(0.0, 0.0, 0.5, 0.5),
-                NormalizedRect::new(0.5, 0.0, 0.5, 0.5),
-                NormalizedRect::new(0.0, 0.5, 0.5, 0.5),
-                NormalizedRect::new(0.5, 0.5, 0.5, 0.5),
-            ],
-            LayoutPreset::FocusCenter => vec![
-                NormalizedRect::new(0.0, 0.0, 0.25, 1.0),
-                NormalizedRect::new(0.25, 0.0, 0.5, 1.0),
-                NormalizedRect::new(0.75, 0.0, 0.25, 1.0),
-            ],
-        };
+        let rects = crate::placement::layout_preset_rects(preset);
         let zones = rects
             .into_iter()
             .enumerate()
@@ -164,6 +142,79 @@ impl ZoneLayout {
             gap,
             zones,
         }
+    }
+
+    /// Generate an even `rows × cols` grid of zones in row-major order.
+    #[must_use]
+    pub fn from_grid(rows: u16, cols: u16, gap: f64) -> Self {
+        let rows = rows.clamp(1, 64);
+        let cols = cols.clamp(1, 64);
+        let row_frac = 1.0 / f64::from(rows);
+        let col_frac = 1.0 / f64::from(cols);
+        let mut zones = Vec::with_capacity(usize::from(rows) * usize::from(cols));
+        for row in 0..rows {
+            for col in 0..cols {
+                let index = u16::try_from(zones.len()).unwrap_or(u16::MAX);
+                let id_bits = 0x4752_4944_0000_0000_0000_0000_0000_0000_u128
+                    | (u128::from(rows) << 32)
+                    | (u128::from(cols) << 16)
+                    | u128::from(index + 1);
+                zones.push(Zone {
+                    id: Uuid::from_u128(id_bits),
+                    index,
+                    rect: NormalizedRect::new(
+                        f64::from(col) * col_frac,
+                        f64::from(row) * row_frac,
+                        col_frac,
+                        row_frac,
+                    ),
+                    label: None,
+                });
+            }
+        }
+        Self {
+            id: Uuid::nil(),
+            name: format!("{rows}x{cols}"),
+            display_uuid: None,
+            gap,
+            zones,
+        }
+    }
+
+    /// Compute the merged bounding rectangle when `ids` tile a rectangle without gaps or overlap.
+    pub fn merge_bounds(&self, ids: &[Uuid]) -> Result<NormalizedRect, MergeError> {
+        const AREA_EPS: f64 = 1e-6;
+        let picked: Vec<&Zone> = self.zones.iter().filter(|z| ids.contains(&z.id)).collect();
+        if picked.len() < 2 {
+            return Err(MergeError::TooFew);
+        }
+        let x0 = picked.iter().map(|z| z.rect.x).fold(f64::INFINITY, f64::min);
+        let y0 = picked.iter().map(|z| z.rect.y).fold(f64::INFINITY, f64::min);
+        let x1 = picked
+            .iter()
+            .map(|z| z.rect.x + z.rect.width)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let y1 = picked
+            .iter()
+            .map(|z| z.rect.y + z.rect.height)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let box_area = (x1 - x0) * (y1 - y0);
+        let total_area: f64 = picked.iter().map(|z| z.rect.width * z.rect.height).sum();
+        if (box_area - total_area).abs() > AREA_EPS {
+            return Err(MergeError::NotRectangle);
+        }
+        for (i, a) in picked.iter().enumerate() {
+            for b in &picked[i + 1..] {
+                let overlap_w =
+                    (a.rect.x + a.rect.width).min(b.rect.x + b.rect.width) - a.rect.x.max(b.rect.x);
+                let overlap_h =
+                    (a.rect.y + a.rect.height).min(b.rect.y + b.rect.height) - a.rect.y.max(b.rect.y);
+                if overlap_w > AREA_EPS && overlap_h > AREA_EPS {
+                    return Err(MergeError::NotRectangle);
+                }
+            }
+        }
+        Ok(NormalizedRect::new(x0, y0, x1 - x0, y1 - y0))
     }
 
     /// Subdivide `zone_id` along `axis` at `ratio` (`0.1..=0.9`), returning `true` if found.
@@ -395,103 +446,6 @@ impl SnapController {
     }
 }
 
-/// Fraction steps cycled by [`next_size_cycle_frame`]: 1/2 → 2/3 → 1/3 → 1/2.
-const SIZE_STEPS: [f64; 3] = [0.5, 2.0 / 3.0, 1.0 / 3.0];
-
-/// Compute the next window frame when cycling size presets along `direction`.
-#[must_use]
-pub fn next_size_cycle_frame(
-    current: Rect,
-    visible: Rect,
-    direction: WindowSizeDirection,
-    tolerance: f64,
-) -> Rect {
-    match direction {
-        WindowSizeDirection::Center => {
-            let w = current.width.min(visible.width);
-            let h = current.height.min(visible.height);
-            Rect::new(
-                visible.x + (visible.width - w) * 0.5,
-                visible.y + (visible.height - h) * 0.5,
-                w,
-                h,
-            )
-        }
-        WindowSizeDirection::Left | WindowSizeDirection::Right => {
-            let next_frac = next_step_fraction(
-                current.width / visible.width.max(1.0),
-                tolerance / visible.width.max(1.0),
-            );
-            let w = visible.width * next_frac;
-            let x = if direction == WindowSizeDirection::Left {
-                visible.x
-            } else {
-                visible.max_x() - w
-            };
-            Rect::new(x, visible.y, w, visible.height)
-        }
-        WindowSizeDirection::Top | WindowSizeDirection::Bottom => {
-            let next_frac = next_step_fraction(
-                current.height / visible.height.max(1.0),
-                tolerance / visible.height.max(1.0),
-            );
-            let h = visible.height * next_frac;
-            let y = if direction == WindowSizeDirection::Top {
-                visible.y
-            } else {
-                visible.max_y() - h
-            };
-            Rect::new(visible.x, y, visible.width, h)
-        }
-    }
-}
-
-fn next_step_fraction(current_frac: f64, rel_tol: f64) -> f64 {
-    for (idx, &step) in SIZE_STEPS.iter().enumerate() {
-        if (current_frac - step).abs() <= rel_tol.max(0.015) {
-            return SIZE_STEPS[(idx + 1) % SIZE_STEPS.len()];
-        }
-    }
-    SIZE_STEPS[0]
-}
-
-/// Select the target display for a directional move and project `frame` proportionally
-/// onto the target display's `visible_frame`.
-#[must_use]
-pub fn move_frame_to_display(
-    frame: Rect,
-    displays: &[DisplayIdentity],
-    direction: DisplayDirection,
-) -> Option<(String, Rect)> {
-    if displays.len() < 2 {
-        return None;
-    }
-    let center = Point::new(frame.mid_x(), frame.mid_y());
-    let src_idx = displays
-        .iter()
-        .position(|d| d.frame.contains_point(center))
-        .unwrap_or(0);
-    let dst_idx = match direction {
-        DisplayDirection::Next => (src_idx + 1) % displays.len(),
-        DisplayDirection::Previous => (src_idx + displays.len() - 1) % displays.len(),
-    };
-    let src = &displays[src_idx];
-    let dst = &displays[dst_idx];
-    let rx = ((frame.x - src.visible_frame.x) / src.visible_frame.width.max(1.0)).clamp(0.0, 1.0);
-    let ry = ((frame.y - src.visible_frame.y) / src.visible_frame.height.max(1.0)).clamp(0.0, 1.0);
-    let rw = (frame.width / src.visible_frame.width.max(1.0)).clamp(0.1, 1.0);
-    let rh = (frame.height / src.visible_frame.height.max(1.0)).clamp(0.1, 1.0);
-    let w = (rw * dst.visible_frame.width).min(dst.visible_frame.width);
-    let h = (rh * dst.visible_frame.height).min(dst.visible_frame.height);
-    let x = (dst.visible_frame.x + rx * dst.visible_frame.width)
-        .min(dst.visible_frame.max_x() - w)
-        .max(dst.visible_frame.x);
-    let y = (dst.visible_frame.y + ry * dst.visible_frame.height)
-        .min(dst.visible_frame.max_y() - h)
-        .max(dst.visible_frame.y);
-    Some((dst.uuid.clone(), Rect::new(x, y, w, h)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,22 +463,6 @@ mod tests {
             is_built_in: true,
             scale: 2.0,
         }
-    }
-
-    #[test]
-    fn size_cycle_steps_half_two_thirds_one_third() {
-        let vis = Rect::new(0.0, 25.0, 1200.0, 800.0);
-        let r1 = next_size_cycle_frame(
-            Rect::new(100.0, 100.0, 400.0, 400.0),
-            vis,
-            WindowSizeDirection::Left,
-            8.0,
-        );
-        assert!((r1.width - 600.0).abs() < 1.0);
-        let r2 = next_size_cycle_frame(r1, vis, WindowSizeDirection::Left, 8.0);
-        assert!((r2.width - 800.0).abs() < 1.0);
-        let r3 = next_size_cycle_frame(r2, vis, WindowSizeDirection::Left, 8.0);
-        assert!((r3.width - 400.0).abs() < 1.0);
     }
 
     #[test]
@@ -548,22 +486,5 @@ mod tests {
             ctrl.mouse_up(g1),
             SnapCommand::SnapWindow { zone_index: 1, .. }
         ));
-    }
-
-    #[test]
-    fn display_move_projects_frame_onto_next_monitor() {
-        let displays = vec![
-            disp("LEFT", 0.0, 1000.0, 800.0),
-            disp("RIGHT", 1000.0, 2000.0, 1000.0),
-        ];
-        let (dst, rect) = move_frame_to_display(
-            Rect::new(0.0, 25.0, 500.0, 775.0),
-            &displays,
-            DisplayDirection::Next,
-        )
-        .expect("should move to second display");
-        assert_eq!(dst, "RIGHT");
-        assert!((rect.x - 1000.0).abs() < 1.0);
-        assert!((rect.width - 1000.0).abs() < 1.0);
     }
 }

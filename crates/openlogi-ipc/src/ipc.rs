@@ -257,6 +257,10 @@ pub use succession::Identity;
 ///      `WorkspaceHotkeyError`) appended last.
 ///      `CanvasView::page_scroll` (`PageScrollSettings`, `PageAnimation`)
 ///      appended last.
+///      Window sizes / canvas defaults / `Action::{RunLaunchShortcut,
+///      ApplyWindowSizePreset, AutoLayoutActiveDisplay, ShowArrangeHud,
+///      ShowWindowMenu}`, `WorkspaceHotkeyTarget::SizePreset`, and
+///      `Agent::workspace_window_apply` appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1651,4 +1655,11 @@ pub trait Agent {
     /// Long-poll the Snap-on-Drag HUD. Answers as soon as it differs from
     /// `since`, or unchanged after [`OBSERVE_HOLD`]. Pass `0` to read at once.
     async fn observe_snap_overlay(since: Generation) -> SnapOverlayObservation;
+
+    /// Apply a [`WindowPlacement`](openlogi_core::workspaces::WindowPlacement)
+    /// to a live window (`Frontmost`, `UnderPointer`, or explicit window id).
+    async fn workspace_window_apply(
+        target: openlogi_workspaces_core::wire::WindowTarget,
+        placement: openlogi_core::workspaces::WindowPlacement,
+    ) -> Result<openlogi_workspaces_core::model::Rect, openlogi_workspaces_core::wire::WorkspaceError>;
 }

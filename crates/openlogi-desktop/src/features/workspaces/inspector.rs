@@ -238,32 +238,56 @@ fn render_selection_tab(
                     .flex_wrap()
                     .child(snap_btn(
                         tr!("workspaces.inspector.snap_left"),
-                        (0.0, 0.0, 0.5, 1.0),
+                        openlogi_core::workspaces::WindowSizeKind::RelativeRect {
+                            x_milli: 0,
+                            y_milli: 0,
+                            w_milli: 500,
+                            h_milli: 1000,
+                        },
                         cx,
                     ))
                     .child(snap_btn(
                         tr!("workspaces.inspector.snap_right"),
-                        (0.5, 0.0, 0.5, 1.0),
+                        openlogi_core::workspaces::WindowSizeKind::RelativeRect {
+                            x_milli: 500,
+                            y_milli: 0,
+                            w_milli: 500,
+                            h_milli: 1000,
+                        },
                         cx,
                     ))
                     .child(snap_btn(
                         tr!("workspaces.inspector.snap_full"),
-                        (0.0, 0.0, 1.0, 1.0),
+                        openlogi_core::workspaces::WindowSizeKind::Maximize,
                         cx,
                     ))
                     .child(snap_btn(
                         tr!("workspaces.inspector.snap_top"),
-                        (0.0, 0.0, 1.0, 0.5),
+                        openlogi_core::workspaces::WindowSizeKind::RelativeRect {
+                            x_milli: 0,
+                            y_milli: 0,
+                            w_milli: 1000,
+                            h_milli: 500,
+                        },
                         cx,
                     ))
                     .child(snap_btn(
                         tr!("workspaces.inspector.snap_bottom"),
-                        (0.0, 0.5, 1.0, 0.5),
+                        openlogi_core::workspaces::WindowSizeKind::RelativeRect {
+                            x_milli: 0,
+                            y_milli: 500,
+                            w_milli: 1000,
+                            h_milli: 500,
+                        },
                         cx,
                     ))
                     .child(snap_btn(
                         tr!("workspaces.inspector.snap_center"),
-                        (0.15, 0.1, 0.7, 0.8),
+                        openlogi_core::workspaces::WindowSizeKind::Anchored {
+                            w_milli: 700,
+                            h_milli: 800,
+                            anchor: openlogi_core::workspaces::Anchor9::Center,
+                        },
                         cx,
                     )),
             )
@@ -452,7 +476,7 @@ fn render_selection_tab(
 
 fn snap_btn(
     label: impl Into<SharedString>,
-    frac: (f64, f64, f64, f64),
+    kind: openlogi_core::workspaces::WindowSizeKind,
     cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
     let label: SharedString = label.into();
@@ -460,7 +484,7 @@ fn snap_btn(
         .outline()
         .xsmall()
         .label(label)
-        .on_click(cx.listener(move |v, _, _, cx| v.snap_selected_window_fraction(frac, cx)))
+        .on_click(cx.listener(move |v, _, _, cx| v.snap_selected_window_kind(kind, cx)))
 }
 
 fn render_options_tab(

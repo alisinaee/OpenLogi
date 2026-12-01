@@ -1,0 +1,27 @@
+# Owner: openlogi_workspaces_core::placement — usable_frame, resolve_display,
+# resolve_size, resolve_preset_kind, preset_to_normalized_rect, next_size_cycle_frame.
+id: workspaces-placement-owner
+language: rust
+severity: error
+message: >
+  Window placement geometry, normalized-rect construction, and milli-fraction math belong once in
+  openlogi_workspaces_core::placement. Call its helpers instead of constructing NormalizedRect or
+  re-deriving size/display math outside openlogi-workspaces-core.
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/openlogi-workspaces-core/**
+  - crates/openlogi-core/src/workspaces.rs
+  - crates/openlogi-overlay/src/workspace_overlay_page.rs
+rule:
+  any:
+    - pattern: NormalizedRect::new($$$)
+    - pattern: fn next_size_cycle_frame($$$) { $$$ }
+    - pattern: $A.x_milli / $B
+    - pattern: $A.y_milli / $B
+    - pattern: $A.w_milli / $B
+    - pattern: $A.h_milli / $B
+    - pattern: f64::from($A.x_milli)
+    - pattern: f64::from($A.y_milli)
+    - pattern: f64::from($A.w_milli)
+    - pattern: f64::from($A.h_milli)

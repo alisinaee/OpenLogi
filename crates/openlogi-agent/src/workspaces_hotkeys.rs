@@ -73,6 +73,30 @@ pub(crate) fn collect_desired_hotkeys(
         desired.insert(target, combo.clone());
     }
 
+    let mut ordered_presets: Vec<_> = settings.size_presets.iter().collect();
+    ordered_presets.sort_by(|a, b| {
+        a.title
+            .to_ascii_lowercase()
+            .cmp(&b.title.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    for preset in ordered_presets {
+        let Some(combo) = &preset.hotkey else {
+            continue;
+        };
+        let target = WorkspaceHotkeyTarget::SizePreset(preset.id);
+        if let Some((_, owner)) = claimed.iter().find(|(c, _)| c == combo) {
+            conflicts.push(HotkeyConflict {
+                target,
+                combo: combo.clone(),
+                conflict_with: *owner,
+            });
+            continue;
+        }
+        claimed.push((combo.clone(), target));
+        desired.insert(target, combo.clone());
+    }
+
     (desired, conflicts)
 }
 
@@ -132,6 +156,22 @@ pub(crate) fn reconcile_all(observable: &Arc<ObservableState>, settings: &Worksp
                             }
                         }
                     });
+                }
+                crate::hotkey_macos::HotkeyTarget::SizePreset(id) => {
+                    let obs = Arc::clone(&obs_fire);
+                    drop(rt_fire.spawn_blocking(move || {
+                        let cfg = Config::load_or_default()
+                            .unwrap_or_default()
+                            .app_settings
+                            .workspaces;
+                        if let Err(err) = obs.workspaces().apply_window_size_preset(
+                            id,
+                            &cfg.size_presets,
+                            cfg.gaps,
+                        ) {
+                            warn!(%id, ?err, "window size preset hotkey failed");
+                        }
+                    }));
                 }
             });
 
@@ -198,6 +238,12 @@ fn dispatch_slot(observable: &Arc<ObservableState>, slot: WorkspaceHotkeySlot) {
             if let Err(err) = ws.snap().move_frontmost_to_display(dir) {
                 warn!(?dir, ?err, "move display shortcut failed");
             }
+        }
+        WorkspaceHotkeySlot::ArrangeHud => {
+            info!("ArrangeHud hotkey fired (HUD arrives in Phase 8)");
+        }
+        WorkspaceHotkeySlot::UndoLiveChange => {
+            info!("UndoLiveChange hotkey fired (live undo stack arrives in Phase 8)");
         }
     }
 }
@@ -341,5 +387,30 @@ mod tests {
             HotkeyTarget::from_workspace_target(prof),
             HotkeyTarget::ClipboardToggle
         ));
+        let preset = WorkspaceHotkeyTarget::SizePreset(Uuid::from_u128(10));
+        assert!(!matches!(
+            HotkeyTarget::from_workspace_target(preset),
+            HotkeyTarget::ClipboardToggle
+        ));
+    }
+
+    #[test]
+    fn size_preset_hotkey_is_collected_and_defers_to_profiles() {
+        let mut settings = WorkspaceSettings::default();
+        let preset_id = settings.size_presets[0].id;
+        let second_id = settings.size_presets[1].id;
+        settings.size_presets[0].hotkey = Some(combo("Ctrl+Alt+R"));
+        settings.size_presets[1].hotkey = Some(combo("Ctrl+Alt+1"));
+        let p1 = profile(1, "Work", Some("Ctrl+Alt+1"));
+
+        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p1]);
+        assert_eq!(
+            desired.get(&WorkspaceHotkeyTarget::SizePreset(preset_id)),
+            Some(&combo("Ctrl+Alt+R"))
+        );
+        assert!(conflicts.iter().any(|c| {
+            c.target == WorkspaceHotkeyTarget::SizePreset(second_id)
+                && c.conflict_with == WorkspaceHotkeyTarget::Profile(Uuid::from_u128(1))
+        }));
     }
 }

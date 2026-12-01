@@ -48,6 +48,24 @@ pub enum WorkspaceHotkeyTarget {
     Slot(WorkspaceHotkeySlot),
     /// Saved workspace profile UUID.
     Profile(Uuid),
+    /// Named window-size preset UUID.
+    SizePreset(Uuid),
+}
+
+/// Which OS window a placement or action targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WindowTarget {
+    /// Frontmost non-OpenLogi application window.
+    Frontmost,
+    /// Window currently under the pointer.
+    UnderPointer,
+    /// Explicit `(pid, window_id)` window.
+    Window {
+        /// Process ID.
+        pid: i32,
+        /// Window ID.
+        window_id: u32,
+    },
 }
 
 /// One global hotkey that failed to register or conflicted.

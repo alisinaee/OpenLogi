@@ -2,6 +2,7 @@
 //! draft sessions, grid snapping, linked resize, auto-layout, validation, and
 //! responsive 3-column width clamping.
 
+use openlogi_core::workspaces::GridSpec;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -224,27 +225,6 @@ impl DraftSession {
             true
         } else {
             false
-        }
-    }
-}
-
-/// Per-monitor grid snapping configuration.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct GridSpec {
-    /// Number of equal columns (`1..=24`).
-    pub columns: u16,
-    /// Number of equal rows (`1..=24`).
-    pub rows: u16,
-    /// Gap between grid cells in points.
-    pub gap: f64,
-}
-
-impl Default for GridSpec {
-    fn default() -> Self {
-        Self {
-            columns: 6,
-            rows: 4,
-            gap: 8.0,
         }
     }
 }

@@ -1466,6 +1466,19 @@ impl Agent for MockAgent {
         self.workspaces.import_legacy(dir)
     }
 
+    async fn workspace_window_apply(
+        self,
+        _: Context,
+        target: openlogi_workspaces_core::wire::WindowTarget,
+        placement: openlogi_core::workspaces::WindowPlacement,
+    ) -> Result<openlogi_workspaces_core::model::Rect, openlogi_workspaces_core::wire::WorkspaceError>
+    {
+        let presets = openlogi_core::workspaces::default_window_size_presets();
+        let gaps = openlogi_core::workspaces::WindowGaps::default();
+        self.workspaces
+            .window_apply(target, placement, &presets, gaps)
+    }
+
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {
         let mut state = self.state.lock().await;
         let settings = state.settings_for_mut(&route)?;

@@ -823,6 +823,8 @@ fn hotkeys_panel(panel: &Entity<WorkspacesSettingsPanel>, cx: &mut App) -> gpui:
         WorkspaceHotkeySlot::SnapZone(4),
         WorkspaceHotkeySlot::WorkspaceNext,
         WorkspaceHotkeySlot::WorkspacePrevious,
+        WorkspaceHotkeySlot::ArrangeHud,
+        WorkspaceHotkeySlot::UndoLiveChange,
     ];
     for &bound in hotkeys.keys() {
         if !slots.contains(&bound) {
@@ -1001,6 +1003,10 @@ fn slot_label(slot: WorkspaceHotkeySlot) -> String {
             DisplayDirection::Next => tr!("settings.workspaces.display_next").to_string(),
             DisplayDirection::Previous => tr!("settings.workspaces.display_previous").to_string(),
         },
+        WorkspaceHotkeySlot::ArrangeHud => tr!("settings.workspaces.slot_arrange_hud").to_string(),
+        WorkspaceHotkeySlot::UndoLiveChange => {
+            tr!("settings.workspaces.slot_undo_live").to_string()
+        }
     }
 }
 

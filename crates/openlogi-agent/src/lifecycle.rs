@@ -437,6 +437,32 @@ impl Armed {
                             let _ = vws.step(delta, now_ms);
                         }));
                     }
+                    ActionRequest::ApplyWindowSizePreset(id) => {
+                        let ws = running.observable.workspaces().clone();
+                        drop(tokio::task::spawn_blocking(move || {
+                            let cfg = openlogi_core::config::Config::load_or_default()
+                                .unwrap_or_default()
+                                .app_settings
+                                .workspaces;
+                            if let Err(err) =
+                                ws.apply_window_size_preset(id, &cfg.size_presets, cfg.gaps)
+                            {
+                                tracing::warn!(%id, ?err, "apply window size preset from button failed");
+                            }
+                        }));
+                    }
+                    ActionRequest::RunLaunchShortcut(id) => {
+                        tracing::info!(%id, "RunLaunchShortcut dispatched (runner arrives in Phase 9)");
+                    }
+                    ActionRequest::AutoLayoutActiveDisplay(preset) => {
+                        tracing::info!(?preset, "AutoLayoutActiveDisplay dispatched (live arrange arrives in Phase 8)");
+                    }
+                    ActionRequest::ShowArrangeHud => {
+                        tracing::info!("ShowArrangeHud dispatched (HUD arrives in Phase 8)");
+                    }
+                    ActionRequest::ShowWindowMenu => {
+                        tracing::info!("ShowWindowMenu dispatched (pointer menu arrives in Phase 8)");
+                    }
                 },
                 Ok(()) = ring.changed() => {
                     running.apply_held_pointer().await;

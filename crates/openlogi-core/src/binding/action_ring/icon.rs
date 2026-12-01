@@ -323,8 +323,12 @@ macro_rules! derive_action_icon {
                     Action::OpenApplication(_) => Self::Applications,
                     Action::RunWorkspaceProfile(_)
                     | Action::SwitchVirtualWorkspace(_)
-                    | Action::MoveWindowToVirtualWorkspace(_) => Self::Layers,
-                    Action::SnapWindowToZone { .. } | Action::CycleWindowSize(_) => Self::Grid,
+                    | Action::MoveWindowToVirtualWorkspace(_)
+                    | Action::RunLaunchShortcut(_) => Self::Layers,
+                    Action::SnapWindowToZone { .. }
+                    | Action::CycleWindowSize(_)
+                    | Action::ApplyWindowSizePreset(_)
+                    | Action::AutoLayoutActiveDisplay(_) => Self::Grid,
                     Action::MoveWindowToDisplay(_) => Self::Monitor,
                 }
             }

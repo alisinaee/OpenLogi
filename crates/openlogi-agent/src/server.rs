@@ -1362,6 +1362,25 @@ impl Agent for AgentServer {
         }
         res
     }
+
+    async fn workspace_window_apply(
+        self,
+        _: Context,
+        target: openlogi_workspaces_core::wire::WindowTarget,
+        placement: openlogi_core::workspaces::WindowPlacement,
+    ) -> Result<openlogi_workspaces_core::model::Rect, openlogi_workspaces_core::wire::WorkspaceError>
+    {
+        let ws = self.observable.workspaces().clone();
+        let cfg = openlogi_core::config::Config::load_or_default()
+            .unwrap_or_default()
+            .app_settings
+            .workspaces;
+        tokio::task::spawn_blocking(move || {
+            ws.window_apply(target, placement, &cfg.size_presets, cfg.gaps)
+        })
+        .await
+        .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
 }
 
 /// Close the click-mode switcher and open the clipboard panel over the app it

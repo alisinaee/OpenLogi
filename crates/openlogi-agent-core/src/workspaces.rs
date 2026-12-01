@@ -9,6 +9,10 @@ use openlogi_core::switcher_layout::{
     Freshness, Reading, ReadingRow, SwitcherDisplayItem, WorkspacePreviewDisplay,
     WorkspacePreviewWindow, WorkspaceRowData, WorkspaceRowItem,
 };
+use openlogi_core::workspaces::{
+    DesktopTarget, DisplayRole, SizeTarget, WindowGaps, WindowPlacement, WindowSizeKind,
+    WindowSizePreset,
+};
 use openlogi_ipc::{Generation, OBSERVE_HOLD, WorkspaceObservation};
 use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::host_platform;
@@ -17,13 +21,14 @@ use openlogi_workspaces::snap::SnapRuntime;
 use openlogi_workspaces::store::WorkspaceStore;
 use openlogi_workspaces::virtual_ws::VirtualWorkspaceController;
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
-use openlogi_workspaces_core::model::{AppRef, DisplaySpaces, SpacePlacement};
+use openlogi_workspaces_core::model::{AppRef, DisplaySpaces, Rect, SpacePlacement};
+use openlogi_workspaces_core::placement::{resolve_display, resolve_preset_kind, resolve_size, usable_frame};
 use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
 use openlogi_workspaces_core::restore::{
     LiveWindow, RestorePlan, RestoreReport, RestoreScope, RunProgress,
 };
 use openlogi_workspaces_core::wire::{
-    CaptureSelector, WorkspaceCompareReport, WorkspaceError, WorkspaceHotkeyError,
+    CaptureSelector, WindowTarget, WorkspaceCompareReport, WorkspaceError, WorkspaceHotkeyError,
     WorkspaceSnapshot,
 };
 use tokio::sync::watch;
@@ -287,16 +292,134 @@ impl WorkspaceRuntime {
             .live_displays()
             .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
         let win = self.frontmost_external_window()?;
-        let target = win
-            .display_uuid
-            .as_deref()
-            .and_then(|u| displays.iter().find(|d| d.uuid.eq_ignore_ascii_case(u)))
-            .or_else(|| displays.iter().find(|d| d.is_main))
-            .or_else(|| displays.first())
-            .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
-        let _ = platform.place_window(win.pid, win.window_id, target.visible_frame, true);
+        let pick = resolve_display(
+            &DisplayRole::Current,
+            &displays,
+            None,
+            win.display_uuid.as_deref(),
+        )
+        .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
+        let usable = usable_frame(&pick.display, None);
+        let rect = resolve_preset_kind(
+            &WindowSizeKind::Maximize,
+            usable,
+            WindowGaps::default(),
+            win.frame,
+            None,
+        );
+        let _ = platform.place_window(win.pid, win.window_id, rect, true);
         let _ = platform.raise_window(win.pid, win.window_id);
         Ok(())
+    }
+
+    /// Apply a [`WindowPlacement`] to `target` using `presets` and global `gaps`.
+    pub fn window_apply(
+        &self,
+        target: WindowTarget,
+        placement: WindowPlacement,
+        presets: &[WindowSizePreset],
+        gaps: WindowGaps,
+    ) -> Result<Rect, WorkspaceError> {
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let (pid, window_id, current_frame, current_display) = match target {
+            WindowTarget::Frontmost | WindowTarget::UnderPointer => {
+                let win = self.frontmost_external_window()?;
+                (win.pid, win.window_id, win.frame, win.display_uuid)
+            }
+            WindowTarget::Window { pid, window_id } => {
+                let found = self
+                    .windows_list()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|w| w.pid == pid && w.window_id == window_id);
+                if let Some(w) = found {
+                    (w.pid, w.window_id, w.frame, w.display_uuid)
+                } else {
+                    (pid, window_id, Rect::default(), None)
+                }
+            }
+        };
+        let pick = resolve_display(
+            &placement.display,
+            &displays,
+            None,
+            current_display.as_deref(),
+        )
+        .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
+        let usable = usable_frame(&pick.display, None);
+
+        if let DesktopTarget::Number(num) = placement.desktop
+            && num >= 1
+            && let Ok(spaces) = platform.display_spaces()
+            && let Some(ds) = spaces.iter().find(|s| {
+                s.display_identifier.eq_ignore_ascii_case(&pick.display.uuid)
+                    || (pick.display.is_main && s.display_identifier.eq_ignore_ascii_case("Main"))
+            })
+            && let Some(space) = ds
+                .spaces
+                .iter()
+                .filter(|sp| sp.kind == openlogi_workspaces_core::model::SpaceKind::Desktop)
+                .nth(usize::try_from(num).unwrap_or(1).saturating_sub(1))
+        {
+            let _ = platform.move_window_to_space(window_id, space.id);
+        }
+
+        let is_native_full_screen = matches!(
+            placement.size,
+            SizeTarget::Preset(id)
+                if presets
+                    .iter()
+                    .find(|p| p.id == id)
+                    .is_some_and(|p| p.kind == WindowSizeKind::NativeFullScreen)
+        );
+        if is_native_full_screen {
+            let _ = platform.place_window(pid, window_id, usable, true);
+            let _ = platform.set_full_screen(pid, window_id, true);
+            return Ok(usable);
+        }
+
+        let rect = resolve_size(
+            &placement.size,
+            presets,
+            &[],
+            usable,
+            gaps,
+            current_frame,
+            None,
+        );
+        let _ = platform.place_window(pid, window_id, rect, true);
+        let _ = platform.raise_window(pid, window_id);
+        Ok(rect)
+    }
+
+    /// Resolve `preset_id` from `presets` and apply it to the frontmost window.
+    pub fn apply_window_size_preset(
+        &self,
+        preset_id: Uuid,
+        presets: &[WindowSizePreset],
+        gaps: WindowGaps,
+    ) -> Result<Rect, WorkspaceError> {
+        let display = presets
+            .iter()
+            .find(|p| p.id == preset_id)
+            .and_then(|p| p.target_display.as_ref())
+            .map_or(DisplayRole::Current, |uuid| DisplayRole::Specific {
+                uuid: uuid.clone(),
+                name: String::new(),
+            });
+        self.window_apply(
+            WindowTarget::Frontmost,
+            WindowPlacement {
+                display,
+                desktop: DesktopTarget::Current,
+                size: SizeTarget::Preset(preset_id),
+            },
+            presets,
+            gaps,
+        )
     }
 
     /// Toggle native macOS full-screen mode on the frontmost external window.

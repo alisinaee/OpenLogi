@@ -65,6 +65,8 @@ pub(crate) enum HotkeyTarget {
     Workspace(WorkspaceHotkeySlot),
     /// Run a saved workspace profile by UUID.
     WorkspaceProfile(Uuid),
+    /// Apply a saved window-size preset by UUID.
+    SizePreset(Uuid),
 }
 
 impl HotkeyTarget {
@@ -77,6 +79,9 @@ impl HotkeyTarget {
             }
             openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Profile(id) => {
                 Self::WorkspaceProfile(id)
+            }
+            openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::SizePreset(id) => {
+                Self::SizePreset(id)
             }
         }
     }
@@ -92,11 +97,17 @@ impl HotkeyTarget {
             Self::WorkspaceProfile(id) => {
                 Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Profile(id))
             }
+            Self::SizePreset(id) => {
+                Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::SizePreset(id))
+            }
         }
     }
 
     const fn is_workspace(self) -> bool {
-        matches!(self, Self::Workspace(_) | Self::WorkspaceProfile(_))
+        matches!(
+            self,
+            Self::Workspace(_) | Self::WorkspaceProfile(_) | Self::SizePreset(_)
+        )
     }
 }
 

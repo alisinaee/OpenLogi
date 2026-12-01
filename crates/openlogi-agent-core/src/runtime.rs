@@ -99,6 +99,16 @@ pub enum ActionRequest {
     SwitchVirtualWorkspace(u32),
     /// Step forward or backward through virtual workspaces (`+1` or `-1`).
     StepVirtualWorkspace(i32),
+    /// Run a saved Launch Shortcut ([`Action::RunLaunchShortcut`]).
+    RunLaunchShortcut(uuid::Uuid),
+    /// Apply a saved window-size preset ([`Action::ApplyWindowSizePreset`]).
+    ApplyWindowSizePreset(uuid::Uuid),
+    /// Auto-layout windows on the active display ([`Action::AutoLayoutActiveDisplay`]).
+    AutoLayoutActiveDisplay(openlogi_core::workspaces::AutoLayoutPreset),
+    /// Open or toggle the Arrange HUD ([`Action::ShowArrangeHud`]).
+    ShowArrangeHud,
+    /// Open the Live window menu at the pointer ([`Action::ShowWindowMenu`]).
+    ShowWindowMenu,
 }
 
 /// Application identity captured with a physical press and retained through
@@ -220,6 +230,13 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
         Action::SwitchVirtualWorkspace(idx) => Some(ActionRequest::SwitchVirtualWorkspace(*idx)),
         Action::NextVirtualWorkspace => Some(ActionRequest::StepVirtualWorkspace(1)),
         Action::PrevVirtualWorkspace => Some(ActionRequest::StepVirtualWorkspace(-1)),
+        Action::RunLaunchShortcut(id) => Some(ActionRequest::RunLaunchShortcut(*id)),
+        Action::ApplyWindowSizePreset(id) => Some(ActionRequest::ApplyWindowSizePreset(*id)),
+        Action::AutoLayoutActiveDisplay(preset) => {
+            Some(ActionRequest::AutoLayoutActiveDisplay(*preset))
+        }
+        Action::ShowArrangeHud => Some(ActionRequest::ShowArrangeHud),
+        Action::ShowWindowMenu => Some(ActionRequest::ShowWindowMenu),
         _ => None,
     }
 }
