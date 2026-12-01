@@ -232,6 +232,106 @@ pub struct MonthGrid {
     pub holidays: Vec<u8>,
 }
 
+/// Smallest day text a calendar draws; below it the month is too small to read.
+const MIN_TEXT: f32 = 7.0;
+/// Largest day text a calendar draws.
+const MAX_TEXT: f32 = 15.0;
+/// A day cell's width and height, in multiples of its text size.
+const CELL_PER_TEXT: f32 = 1.75;
+/// The month header's size, in multiples of the day text.
+const HEAD_PER_TEXT: f32 = 1.35;
+/// Smallest header size a calendar draws.
+const HEAD_MIN: f32 = 10.0;
+/// Largest header size a calendar draws.
+const HEAD_MAX: f32 = 20.0;
+/// A text line's height, in multiples of its font size.
+const LINE_PER_TEXT: f32 = 1.3;
+/// Bisection steps over the text range; ample for f32 precision.
+const FIT_STEPS: u32 = 40;
+
+/// How a month calendar fits a body box, in logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonthFit {
+    /// Side of one day cell.
+    pub cell: f32,
+    /// Size of the day numerals.
+    pub text: f32,
+    /// Size of the month header.
+    pub head: f32,
+    /// Whether the weekday letters row is drawn.
+    pub weekdays: bool,
+    /// Whether the holiday footer is drawn.
+    pub footer: bool,
+    /// Whether the box is too small for the grid; only the header is drawn.
+    pub compact: bool,
+}
+
+/// The header size for a day text size, clamped to the drawable range.
+fn head_for(text: f32) -> f32 {
+    (text * HEAD_PER_TEXT).clamp(HEAD_MIN, HEAD_MAX)
+}
+
+impl MonthGrid {
+    /// Weeks the month spans (5 or 6, 4 possible for a 28-day month on Saturday).
+    #[must_use]
+    pub fn weeks(&self) -> u8 {
+        (self.first_weekday % 7)
+            .saturating_add(self.days)
+            .saturating_add(6)
+            / 7
+    }
+
+    /// Fits this month into a body box `w`×`h` (logical px), dropping parts until
+    /// the day text stays readable.
+    #[must_use]
+    pub fn fit(&self, w: f32, h: f32, has_footer: bool) -> MonthFit {
+        let weeks = f32::from(self.weeks());
+        for (weekdays, footer) in [(true, has_footer), (true, false), (false, false)] {
+            let rows = weeks + f32::from(u8::from(weekdays));
+            let foot = if footer { LINE_PER_TEXT } else { 0.0 };
+            // Whether a grid with day text `text` fits the box. Both sides grow with
+            // `text`, so the set of fitting sizes is an interval from its minimum up.
+            let holds = |text: f32| {
+                let cell = text * CELL_PER_TEXT;
+                cell * 7.0 <= w && head_for(text) * LINE_PER_TEXT + rows * cell + foot * text <= h
+            };
+            if !holds(MIN_TEXT) {
+                continue;
+            }
+            let text = if holds(MAX_TEXT) {
+                MAX_TEXT
+            } else {
+                let (mut lo, mut hi) = (MIN_TEXT, MAX_TEXT);
+                for _ in 0..FIT_STEPS {
+                    let mid = f32::midpoint(lo, hi);
+                    if holds(mid) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                lo
+            };
+            return MonthFit {
+                cell: text * CELL_PER_TEXT,
+                text,
+                head: head_for(text),
+                weekdays,
+                footer,
+                compact: false,
+            };
+        }
+        MonthFit {
+            cell: 0.0,
+            text: 0.0,
+            head: (h / LINE_PER_TEXT).clamp(0.0, HEAD_MAX),
+            weekdays: false,
+            footer: false,
+            compact: true,
+        }
+    }
+}
+
 /// How good a reading is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -328,5 +428,61 @@ mod tests {
         assert!(Widget::Clipboard.is_clickable());
         assert_eq!(Widget::Clipboard.default_span(), (1, 1));
         assert_eq!(Widget::Clipboard.interval(), Duration::from_secs(2));
+    }
+
+    fn month(first_weekday: u8, days: u8) -> MonthGrid {
+        MonthGrid {
+            first_weekday,
+            days,
+            today: 1,
+            holidays: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_month_spans_the_weeks_it_touches() {
+        assert_eq!(month(0, 28).weeks(), 4);
+        assert_eq!(month(6, 31).weeks(), 6);
+        assert_eq!(month(0, 30).weeks(), 5);
+    }
+
+    #[test]
+    fn every_fit_keeps_its_rows_inside_the_box() {
+        for w in (80u16..=400).step_by(10) {
+            for h in (80u16..=400).step_by(10) {
+                let (w, h) = (f32::from(w), f32::from(h));
+                for (first, days) in [(6u8, 31u8), (0, 30)] {
+                    let grid = month(first, days);
+                    for has_footer in [true, false] {
+                        let fit = grid.fit(w, h, has_footer);
+                        if fit.compact {
+                            continue;
+                        }
+                        let rows = f32::from(grid.weeks()) + f32::from(u8::from(fit.weekdays));
+                        let footer = if fit.footer { fit.text * 1.3 } else { 0.0 };
+                        assert!(!fit.footer || has_footer, "{w}x{h}: {fit:?}");
+                        assert!(fit.cell * 7.0 <= w + 0.01, "{w}x{h}: {fit:?}");
+                        assert!(
+                            fit.head * 1.3 + rows * fit.cell + footer <= h + 0.01,
+                            "{w}x{h}: {fit:?}"
+                        );
+                        assert!((7.0..=15.0).contains(&fit.text), "{w}x{h}: {fit:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tiny_box_is_compact() {
+        assert!(month(0, 30).fit(60.0, 60.0, true).compact);
+    }
+
+    #[test]
+    fn a_big_box_keeps_weekdays_and_footer() {
+        let fit = month(6, 31).fit(300.0, 300.0, true);
+        assert!(!fit.compact);
+        assert!(fit.weekdays);
+        assert!(fit.footer);
     }
 }

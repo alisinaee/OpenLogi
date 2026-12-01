@@ -18,6 +18,9 @@ use openlogi_workspaces_core::model::{
     AppRef, CatalogWindow, DisplayIdentity, DisplaySpaces, Rect, SpaceKind,
 };
 use openlogi_workspaces_core::restore::LiveWindow;
+use openlogi_workspaces_core::stage_manager::{
+    StageGeometry, StripEdge, annotate_live_windows, is_strip_thumbnail_shape,
+};
 use openlogi_workspaces_core::wire::SkyLightHealth;
 
 use crate::platform::{PlatformError, StepActionOutcome, WorkspacePlatform};
@@ -37,6 +40,10 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
 
     fn live_stage_manager(&self) -> Option<bool> {
         stage_manager::is_enabled()
+    }
+
+    fn stage_geometry(&self, displays: &[DisplayIdentity]) -> Vec<StageGeometry> {
+        stage_manager::stage_geometry_for_displays(displays)
     }
 
     fn live_displays(&self) -> Result<Vec<DisplayIdentity>, PlatformError> {
@@ -64,6 +71,11 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
             );
         }
         let displays = displays::live_displays().unwrap_or_default();
+        let stage_geoms = stage_manager::stage_geometry_for_displays(&displays);
+        let sm_on = stage_geoms.iter().any(|s| s.enabled);
+        let strip_edge = stage_geoms
+            .first()
+            .map_or(StripEdge::Left, |s| s.strip_edge);
         // AX cannot read `AXFullScreen` for a window parked on a full-screen Space
         // that is not showing, so the Space's own kind is the second witness.
         let full_screen_spaces = skylight::read_display_spaces()
@@ -88,6 +100,7 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
             if is_excluded_system_app(&app_ref) {
                 continue;
             }
+            let is_app_hidden = app_launcher::is_app_hidden(pid);
             let ax_wins = ax::scan_app_windows(pid);
             let ax_by_wid: HashMap<u32, ax::AxWindowInfo> = ax_wins
                 .into_iter()
@@ -98,6 +111,13 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
             for cw in cat_wins {
                 let ax_info = ax_by_wid.get(&cw.window_id);
                 let is_minimized = ax_info.is_some_and(|i| i.is_minimized);
+                // Under Stage Manager, Q4 showed offscreen strip thumbnails keep the real window ID
+                // with shrunk catalog bounds (59..83 x 72..100 pt) while AX recovers the real frame.
+                let is_strip_thumb = sm_on
+                    && !cw.on_screen
+                    && displays
+                        .iter()
+                        .any(|d| is_strip_thumbnail_shape(cw.frame, d, strip_edge));
                 let frame = ax_info.and_then(|i| i.frame).unwrap_or(cw.frame);
                 let space_ids = spaces_by_wid
                     .as_ref()
@@ -105,9 +125,9 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                     .cloned()
                     .unwrap_or_default();
 
-                // Drop tiny helper/overlay windows (< 100pt on either axis) and off-Space
-                // phantom windows that are not minimized.
-                if frame.width.min(frame.height) < 100.0 {
+                // Drop tiny helper/overlay windows (< 100pt on either axis) unless recognized as
+                // a Stage Manager strip thumbnail, and drop off-Space phantoms that aren't minimized.
+                if frame.width.min(frame.height) < 100.0 && !is_strip_thumb {
                     continue;
                 }
                 // Only filter phantoms when the Space lookup actually answered.
@@ -138,10 +158,17 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
                     display_uuid,
                     is_minimized,
                     is_full_screen,
+                    is_on_screen: cw.on_screen,
+                    is_app_hidden,
+                    is_strip_thumbnail: is_strip_thumb,
+                    is_in_stage_strip: false,
+                    stage: None,
+                    server_bounds: Some(cw.frame),
                 });
                 idx_in_app += 1;
             }
         }
+        annotate_live_windows(&mut out, &displays, &stage_geoms);
         Ok(out)
     }
 
@@ -185,6 +212,16 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
 
     fn add_desktops(&self, display_identifier: &str, count: u8) -> StepActionOutcome {
         mission_control::add_desktops(display_identifier, count)
+    }
+
+    fn activate_and_place_window(
+        &self,
+        pid: i32,
+        window_id: u32,
+        target_frame: Rect,
+        unminimize: bool,
+    ) -> StepActionOutcome {
+        ax::activate_and_place_window(pid, window_id, target_frame, unminimize)
     }
 }
 

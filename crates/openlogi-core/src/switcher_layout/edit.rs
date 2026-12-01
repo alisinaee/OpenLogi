@@ -4,9 +4,9 @@
 use super::{
     CellSize, ClipboardSectionMode, Fill, FullScale, LayoutError, MAX_CLIPBOARD_ROWS,
     MAX_CUSTOM_HEIGHT, MAX_CUSTOM_WIDTH, MAX_NAME_CHARS, MAX_ROW_HEIGHT, MAX_WINDOW_SCALE,
-    MIN_CUSTOM_HEIGHT, MIN_CUSTOM_WIDTH, MIN_WINDOW_SCALE, Membership,
-    PageScrollSettings, Presentation, Row, RowAlign, RowKind, StartOn, SwitcherLayout, Tile,
-    TileContent, TileTint, Visibility, WindowsMode, tiles_overlap,
+    MIN_CUSTOM_HEIGHT, MIN_CUSTOM_WIDTH, MIN_WINDOW_SCALE, Membership, PageScrollSettings,
+    Presentation, Row, RowAlign, RowKind, StartOn, SwitcherLayout, Tile, TileContent, TileTint,
+    Visibility, WindowsMode, tiles_overlap,
 };
 
 impl SwitcherLayout {
@@ -151,7 +151,10 @@ impl SwitcherLayout {
     /// # Errors
     ///
     /// Never fails today; returns `Result` so every edit reads the same.
-    pub fn set_page_scroll(&mut self, mut page_scroll: PageScrollSettings) -> Result<(), LayoutError> {
+    pub fn set_page_scroll(
+        &mut self,
+        mut page_scroll: PageScrollSettings,
+    ) -> Result<(), LayoutError> {
         page_scroll.threshold_px = page_scroll.clamped_threshold_px();
         self.transact(|layout| {
             layout.page_scroll = page_scroll;

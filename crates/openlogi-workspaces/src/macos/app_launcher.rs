@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
 
-use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+};
 use objc2_foundation::NSString;
 use openlogi_workspaces_core::model::AppRef;
 
@@ -24,6 +26,26 @@ const POLL_STEP: Duration = Duration::from_millis(100);
 pub fn is_regular_app(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .is_some_and(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
+}
+
+/// Returns `true` when the owning application (`pid`) is currently hidden (`Cmd+H`).
+#[must_use]
+pub fn is_app_hidden(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|app| app.isHidden())
+}
+
+/// Bring the running application owning `pid` to the foreground (promotes Stage Manager stages).
+#[must_use]
+pub fn activate_pid(pid: i32) -> bool {
+    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+        return false;
+    };
+    #[expect(
+        deprecated,
+        reason = "NSApplicationActivationOptions::ActivateIgnoringOtherApps matches openlogi-inject activation"
+    )]
+    app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps)
 }
 
 /// Resolve an [`AppRef`] for a running process `pid`.

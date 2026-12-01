@@ -10,7 +10,8 @@ use uuid::Uuid;
 use crate::display_map::{DisplayMapping, match_displays, remap_frame};
 use crate::model::{AppRef, DisplayIdentity, DisplaySpaces, Rect, Size, SpaceKind, SpacePlacement};
 use crate::profile::{
-    OtherAppsPolicy, TitleMatch, WindowResizeLimits, WindowSnapshot, WorkspaceProfile,
+    OtherAppsPolicy, SavedStage, StageManagerMode, TitleMatch, WindowResizeLimits,
+    WindowSnapshot, WorkspaceProfile,
 };
 
 /// A currently open window observed on the desktop.
@@ -28,7 +29,7 @@ pub struct LiveWindow {
     pub document_path: Option<String>,
     /// 0-based order among this app's live windows.
     pub index_in_app: u32,
-    /// Current global top-left window frame.
+    /// Current global top-left window frame (or recovered real frame under Stage Manager).
     pub frame: Rect,
     /// Space IDs this window belongs to.
     pub space_ids: Vec<u64>,
@@ -38,6 +39,24 @@ pub struct LiveWindow {
     pub is_minimized: bool,
     /// Whether the window is in native full-screen mode.
     pub is_full_screen: bool,
+    /// Whether the window server reports the window on-screen (`kCGWindowIsOnscreen`).
+    #[serde(default)]
+    pub is_on_screen: bool,
+    /// Whether the owning app is hidden (`NSRunningApplication::isHidden`).
+    #[serde(default)]
+    pub is_app_hidden: bool,
+    /// Whether raw window-server bounds match a Stage Manager strip thumbnail.
+    #[serde(default)]
+    pub is_strip_thumbnail: bool,
+    /// Whether Stage Manager classification places this window in the strip.
+    #[serde(default)]
+    pub is_in_stage_strip: bool,
+    /// Classified Stage Manager stage membership, when Stage Manager is enabled.
+    #[serde(default)]
+    pub stage: Option<SavedStage>,
+    /// Raw `kCGWindowBounds` before AX pre-strip recovery.
+    #[serde(default)]
+    pub server_bounds: Option<Rect>,
 }
 
 /// Subset of a profile targeted by a dry-run plan or live restore.
@@ -322,6 +341,23 @@ pub enum RestoreStep {
         /// Owning PID.
         pid: i32,
     },
+    /// Activate a Stage Manager strip window's app and place it on its captured stage.
+    ActivateStageWindow {
+        /// Saved snapshot ID.
+        snapshot_id: Uuid,
+        /// Live window ID.
+        window_id: u32,
+        /// Owning PID.
+        pid: i32,
+        /// Owning application.
+        app: AppRef,
+        /// Target global top-left frame.
+        target_frame: Rect,
+        /// Whether to unminimize first.
+        unminimize: bool,
+        /// Strip group number (`1..`).
+        stage_group: u32,
+    },
 }
 
 /// Complete dry-run plan produced by [`build_restore_plan`].
@@ -401,6 +437,7 @@ pub fn build_restore_plan(
         live_displays,
         live_spaces,
         live_windows,
+        live_stage_manager,
     );
 
     plan
@@ -452,7 +489,11 @@ fn plan_app_lifecycle(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "planner helper binds profile, match output, and live display/space/window slices"
+    reason = "planner helper binds profile, match output, live slices, and Stage Manager mode"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "orders Desktop moves, Stage Manager strip groups before active stage, and active z-order raises"
 )]
 fn plan_window_placements(
     plan: &mut RestorePlan,
@@ -463,6 +504,7 @@ fn plan_window_placements(
     live_displays: &[DisplayIdentity],
     live_spaces: &[DisplaySpaces],
     live_windows: &[LiveWindow],
+    live_stage_manager: Option<bool>,
 ) {
     let snap_by_id: BTreeMap<Uuid, &WindowSnapshot> =
         scoped_snapshots.iter().map(|w| (w.id, *w)).collect();
@@ -476,30 +518,9 @@ fn plan_window_placements(
     let live_disp_by_id: BTreeMap<&str, &DisplayIdentity> =
         live_displays.iter().map(|d| (d.uuid.as_str(), d)).collect();
 
-    if profile.options.restore_spaces {
-        for pair in matched {
-            let (Some(snap), Some(live_w)) = (
-                snap_by_id.get(&pair.snapshot_id),
-                live_by_id.get(&pair.live_window_id),
-            ) else {
-                continue;
-            };
-            if let SpacePlacement::Desktop { number } = snap.placement
-                && let Some(live_disp_uuid) = display_map.saved_to_live.get(&snap.display_uuid)
-                && let Some(target_space_id) =
-                    find_desktop_space_id(live_spaces, live_disp_uuid, number)
-                && live_w.space_ids != vec![target_space_id]
-            {
-                plan.steps.push(RestoreStep::MoveWindowToSpace {
-                    snapshot_id: snap.id,
-                    window_id: live_w.window_id,
-                    pid: live_w.pid,
-                    target_space_id,
-                });
-            }
-        }
-    }
-
+    let sm_on = live_stage_manager == Some(true);
+    let mut strip_pairs: Vec<(&MatchedWindowPair, &WindowSnapshot, &LiveWindow)> = Vec::new();
+    let mut active_pairs: Vec<(&MatchedWindowPair, &WindowSnapshot, &LiveWindow)> = Vec::new();
     for pair in matched {
         let (Some(snap), Some(live_w)) = (
             snap_by_id.get(&pair.snapshot_id),
@@ -507,14 +528,78 @@ fn plan_window_placements(
         ) else {
             continue;
         };
+        if sm_on && snap.stage.is_some_and(|s| !s.is_active) {
+            strip_pairs.push((pair, snap, live_w));
+        } else {
+            active_pairs.push((pair, snap, live_w));
+        }
+    }
+
+    if sm_on
+        && profile.options.stage_manager == StageManagerMode::ActiveStageOnly
+        && !strip_pairs.is_empty()
+    {
+        plan.warnings.push(format!(
+            "Stage Manager mode is ActiveStageOnly: skipped {} strip-stage window(s).",
+            strip_pairs.len()
+        ));
+    }
+
+    let emit_space_move = |plan: &mut RestorePlan, snap: &WindowSnapshot, live_w: &LiveWindow| {
+        if profile.options.restore_spaces
+            && let SpacePlacement::Desktop { number } = snap.placement
+            && let Some(live_disp_uuid) = display_map.saved_to_live.get(&snap.display_uuid)
+            && let Some(target_space_id) =
+                find_desktop_space_id(live_spaces, live_disp_uuid, number)
+            && live_w.space_ids != vec![target_space_id]
+        {
+            plan.steps.push(RestoreStep::MoveWindowToSpace {
+                snapshot_id: snap.id,
+                window_id: live_w.window_id,
+                pid: live_w.pid,
+                target_space_id,
+            });
+        }
+    };
+
+    let compute_target_frame = |snap: &WindowSnapshot| -> Option<Rect> {
         let target_disp = display_map
             .saved_to_live
             .get(&snap.display_uuid)
             .and_then(|u| live_disp_by_id.get(u.as_str()).copied())
-            .or_else(|| live_displays.first());
-        if let Some(target_disp) = target_disp {
-            let saved_disp = saved_disp_by_id.get(snap.display_uuid.as_str()).copied();
-            let target_frame = remap_frame(snap, saved_disp, target_disp);
+            .or_else(|| live_displays.first())?;
+        let saved_disp = saved_disp_by_id.get(snap.display_uuid.as_str()).copied();
+        Some(remap_frame(snap, saved_disp, target_disp))
+    };
+
+    // When Stage Manager is active with AllStages, activate and place strip groups first
+    // so the active stage restored afterward stays in the foreground.
+    if sm_on && profile.options.stage_manager == StageManagerMode::AllStages {
+        strip_pairs.sort_by_key(|(_, snap, _)| {
+            (snap.stage.map_or(u32::MAX, |s| s.group), snap.z_index)
+        });
+        for (_, snap, live_w) in &strip_pairs {
+            emit_space_move(plan, snap, live_w);
+            if let Some(target_frame) = compute_target_frame(snap) {
+                plan.steps.push(RestoreStep::ActivateStageWindow {
+                    snapshot_id: snap.id,
+                    window_id: live_w.window_id,
+                    pid: live_w.pid,
+                    app: snap.app.clone(),
+                    target_frame,
+                    unminimize: live_w.is_minimized && !snap.is_minimized,
+                    stage_group: snap.stage.map_or(1, |s| s.group.max(1)),
+                });
+            }
+        }
+    }
+
+    for (_, snap, live_w) in &active_pairs {
+        emit_space_move(plan, snap, live_w);
+    }
+
+    for (_, snap, live_w) in &active_pairs {
+        if let Some(target_frame) = compute_target_frame(snap) {
             plan.steps.push(RestoreStep::PlaceWindow {
                 snapshot_id: snap.id,
                 window_id: live_w.window_id,
@@ -533,14 +618,10 @@ fn plan_window_placements(
         }
     }
 
-    // Raise windows back-to-front so z_index 0 ends up on top.
-    let mut raise_order: Vec<(u32, u32, i32)> = matched
+    // Raise active-stage windows back-to-front so z_index 0 ends up on top (never raise strip windows).
+    let mut raise_order: Vec<(u32, u32, i32)> = active_pairs
         .iter()
-        .filter_map(|p| {
-            let snap = snap_by_id.get(&p.snapshot_id)?;
-            let live_w = live_by_id.get(&p.live_window_id)?;
-            Some((snap.z_index, live_w.window_id, live_w.pid))
-        })
+        .map(|(_, snap, live_w)| (snap.z_index, live_w.window_id, live_w.pid))
         .collect();
     raise_order.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, window_id, pid) in raise_order {
@@ -856,6 +937,12 @@ mod tests {
                 display_uuid: Some("D1".into()),
                 is_minimized: false,
                 is_full_screen: false,
+                is_on_screen: true,
+                is_app_hidden: false,
+                is_strip_thumbnail: false,
+                is_in_stage_strip: false,
+                stage: None,
+                server_bounds: None,
             },
             LiveWindow {
                 window_id: 20,
@@ -869,6 +956,12 @@ mod tests {
                 display_uuid: Some("D1".into()),
                 is_minimized: false,
                 is_full_screen: false,
+                is_on_screen: true,
+                is_app_hidden: false,
+                is_strip_thumbnail: false,
+                is_in_stage_strip: false,
+                stage: None,
+                server_bounds: None,
             },
         ];
         let res = match_windows(&[s1.clone(), s2.clone()], &live);
@@ -930,5 +1023,119 @@ mod tests {
         );
         assert!(note.is_some());
         assert_eq!(limits.min_size, Some(Size::new(500.0, 0.0)));
+    }
+
+    #[test]
+    fn stage_manager_plan_orders_strip_groups_first_and_never_raises_strip_windows() {
+        use crate::profile::{SavedStage, StageManagerMode};
+        let mut profile = WorkspaceProfile::new(Uuid::from_u128(10), "Stage", "D1", 0);
+        profile.stage_manager_on = Some(true);
+        profile.displays.push(DisplayIdentity {
+            uuid: "D1".into(),
+            name: "Main".into(),
+            vendor_id: 1,
+            model_id: 1,
+            serial: 0,
+            frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
+            visible_frame: Rect::new(0.0, 25.0, 1440.0, 875.0),
+            is_main: true,
+            is_built_in: true,
+            scale: 2.0,
+        });
+        let mut active_snap = snap(1, "com.apple.Safari", "Active", 1);
+        active_snap.stage = Some(SavedStage {
+            group: 0,
+            is_active: true,
+            is_heuristic: false,
+        });
+        let mut strip_snap = snap(2, "com.apple.Notes", "Strip", 1);
+        strip_snap.stage = Some(SavedStage {
+            group: 1,
+            is_active: false,
+            is_heuristic: true,
+        });
+        profile.windows.push(active_snap);
+        profile.windows.push(strip_snap);
+
+        let live = vec![
+            LiveWindow {
+                window_id: 10,
+                pid: 10,
+                app: AppRef::new(Some("com.apple.Safari"), "Safari"),
+                title: Some("Active".into()),
+                document_path: None,
+                index_in_app: 0,
+                frame: Rect::new(150.0, 50.0, 800.0, 600.0),
+                space_ids: vec![1],
+                display_uuid: Some("D1".into()),
+                is_minimized: false,
+                is_full_screen: false,
+                is_on_screen: true,
+                is_app_hidden: false,
+                is_strip_thumbnail: false,
+                is_in_stage_strip: false,
+                stage: Some(SavedStage {
+                    group: 0,
+                    is_active: true,
+                    is_heuristic: false,
+                }),
+                server_bounds: None,
+            },
+            LiveWindow {
+                window_id: 20,
+                pid: 20,
+                app: AppRef::new(Some("com.apple.Notes"), "Notes"),
+                title: Some("Strip".into()),
+                document_path: None,
+                index_in_app: 0,
+                frame: Rect::new(150.0, 50.0, 600.0, 500.0),
+                space_ids: vec![1],
+                display_uuid: Some("D1".into()),
+                is_minimized: false,
+                is_full_screen: false,
+                is_on_screen: false,
+                is_app_hidden: false,
+                is_strip_thumbnail: true,
+                is_in_stage_strip: true,
+                stage: Some(SavedStage {
+                    group: 1,
+                    is_active: false,
+                    is_heuristic: true,
+                }),
+                server_bounds: Some(Rect::new(16.0, 300.0, 75.0, 90.0)),
+            },
+        ];
+
+        // AllStages puts ActivateStageWindow before PlaceWindow and only raises active window 10.
+        let plan_all =
+            build_restore_plan(&profile, &profile.displays, &[], &live, &RestoreScope::whole(), Some(true));
+        let act_pos = plan_all
+            .steps
+            .iter()
+            .position(|s| matches!(s, RestoreStep::ActivateStageWindow { window_id: 20, .. }))
+            .expect("ActivateStageWindow missing");
+        let place_pos = plan_all
+            .steps
+            .iter()
+            .position(|s| matches!(s, RestoreStep::PlaceWindow { window_id: 10, .. }))
+            .expect("PlaceWindow missing");
+        assert!(act_pos < place_pos);
+        assert!(!plan_all.steps.iter().any(|s| matches!(
+            s,
+            RestoreStep::RaiseWindow { window_id: 20, .. }
+        )));
+
+        // ActiveStageOnly skips strip window 20 and warns.
+        profile.options.stage_manager = StageManagerMode::ActiveStageOnly;
+        let plan_active =
+            build_restore_plan(&profile, &profile.displays, &[], &live, &RestoreScope::whole(), Some(true));
+        assert!(!plan_active
+            .steps
+            .iter()
+            .any(|s| matches!(s, RestoreStep::ActivateStageWindow { .. })));
+        assert!(plan_active
+            .warnings
+            .iter()
+            .any(|w| w.contains("ActiveStageOnly")));
     }
 }

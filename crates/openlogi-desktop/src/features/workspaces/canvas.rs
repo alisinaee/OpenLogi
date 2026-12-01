@@ -138,14 +138,29 @@ pub(super) fn render_canvas(
             }
         };
 
-        let mut header_parts = if disp.is_main {
+        let disp_stage = view
+            .live_stage
+            .iter()
+            .find(|s| s.display_uuid.eq_ignore_ascii_case(&disp.uuid));
+        let stage_on = stage_manager || disp_stage.is_some_and(|s| s.enabled);
+        let strip_edge = disp_stage.map_or(
+            openlogi_workspaces_core::stage_manager::StripEdge::Left,
+            |s| s.strip_edge,
+        );
+        let strip_groups = if stage_on {
+            openlogi_workspaces_core::stage_manager::build_stage_strip_groups(
+                &profile.windows,
+                &disp.uuid,
+            )
+        } else {
+            Vec::new()
+        };
+
+        let header_parts = if disp.is_main {
             format!("★ {} · {}", disp.name, active_space_label)
         } else {
             format!("{} · {}", disp.name, active_space_label)
         };
-        if stage_manager {
-            header_parts.push_str(" · Stage Manager");
-        }
 
         // Display viewport with optional grid lines and proportional window tiles.
         let mut viewport = div()
@@ -210,6 +225,22 @@ pub(super) fn render_canvas(
                     cx,
                 ));
             }
+        }
+
+        if !strip_groups.is_empty() {
+            let is_left = strip_edge == openlogi_workspaces_core::stage_manager::StripEdge::Left;
+            viewport = viewport.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .when(is_left, |d| d.left_0())
+                    .when(!is_left, |d| d.right_0())
+                    .child(super::stage_strip::StageStripCard::new(
+                        strip_groups,
+                        strip_edge,
+                    )),
+            );
         }
 
         // Bottom Space Strip INSIDE the monitor card (matching SpaceStripView.swift).
@@ -403,12 +434,30 @@ pub(super) fn render_canvas(
                     .border_color(rgba(0x2325_31ff))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(px(10.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(pal.text_primary)
                             .truncate()
                             .child(header_parts),
-                    ),
+                    )
+                    .when(stage_on, |hdr| {
+                        let edge_str = match strip_edge {
+                            openlogi_workspaces_core::stage_manager::StripEdge::Left => "Left",
+                            openlogi_workspaces_core::stage_manager::StripEdge::Right => "Right",
+                        };
+                        let inset = disp_stage.map_or(112.0, |s| s.inset_pt);
+                        let mc_note = tr!("workspaces.canvas.stage_add_desktop_unavailable");
+                        let tip = format!("{edge_str} strip ({inset:.0} pt) · {mc_note}");
+                        hdr.child(
+                            gpui_component::button::Button::new(("stage-chip", disp_idx))
+                                .xsmall()
+                                .ghost()
+                                .label(tr!("workspaces.canvas.stage_manager_chip"))
+                                .tooltip(tip),
+                        )
+                    }),
             )
             .child(viewport)
             .child(space_strip);
@@ -591,12 +640,26 @@ fn render_window_tile(
                         ))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(11.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(gpui::white())
                                 .truncate()
                                 .child(win.app.name.clone()),
-                        ),
+                        )
+                        .when(win.stage.is_some_and(|s| !s.is_active), |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded(px(3.0))
+                                    .bg(rgba(0x0000_0055))
+                                    .text_size(px(8.5))
+                                    .text_color(gpui::white())
+                                    .child(tr!("workspaces.canvas.strip_stage_short")),
+                            )
+                        }),
                 )
                 .when_some(win.title.clone(), |col, title| {
                     col.when(tile_h >= 44.0, |c| {

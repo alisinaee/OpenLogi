@@ -253,6 +253,24 @@ fn describe_step(step: &RestoreStep, profile: Option<&WorkspaceProfile>) -> Stri
         RestoreStep::RaiseWindow { window_id, .. } => {
             tr!("workspaces.preview.raise_window", window => window_id.to_string()).to_string()
         }
+        RestoreStep::ActivateStageWindow {
+            snapshot_id,
+            target_frame,
+            stage_group,
+            ..
+        } => {
+            let label = window_label(profile, *snapshot_id);
+            tr!(
+                "workspaces.preview.activate_stage_window",
+                group => stage_group.to_string(),
+                label => label,
+                x => format!("{:.0}", target_frame.x),
+                y => format!("{:.0}", target_frame.y),
+                width => format!("{:.0}", target_frame.width),
+                height => format!("{:.0}", target_frame.height)
+            )
+            .to_string()
+        }
     }
 }
 

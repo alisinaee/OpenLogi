@@ -1807,16 +1807,62 @@ fn metric_body(face: &Face<'_>, view: &WidgetView, parts: WidgetParts, scale: f3
 /// The week's first letters, Saturday first.
 const WEEK_LETTERS: [&str; 7] = ["ش", "ی", "د", "س", "چ", "پ", "ج"];
 
+/// A month too small for its grid: the month line and today's day, centred.
+fn month_compact(
+    face: &Face<'_>,
+    view: &WidgetView,
+    month: &MonthGrid,
+    body_h: f32,
+    scale: f32,
+) -> AnyElement {
+    let p = face.palette;
+    // Two lines, each 1.3 × the text, must fit the body.
+    let head_px = (20.0 * scale).min(body_h / 2.6);
+    let today = openlogi_core::persian::digits(&month.today.to_string());
+    div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .truncate()
+        .text_size(px(head_px))
+        .line_height(px(head_px * 1.3))
+        .text_color(p.text)
+        .child(SharedString::from(primary_text(&view.reading)))
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.accent)
+                .child(SharedString::from(today)),
+        )
+        .into_any_element()
+}
+
 /// A month of days, read right to left, with Fridays and holidays in red and
 /// today filled.
-fn month_body(face: &Face<'_>, view: &WidgetView, month: &MonthGrid, scale: f32) -> AnyElement {
+fn month_body(
+    face: &Face<'_>,
+    view: &WidgetView,
+    month: &MonthGrid,
+    body: (f32, f32),
+    scale: f32,
+) -> AnyElement {
     let p = face.palette;
-    let text_px = (face.h * 0.062).clamp(7.0 * scale, 15.0 * scale);
-    let head_px = (face.h * 0.085).clamp(10.0 * scale, 20.0 * scale);
+    let has_footer = !view.reading.secondary.is_empty();
+    let fit = month.fit(body.0 / scale, body.1 / scale, has_footer);
+    if fit.compact {
+        return month_compact(face, view, month, body.1, scale);
+    }
+    let text_px = fit.text * scale;
+    let head_px = fit.head * scale;
+    let cell_px = fit.cell * scale;
     let cell = |text: String, color: Hsla, today: bool| {
         div().flex_1().flex().items_center().justify_center().child(
             div()
-                .size(px(text_px * 1.75))
+                .size(px(cell_px * 0.92))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1831,13 +1877,23 @@ fn month_body(face: &Face<'_>, view: &WidgetView, month: &MonthGrid, scale: f32)
         )
     };
     // A row holds its days in reverse, so Saturday is on the right.
-    let week = |cells: Vec<gpui::Div>| div().flex().w_full().children(cells.into_iter().rev());
-    let mut weeks = vec![week(
-        WEEK_LETTERS
-            .into_iter()
-            .map(|letter| cell(letter.to_owned(), p.label, false))
-            .collect(),
-    )];
+    let week = |cells: Vec<gpui::Div>| {
+        div()
+            .flex()
+            .flex_none()
+            .w_full()
+            .h(px(cell_px))
+            .children(cells.into_iter().rev())
+    };
+    let mut weeks = Vec::new();
+    if fit.weekdays {
+        weeks.push(week(
+            WEEK_LETTERS
+                .into_iter()
+                .map(|letter| cell(letter.to_owned(), p.label, false))
+                .collect(),
+        ));
+    }
     let first = month.first_weekday % 7;
     let mut cells: Vec<gpui::Div> = (0..first)
         .map(|_| cell(String::new(), p.label, false))
@@ -1864,30 +1920,33 @@ fn month_body(face: &Face<'_>, view: &WidgetView, month: &MonthGrid, scale: f32)
         .w_full()
         .flex()
         .flex_col()
-        .justify_between()
         .child(
             div()
+                .flex_none()
                 .w_full()
                 .flex()
                 .justify_end()
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(head_px))
-                .line_height(px((head_px * 1.3).ceil()))
+                .line_height(px(head_px * 1.3))
                 .text_color(p.text)
                 .child(SharedString::from(primary_text(&view.reading))),
         )
         .children(weeks)
-        .child(
-            div().w_full().flex().justify_end().child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(text_px))
-                    .text_color(p.label)
-                    .child(SharedString::from(view.reading.secondary.clone())),
-            ),
-        )
+        .when(fit.footer, |col| {
+            col.child(
+                div().flex_none().w_full().flex().justify_end().child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(text_px))
+                        .line_height(px(text_px * 1.3))
+                        .text_color(p.label)
+                        .child(SharedString::from(view.reading.secondary.clone())),
+                ),
+            )
+        })
         .into_any_element()
 }
 
@@ -1992,6 +2051,13 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
 
     let large = face.w >= 96.0 * scale && face.h >= 96.0 * scale;
     let listed = large && (!view.reading.rows.is_empty() || view.reading.month.is_some());
+    // What a month calendar may fill: the face less its padding, border and title row.
+    let title_h = if parts.title {
+        TITLE_LINE * scale + (3.0 * scale).max(1.0)
+    } else {
+        0.0
+    };
+    let body_h = (face.h - 2.0 * pad_y - 2.0 * chrome.border_w - title_h).max(0.0);
 
     let body = match &view.widget {
         Widget::NowPlaying if large => now_playing_hero(face, view, scale),
@@ -2001,7 +2067,9 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
         {
             switch_body(face, view, scale)
         }
-        _ if large && let Some(month) = &view.reading.month => month_body(face, view, month, scale),
+        _ if large && let Some(month) = &view.reading.month => {
+            month_body(face, view, month, (bar_w, body_h), scale)
+        }
         _ if large && !view.reading.rows.is_empty() => rows_body(face, view, bar_w, scale),
         Widget::Network if view.reading.freshness != Freshness::Unavailable => {
             network_body(face, view, parts, scale)

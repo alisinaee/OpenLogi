@@ -337,6 +337,12 @@ mod tests {
             display_uuid: Some("MAIN".to_owned()),
             is_minimized: false,
             is_full_screen: false,
+            is_on_screen: true,
+            is_app_hidden: false,
+            is_strip_thumbnail: false,
+            is_in_stage_strip: false,
+            stage: None,
+            server_bounds: None,
         };
         assert_eq!(
             mission_control_remove_refusal(&ds, 20, &[win]),
@@ -385,6 +391,12 @@ mod tests {
             display_uuid: Some("MAIN".to_owned()),
             is_minimized: false,
             is_full_screen: false,
+            is_on_screen: true,
+            is_app_hidden: false,
+            is_strip_thumbnail: false,
+            is_in_stage_strip: false,
+            stage: None,
+            server_bounds: None,
         };
         let mut hist = PinHistory::default();
         hist.manual_move_times_ms.insert(55, 5_000);

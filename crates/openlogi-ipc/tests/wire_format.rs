@@ -2046,6 +2046,23 @@ fn workspaces_wire_round_trip() {
         uuid::Uuid::nil(),
     ));
     assert_round_trip(&openlogi_workspaces_core::wire::WindowTarget::UnderPointer);
+    assert_round_trip(&openlogi_workspaces_core::stage_manager::StageGeometry {
+        display_uuid: "MAIN".to_owned(),
+        enabled: true,
+        strip_edge: openlogi_workspaces_core::stage_manager::StripEdge::Left,
+        strip_visible: true,
+        inset_pt: 112.0,
+    });
+    assert_round_trip(&openlogi_workspaces_core::profile::StageManagerMode::AllStages);
+    assert_round_trip(&openlogi_workspaces_core::restore::RestoreStep::ActivateStageWindow {
+        snapshot_id: uuid::Uuid::nil(),
+        window_id: 42,
+        pid: 100,
+        app: openlogi_workspaces_core::model::AppRef::new(Some("com.apple.TextEdit"), "TextEdit"),
+        target_frame: openlogi_workspaces_core::model::Rect::new(150.0, 50.0, 600.0, 500.0),
+        unminimize: false,
+        stage_group: 1,
+    });
     assert_round_trip(&openlogi_core::workspaces::WindowPlacement {
         display: openlogi_core::workspaces::DisplayRole::UnderPointer,
         desktop: openlogi_core::workspaces::DesktopTarget::Current,

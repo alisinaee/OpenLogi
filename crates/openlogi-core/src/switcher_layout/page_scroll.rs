@@ -197,12 +197,7 @@ impl PageScrollState {
 
     /// Feed one scroll event and return visual feedback + optional page commit.
     #[must_use]
-    pub fn feed(
-        &mut self,
-        input: ScrollInput,
-        current_page: u8,
-        page_count: u8,
-    ) -> PageScrollStep {
+    pub fn feed(&mut self, input: ScrollInput, current_page: u8, page_count: u8) -> PageScrollStep {
         if !self.settings.enabled || page_count < 2 {
             self.reset();
             return PageScrollStep::default();
@@ -444,27 +439,13 @@ mod tests {
         assert_eq!(state.feed(line, 0, 3).commit_delta, None);
         assert_eq!(
             state
-                .feed(
-                    ScrollInput {
-                        now_ms: 20,
-                        ..line
-                    },
-                    0,
-                    3
-                )
+                .feed(ScrollInput { now_ms: 20, ..line }, 0, 3)
                 .commit_delta,
             None
         );
         assert_eq!(
             state
-                .feed(
-                    ScrollInput {
-                        now_ms: 30,
-                        ..line
-                    },
-                    0,
-                    3
-                )
+                .feed(ScrollInput { now_ms: 30, ..line }, 0, 3)
                 .commit_delta,
             Some(1)
         );

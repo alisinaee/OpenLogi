@@ -413,6 +413,21 @@ fn render_profile_gallery_card(
             .iter()
             .filter(|w| usize::from(w.display_index) == d_idx)
             .collect();
+        let has_strip = on_disp.iter().any(|w| w.stage_group.is_some());
+        if has_strip {
+            mon = mon.child(
+                div()
+                    .absolute()
+                    .left(px(1.5 * scale))
+                    .top(px(2.0 * scale))
+                    .bottom(px(2.0 * scale))
+                    .w(px((6.0 * scale).max(3.0)))
+                    .rounded(px(1.5 * scale))
+                    .bg(rgba(0x6b7b_f544))
+                    .border_1()
+                    .border_color(rgba(0x6b7b_f588)),
+            );
+        }
         let has_d1 = on_disp.iter().any(|w| w.desktop == 1);
         for w in on_disp
             .into_iter()
@@ -871,6 +886,41 @@ fn render_profile_preview_stage(
 
                 canvas = canvas.child(tile);
             }
+        }
+
+        let strip_items: Vec<(usize, &WorkspacePreviewWindow)> = on_disp
+            .iter()
+            .copied()
+            .filter(|(_, w)| w.stage_group.is_some())
+            .collect();
+        if !strip_items.is_empty() {
+            let lane_w = (22.0 * scale).max(14.0);
+            let mut lane = div()
+                .flex()
+                .flex_col()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(lane_w))
+                .p(px(2.0 * scale))
+                .gap(px(2.0 * scale))
+                .bg(rgba(0x1618_24dd))
+                .border_r_1()
+                .border_color(rgba(0x6b7b_f566));
+            for (_, sw) in strip_items.iter().take(4) {
+                let (fill, stroke) = app_tint_colors(sw.bundle_id.as_deref(), &sw.app_name);
+                lane = lane.child(
+                    div()
+                        .w_full()
+                        .h(px((12.0 * scale).max(7.0)))
+                        .rounded(px(2.5 * scale))
+                        .bg(fill)
+                        .border_1()
+                        .border_color(stroke),
+                );
+            }
+            canvas = canvas.child(lane);
         }
 
         // Bottom Space Strip inside this monitor card (mini Desktop outlines + individual FS chips).

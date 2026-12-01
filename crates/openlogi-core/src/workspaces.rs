@@ -212,8 +212,7 @@ pub const PRESET_ALMOST_MAXIMIZE_ID: Uuid =
 /// Stable UUID for built-in "Center" (keep size) preset.
 pub const PRESET_CENTER_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0010);
 /// Stable UUID for built-in "Full Screen" preset.
-pub const PRESET_FULL_SCREEN_ID: Uuid =
-    Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0011);
+pub const PRESET_FULL_SCREEN_ID: Uuid = Uuid::from_u128(0x4f50_4c47_5753_0001_8000_0000_0000_0011);
 
 /// Default built-in window size presets (used to seed settings and "Reset defaults").
 #[must_use]
@@ -254,11 +253,7 @@ pub fn default_window_size_presets() -> Vec<WindowSizePreset> {
             "Right Two-Thirds",
             rel(333, 0, 667, 1000),
         ),
-        mk(
-            PRESET_TOP_LEFT_QUARTER_ID,
-            "Top Left",
-            rel(0, 0, 500, 500),
-        ),
+        mk(PRESET_TOP_LEFT_QUARTER_ID, "Top Left", rel(0, 0, 500, 500)),
         mk(
             PRESET_TOP_RIGHT_QUARTER_ID,
             "Top Right",
@@ -284,11 +279,7 @@ pub fn default_window_size_presets() -> Vec<WindowSizePreset> {
                 anchor: Anchor9::Center,
             },
         ),
-        mk(
-            PRESET_CENTER_ID,
-            "Center",
-            WindowSizeKind::CenterKeepSize,
-        ),
+        mk(PRESET_CENTER_ID, "Center", WindowSizeKind::CenterKeepSize),
         mk(
             PRESET_FULL_SCREEN_ID,
             "Full Screen",

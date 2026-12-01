@@ -84,6 +84,9 @@ pub struct WorkspacePreviewWindow {
     /// 0-based Mission Control Space position on the display (for exact Space Strip ordering).
     #[serde(default)]
     pub space_position: u8,
+    /// Non-`None` Stage Manager strip group (`1..`) when this window sits in the thumbnail strip.
+    #[serde(default)]
+    pub stage_group: Option<u32>,
 }
 
 /// Compact summary and visual preview of one saved workspace profile carried in

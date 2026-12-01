@@ -221,7 +221,22 @@ fn render_selection_tab(
                 .text_caption()
                 .text_color(pal.text_muted)
                 .child(tr!("workspaces.inspector.space_match", space => desktop_label.to_string(), rule => match_label.to_string())),
-        );
+        )
+        .when_some(win.stage.filter(|s| !s.is_active), |c, st| {
+            c.child(
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(4.0))
+                    .bg(crate::ui::theme::accent_tint())
+                    .text_caption()
+                    .text_color(crate::ui::theme::accent())
+                    .child(tr!(
+                        "workspaces.inspector.strip_stage_badge",
+                        group => st.group.max(1).to_string()
+                    )),
+            )
+        });
 
     if is_edit {
         col = col

@@ -161,6 +161,17 @@ pub enum OtherAppsPolicy {
     Quit,
 }
 
+/// How profile restore handles windows captured in Stage Manager strip groups.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageManagerMode {
+    /// Restore only the active stage; leave strip windows untouched.
+    ActiveStageOnly,
+    /// Restore strip groups by activating and placing each group before ending on the active stage.
+    #[default]
+    AllStages,
+}
+
 /// Per-profile restore switches and optional global shortcut.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[expect(
@@ -182,6 +193,12 @@ pub struct ProfileOptions {
     pub hotkey: Option<KeyCombo>,
     /// Opt-in: create missing Desktops via Mission Control before placing windows (max 8/run).
     pub add_missing_desktops: bool,
+    /// Restore minimized windows (unminimize on restore).
+    #[serde(default)]
+    pub restore_minimized: bool,
+    /// How Stage Manager strip windows are restored when Stage Manager is enabled.
+    #[serde(default)]
+    pub stage_manager: StageManagerMode,
 }
 
 impl Default for ProfileOptions {
@@ -194,6 +211,8 @@ impl Default for ProfileOptions {
             other_apps: OtherAppsPolicy::Leave,
             hotkey: None,
             add_missing_desktops: false,
+            restore_minimized: false,
+            stage_manager: StageManagerMode::AllStages,
         }
     }
 }

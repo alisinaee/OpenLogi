@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::model::{DisplayIdentity, Rect};
 use crate::profile::WorkspaceProfileSummary;
 use crate::restore::RunProgress;
+use crate::stage_manager::StageGeometry;
 
 /// Overall SkyLight capability health on macOS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +101,9 @@ pub struct WorkspaceSnapshot {
     pub live_displays: Vec<DisplayIdentity>,
     /// Global hotkey registration or conflict errors.
     pub hotkey_errors: Vec<WorkspaceHotkeyError>,
+    /// Stage Manager state & reserved strip geometry per display.
+    #[serde(default)]
+    pub stage: Vec<StageGeometry>,
 }
 
 /// Selector union used by selective workspace capture.

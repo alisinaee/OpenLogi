@@ -280,7 +280,13 @@ fn confirm_full_screen(win: &AXUIElement, want: bool) -> bool {
     }
 }
 
-/// Raise `(pid, window_id)` via `AXRaise`.
+/// Timeout after activating a strip-stage application before giving up on AX placement
+/// (calibrated to Phase 0 Q5 max `76 ms` with scheduling slack).
+const STAGE_ACTIVATE_TIMEOUT: Duration = Duration::from_millis(250);
+const STAGE_ACTIVATE_POLL: Duration = Duration::from_millis(20);
+
+/// Raise `(pid, window_id)` via `AXRaise`. Under Stage Manager, strip-window raise
+/// failures are reported as `Skipped` rather than fatal errors.
 #[must_use]
 pub fn raise_window(pid: i32, window_id: u32) -> StepActionOutcome {
     let Some(win) = find_window_element(pid, window_id) else {
@@ -289,9 +295,51 @@ pub fn raise_window(pid: i32, window_id: u32) -> StepActionOutcome {
     // SAFETY: `win` and the static `CFString` are live valid objects.
     let err = unsafe { win.perform_action(&CFString::from_static_str("AXRaise")) };
     if err == AXError::Success {
-        StepActionOutcome::ok()
-    } else {
-        StepActionOutcome::Failed(format!("AXRaise failed ({err:?})"))
+        return StepActionOutcome::ok();
+    }
+    if super::stage_manager::is_enabled() == Some(true)
+        && matches!(
+            err,
+            AXError::ActionUnsupported
+                | AXError::CannotComplete
+                | AXError::AttributeUnsupported
+                | AXError::Failure
+        )
+    {
+        return StepActionOutcome::Skipped(format!(
+            "AXRaise skipped under Stage Manager ({err:?})"
+        ));
+    }
+    StepActionOutcome::Failed(format!("AXRaise failed ({err:?})"))
+}
+
+/// Activate `pid` (promoting a Stage Manager strip stage out of the strip) and place `window_id`
+/// within [`STAGE_ACTIVATE_TIMEOUT`]. Returns `Skipped` if still unreachable after the budget.
+#[must_use]
+pub fn activate_and_place_window(
+    pid: i32,
+    window_id: u32,
+    target_frame: Rect,
+    unminimize: bool,
+) -> StepActionOutcome {
+    if !super::app_launcher::activate_pid(pid) {
+        return StepActionOutcome::Skipped(format!(
+            "could not activate pid {pid} for strip window {window_id}"
+        ));
+    }
+    let deadline = Instant::now() + STAGE_ACTIVATE_TIMEOUT;
+    loop {
+        let outcome = place_window(pid, window_id, target_frame, unminimize);
+        if matches!(outcome, StepActionOutcome::Ok { .. }) {
+            return outcome;
+        }
+        if Instant::now() >= deadline {
+            return StepActionOutcome::Skipped(format!(
+                "window {window_id} stayed unreachable within {} ms after Stage Manager activation",
+                STAGE_ACTIVATE_TIMEOUT.as_millis()
+            ));
+        }
+        std::thread::sleep(STAGE_ACTIVATE_POLL);
     }
 }
 

@@ -299,7 +299,13 @@ impl WorkspaceRuntime {
             win.display_uuid.as_deref(),
         )
         .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
-        let usable = usable_frame(&pick.display, None);
+        let usable = {
+            let stages = platform.stage_geometry(&displays);
+            let st = stages
+                .iter()
+                .find(|s| s.display_uuid.eq_ignore_ascii_case(&pick.display.uuid));
+            usable_frame(&pick.display, st)
+        };
         let rect = resolve_preset_kind(
             &WindowSizeKind::Maximize,
             usable,
@@ -349,7 +355,13 @@ impl WorkspaceRuntime {
             current_display.as_deref(),
         )
         .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
-        let usable = usable_frame(&pick.display, None);
+        let usable = {
+            let stages = platform.stage_geometry(&displays);
+            let st = stages
+                .iter()
+                .find(|s| s.display_uuid.eq_ignore_ascii_case(&pick.display.uuid));
+            usable_frame(&pick.display, st)
+        };
 
         if let DesktopTarget::Number(num) = placement.desktop
             && num >= 1
@@ -792,6 +804,7 @@ fn compose_snapshot(
     let platform = manager.platform();
     let profiles = manager.store().list_profile_summaries().unwrap_or_default();
     let live_displays = platform.live_displays().unwrap_or_default();
+    let stage = platform.stage_geometry(&live_displays);
     WorkspaceSnapshot {
         accessibility_granted: platform.accessibility_granted(),
         skylight: platform.skylight_health(),
@@ -802,6 +815,7 @@ fn compose_snapshot(
         active_virtual_workspace: None,
         live_displays,
         hotkey_errors: hotkey_errors.to_vec(),
+        stage,
     }
 }
 
@@ -948,6 +962,7 @@ fn build_profile_preview(
             w_milli: to_milli(rw),
             h_milli: to_milli(rh),
             space_position,
+            stage_group: w.stage.filter(|s| !s.is_active).map(|s| s.group.max(1)),
         });
     }
     (preview_displays, preview_windows)

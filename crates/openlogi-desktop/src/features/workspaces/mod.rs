@@ -14,6 +14,7 @@ mod layout_zones;
 mod onboarding;
 mod preview_modal;
 mod sidebar;
+pub(crate) mod stage_strip;
 mod toolbar;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -311,6 +312,7 @@ pub struct WorkspacesView {
     pub(super) live_displays: Vec<DisplayIdentity>,
     pub(super) live_spaces: Vec<DisplaySpaces>,
     pub(super) live_windows: Vec<LiveWindow>,
+    pub(super) live_stage: Vec<openlogi_workspaces_core::stage_manager::StageGeometry>,
     pub(super) accessibility_granted: bool,
     pub(super) skylight: SkyLightHealth,
     pub(super) compare: Option<WorkspaceCompareReport>,
@@ -437,6 +439,7 @@ impl WorkspacesView {
             live_displays: Vec::new(),
             live_spaces: Vec::new(),
             live_windows: Vec::new(),
+            live_stage: Vec::new(),
             accessibility_granted: false,
             skylight: SkyLightHealth::default(),
             compare: None,
@@ -1598,6 +1601,7 @@ impl WorkspacesView {
                 view.live_displays = snap.live_displays;
                 view.live_spaces = spaces;
                 view.live_windows = live_windows;
+                view.live_stage = snap.stage;
                 view.accessibility_granted = snap.accessibility_granted;
                 view.skylight = snap.skylight;
                 view.hotkey_errors = snap.hotkey_errors;

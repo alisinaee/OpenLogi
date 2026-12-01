@@ -232,6 +232,7 @@ impl ComponentGallery {
             .child(self.slider_panel(pal))
             .child(self.slider_row_panel(pal))
             .child(Self::battery_panel(pal))
+            .child(Self::stage_strip_panel(pal))
             .child(gallery_panel(
                 "Status and retry",
                 IconName::Settings,
@@ -684,6 +685,63 @@ fn choice_card(id: &'static str, label: &'static str, selected: bool, pal: Palet
         // pickers rely on.
         .child(div().h(px(6.)).rounded_full().bg(pal.border))
         .child(div().text_body().child(label))
+}
+
+impl ComponentGallery {
+    fn stage_strip_panel(pal: Palette) -> gpui::Div {
+        use openlogi_workspaces_core::stage_manager::{StageStripGroup, StageStripItem, StripEdge};
+
+        let card = crate::features::workspaces::stage_strip::StageStripCard::new(
+            vec![
+                StageStripGroup {
+                    group: 1,
+                    display_uuid: "MAIN".to_owned(),
+                    items: vec![StageStripItem {
+                        window_id: 1,
+                        app_name: "Safari".to_owned(),
+                        bundle_id: Some("com.apple.Safari".to_owned()),
+                        title: Some("Docs".to_owned()),
+                    }],
+                },
+                StageStripGroup {
+                    group: 2,
+                    display_uuid: "MAIN".to_owned(),
+                    items: vec![
+                        StageStripItem {
+                            window_id: 2,
+                            app_name: "Notes".to_owned(),
+                            bundle_id: Some("com.apple.Notes".to_owned()),
+                            title: None,
+                        },
+                        StageStripItem {
+                            window_id: 3,
+                            app_name: "Terminal".to_owned(),
+                            bundle_id: Some("com.apple.Terminal".to_owned()),
+                            title: None,
+                        },
+                    ],
+                },
+            ],
+            StripEdge::Left,
+        )
+        .gallery_preview();
+        gallery_panel(
+            "StageStripCard",
+            IconName::LayoutDashboard,
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(card)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_caption()
+                        .text_color(pal.text_muted)
+                        .child("Stage Manager strip groups rendered alongside monitor cards."),
+                ),
+            pal,
+        )
+    }
 }
 
 #[cfg(test)]

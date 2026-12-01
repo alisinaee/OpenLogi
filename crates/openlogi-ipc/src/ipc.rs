@@ -259,8 +259,12 @@ pub use succession::Identity;
 ///      appended last.
 ///      Window sizes / canvas defaults / `Action::{RunLaunchShortcut,
 ///      ApplyWindowSizePreset, AutoLayoutActiveDisplay, ShowArrangeHud,
-///      ShowWindowMenu}`, `WorkspaceHotkeyTarget::SizePreset`, and
-///      `Agent::workspace_window_apply` appended last.
+///      ShowWindowMenu}`, `WorkspaceHotkeyTarget::SizePreset`,
+///      `Agent::workspace_window_apply`, `WorkspaceSnapshot::stage`
+///      (`StageGeometry`), `LiveWindow` stage fields,
+///      `ProfileOptions::{restore_minimized, stage_manager}`,
+///      `RestoreStep::ActivateStageWindow`, and
+///      `WorkspacePreviewWindow::stage_group` appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the

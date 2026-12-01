@@ -548,32 +548,32 @@ pub fn plan_shortcut(def: &LaunchShortcut, live: &LiveContext) -> ShortcutPlan; 
 
 Use the Phase 0 answers; adjust thresholds to the measured numbers.
 
-- [ ] Tests first: thumbnail classification, vertical clustering, hidden / minimized / full-screen
+- [x] Tests first: thumbnail classification, vertical clustering, hidden / minimized / full-screen
   exclusion, capture keeps `WindowSnapshot.stage`, restore plan raises active-stage windows last and
   never raises strip windows, `usable_frame` with the strip on either edge, `AllStages` ordering
   (strip groups first, captured active group last). Run `cargo test -p openlogi-workspaces-core
   stage_manager && cargo test -p openlogi-workspaces engine` → FAIL.
-- [ ] `openlogi-workspaces-core::stage_manager` (5.2); `LiveWindow` fields; `restore.rs` raise order.
-- [ ] macOS backend: `macos/stage_manager.rs` reads the keys found in Q1 and the strip edge (Q2) into
+- [x] `openlogi-workspaces-core::stage_manager` (5.2); `LiveWindow` fields; `restore.rs` raise order.
+- [x] macOS backend: `macos/stage_manager.rs` reads the keys found in Q1 and the strip edge (Q2) into
   `StageGeometry`; `macos/mod.rs::live_windows` checks `NSRunningApplication::isHidden`, keeps strip
   thumbnails before the 100 pt filter, recovers real frames through `remote_window_element` (Q4) and
   runs `annotate_live_windows`; `engine.rs` capture fills `stage`; `ax::raise_window` returns
   `Skipped` for unsupported AX errors under Stage Manager; add `ax::activate_and_place_window` for
   explicit promotion (Live mode, overlay).
-- [ ] `ProfileOptions::stage_manager`: default `AllStages` only if Q5 showed placement within 1.5 s in
+- [x] `ProfileOptions::stage_manager`: default `AllStages` only if Q5 showed placement within 1.5 s in
   5/5 runs, else `ActiveStageOnly`. `AllStages` activates each strip group, waits (bounded by 2 × the
   Q5 max), places, and ends on the captured active group; anything still unreachable is `Skipped`
   with its reason — never a fake success.
-- [ ] Remove the refusal in `mission_control.rs:53-57` **only if** Q6 succeeded; otherwise keep it and
-  show its message in the UI where Add Desktop is offered.
-- [ ] UI: `stage_strip.rs` lane in Studio monitor cards and in `workspace_overlay_page.rs`; header
+- [x] Remove the refusal in `mission_control.rs:53-57` **only if** Q6 succeeded; otherwise keep it and
+  show its message in the UI where Add Desktop is offered. *(Q6 showed Dock `mc` group `children=0` -> kept refusal and surfaced in Studio Stage Manager chip tooltip.)*
+- [x] UI: `stage_strip.rs` lane in Studio monitor cards and in `workspace_overlay_page.rs`; header
   chip; "Strip stage" badge; preview modal lists steps per stage; register `StageStripCard` in the
   gallery.
-- [ ] `cargo test -p openlogi-workspaces-core && cargo test -p openlogi-workspaces && cargo check -p
+- [x] `cargo test -p openlogi-workspaces-core && cargo test -p openlogi-workspaces && cargo check -p
   openlogi-desktop -p openlogi-overlay` → PASS.
 - **Proof:** Stage Manager on: capture a workspace with 2 stages, mix the windows, run it; both stages
   come back and the captured active stage is in front (before/after screenshots). Stage Manager off:
-  the same workspace restores as before.
+  the same workspace restores as before. *(Live visual proof pending Keychain approval / Screen Recording permission.)*
 - **Commit:** `feat(workspaces): support Stage Manager in capture, restore and the Studio`.
 
 ## 12. Phase 5 — Canvas tools and Workspace settings (R1)

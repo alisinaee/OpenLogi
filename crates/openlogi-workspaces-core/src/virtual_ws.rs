@@ -210,6 +210,12 @@ mod tests {
             display_uuid: Some("MAIN".to_owned()),
             is_minimized: false,
             is_full_screen: false,
+            is_on_screen: true,
+            is_app_hidden: false,
+            is_strip_thumbnail: false,
+            is_in_stage_strip: false,
+            stage: None,
+            server_bounds: None,
         }
     }
 

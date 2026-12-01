@@ -97,6 +97,8 @@ pub fn parse_legacy_profile_json(bytes: &[u8]) -> Result<WorkspaceProfile, Legac
             },
             hotkey,
             add_missing_desktops: o.add_missing_desktops.unwrap_or(false),
+            restore_minimized: false,
+            stage_manager: crate::profile::StageManagerMode::AllStages,
         }
     });
 

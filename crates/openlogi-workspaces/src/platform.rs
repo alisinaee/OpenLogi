@@ -107,4 +107,21 @@ pub trait WorkspacePlatform: Send + Sync {
     fn add_desktops(&self, _display_identifier: &str, _count: u8) -> StepActionOutcome {
         StepActionOutcome::Failed("not supported on this platform".into())
     }
+    /// Per-display Stage Manager state and strip inset geometry.
+    fn stage_geometry(
+        &self,
+        _displays: &[DisplayIdentity],
+    ) -> Vec<openlogi_workspaces_core::stage_manager::StageGeometry> {
+        Vec::new()
+    }
+    /// Activate a Stage Manager strip window's process and place the window.
+    fn activate_and_place_window(
+        &self,
+        pid: i32,
+        window_id: u32,
+        target_frame: Rect,
+        unminimize: bool,
+    ) -> StepActionOutcome {
+        self.place_window(pid, window_id, target_frame, unminimize)
+    }
 }

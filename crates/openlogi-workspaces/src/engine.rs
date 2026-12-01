@@ -280,7 +280,7 @@ impl WorkspaceManager {
                 restore: true,
                 origin: WindowOrigin::Captured,
                 zone_name: None,
-                stage: None,
+                stage: win.stage,
                 resize_limits: None,
             });
             z_index += 1;
@@ -618,6 +618,23 @@ impl WorkspaceManager {
             RestoreStep::RaiseWindow { pid, window_id } => {
                 self.run_step(move |p| p.raise_window(pid, window_id)).await
             }
+            RestoreStep::ActivateStageWindow {
+                pid,
+                window_id,
+                target_frame,
+                unminimize,
+                ..
+            } => {
+                let res = self
+                    .run_step(move |p| {
+                        p.activate_and_place_window(pid, window_id, target_frame, unminimize)
+                    })
+                    .await;
+                if matches!(res, StepActionOutcome::Ok { .. }) {
+                    moved_frames.push((pid, window_id, target_frame));
+                }
+                res
+            }
             RestoreStep::AddDesktops { .. } | RestoreStep::LaunchApp { .. } => {
                 StepActionOutcome::Skipped("handled in dedicated phase".into())
             }
@@ -857,6 +874,11 @@ fn describe_step(step: &RestoreStep) -> String {
             format!("Set full-screen on window {window_id}")
         }
         RestoreStep::RaiseWindow { window_id, .. } => format!("Raise window {window_id}"),
+        RestoreStep::ActivateStageWindow {
+            window_id,
+            stage_group,
+            ..
+        } => format!("Activate stage {stage_group} window {window_id}"),
     }
 }
 
@@ -1066,6 +1088,12 @@ mod tests {
                 display_uuid: Some("D1".into()),
                 is_minimized: false,
                 is_full_screen: false,
+                is_on_screen: true,
+                is_app_hidden: false,
+                is_strip_thumbnail: false,
+                is_in_stage_strip: false,
+                stage: None,
+                server_bounds: None,
             });
             StepActionOutcome::ok()
         }
@@ -1300,6 +1328,12 @@ mod tests {
                 display_uuid: Some("D1".into()),
                 is_minimized: false,
                 is_full_screen: false,
+                is_on_screen: true,
+                is_app_hidden: false,
+                is_strip_thumbnail: false,
+                is_in_stage_strip: false,
+                stage: None,
+                server_bounds: None,
             },
             LiveWindow {
                 window_id: 2,
@@ -1313,6 +1347,12 @@ mod tests {
                 display_uuid: Some("D1".into()),
                 is_minimized: false,
                 is_full_screen: false,
+                is_on_screen: true,
+                is_app_hidden: false,
+                is_strip_thumbnail: false,
+                is_in_stage_strip: false,
+                stage: None,
+                server_bounds: None,
             },
         ];
         let mut fake = FakePlatform::new(live);
@@ -1399,6 +1439,12 @@ mod tests {
             display_uuid: Some("D1".into()),
             is_minimized,
             is_full_screen: false,
+            is_on_screen: true,
+            is_app_hidden: false,
+            is_strip_thumbnail: false,
+            is_in_stage_strip: false,
+            stage: None,
+            server_bounds: None,
         }
     }
 
@@ -1471,6 +1517,30 @@ mod tests {
         assert_eq!(
             entry.detail.as_deref(),
             Some("Minimized state differs from profile")
+        );
+    }
+
+    #[test]
+    fn capture_preserves_window_stage_from_live_window() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let mut strip_win = live_safari_window(false);
+        strip_win.stage = Some(openlogi_workspaces_core::profile::SavedStage {
+            group: 2,
+            is_active: false,
+            is_heuristic: true,
+        });
+        let mgr = WorkspaceManager::new(store, Arc::new(FakePlatform::new(vec![strip_win])));
+        let captured = mgr
+            .capture_profile("Stage Cap".into(), &[], 1234)
+            .expect("capture");
+        assert_eq!(
+            captured.windows[0].stage,
+            Some(openlogi_workspaces_core::profile::SavedStage {
+                group: 2,
+                is_active: false,
+                is_heuristic: true,
+            })
         );
     }
 }

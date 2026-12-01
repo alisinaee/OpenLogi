@@ -562,6 +562,7 @@ async fn cmd_status(backend: &Backend, json: bool) -> u8 {
             active_virtual_workspace: None,
             live_displays: m.platform().live_displays().unwrap_or_default(),
             hotkey_errors: Vec::new(),
+            stage: m.platform().live_displays().ok().map(|d| m.platform().stage_geometry(&d)).unwrap_or_default(),
         },
     };
 
