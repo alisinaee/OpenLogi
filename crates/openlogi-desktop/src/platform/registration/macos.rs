@@ -249,6 +249,15 @@ pub(super) fn open_login_items_settings() {
 pub fn ensure_gui_login_item(enabled: bool) -> Result<(), String> {
     use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
+    // A bare executable (`target/debug/openlogi-desktop`, a test binary) is its
+    // own ad-hoc identity, new on every build: registering it leaves one more
+    // "openlogi-desktop" login item per rebuild, each launched at boot.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    if !is_app_bundle_executable(&exe) {
+        tracing::debug!(exe = %exe.display(), "not running from an app bundle; leaving login items alone");
+        return Ok(());
+    }
+
     // SAFETY: plain ObjC class method with no arguments.
     let service = unsafe { SMAppService::mainAppService() };
     // SAFETY: plain ObjC property read on a handle this process owns.
@@ -288,6 +297,21 @@ pub fn ensure_gui_login_item(enabled: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether `exe` is an app bundle's main executable (`…/X.app/Contents/MacOS/x`),
+/// the only shape whose login item stays the same across rebuilds.
+fn is_app_bundle_executable(exe: &std::path::Path) -> bool {
+    let mut dirs = exe.ancestors().skip(1).map(std::path::Path::file_name);
+    matches!(
+        (dirs.next(), dirs.next(), dirs.next()),
+        (Some(Some(macos)), Some(Some(contents)), Some(Some(bundle)))
+            if macos == "MacOS"
+                && contents == "Contents"
+                && std::path::Path::new(bundle)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    )
 }
 
 /// The raw `SMAppService` calls, one place per operation, with the benign
@@ -385,6 +409,26 @@ mod backend {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_bundle_executable_may_own_the_login_item() {
+        use std::path::Path;
+        assert!(super::is_app_bundle_executable(Path::new(
+            "/Users/u/openlogi/target/dev/OpenLogi.app/Contents/MacOS/openlogi-desktop"
+        )));
+        assert!(super::is_app_bundle_executable(Path::new(
+            "/Applications/OpenLogi.app/Contents/MacOS/openlogi-desktop"
+        )));
+        assert!(!super::is_app_bundle_executable(Path::new(
+            "/Users/u/openlogi/target/debug/openlogi-desktop"
+        )));
+        assert!(!super::is_app_bundle_executable(Path::new(
+            "/Users/u/openlogi/target/debug/deps/openlogi_desktop-37387ca7921512eb"
+        )));
+        assert!(!super::is_app_bundle_executable(Path::new(
+            "/tmp/Contents/MacOS/openlogi-desktop"
+        )));
+    }
     use super::*;
 
     #[test]
