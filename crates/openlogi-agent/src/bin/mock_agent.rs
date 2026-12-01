@@ -1479,6 +1479,15 @@ impl Agent for MockAgent {
             .window_apply(target, placement, &presets, gaps)
     }
 
+    async fn workspace_desktop_add(
+        self,
+        _: Context,
+        display_uuid: String,
+    ) -> Result<bool, openlogi_workspaces_core::wire::WorkspaceError> {
+        let _ = display_uuid;
+        Ok(true)
+    }
+
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {
         let mut state = self.state.lock().await;
         let settings = state.settings_for_mut(&route)?;

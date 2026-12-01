@@ -826,6 +826,16 @@ impl WorkspaceManager {
             all_matched,
         })
     }
+
+    /// Request creation of one new macOS Desktop on `display_uuid` via Mission Control.
+    /// Returns `Ok(true)` if added, `Ok(false)` if intentionally skipped (e.g. Stage Manager).
+    pub async fn add_desktop(&self, display_uuid: String) -> Result<bool, WorkspaceError> {
+        match self.run_step(move |p| p.add_desktops(&display_uuid, 1)).await {
+            StepActionOutcome::Ok { .. } => Ok(true),
+            StepActionOutcome::Skipped(_) => Ok(false),
+            StepActionOutcome::Failed(err) => Err(WorkspaceError::Runtime(err)),
+        }
+    }
 }
 
 fn frame_drifted(a: Rect, b: Rect, tol: f64) -> bool {

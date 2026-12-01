@@ -740,6 +740,13 @@ impl Agent for TestAgent {
     {
         unreachable!("profile capture must not apply workspace window placements")
     }
+    async fn workspace_desktop_add(
+        self,
+        _: TarpcContext,
+        _: String,
+    ) -> Result<bool, openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not add Desktops")
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,

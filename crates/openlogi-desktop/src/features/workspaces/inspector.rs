@@ -1,11 +1,8 @@
 //! 4-tab Details Inspector (`Selection | Options | Apps | Live`) with working
 //! Edit-mode geometry, Space placement, title matching, and live SkyLight/Spaces telemetry.
 
-use std::collections::BTreeMap;
-
-use gpui::SharedString;
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::{
@@ -13,13 +10,11 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::Input,
-    menu::ContextMenuExt as _,
     v_flex,
 };
 use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::workspaces::GridSpec;
 use openlogi_workspaces_core::layout::LayoutPreset;
-use openlogi_workspaces_core::menu::{self, MenuTarget};
 use openlogi_workspaces_core::model::SpacePlacement;
 use openlogi_workspaces_core::profile::{
     DefaultRestoreScope, OtherAppsPolicy, StageManagerMode, TitleMatch,
@@ -28,8 +23,7 @@ use openlogi_workspaces_core::studio_map::validate_profile_draft;
 use openlogi_workspaces_core::wire::WorkspaceHotkeyTarget;
 
 use super::{
-    InspectorTab, StudioMode, WorkspacesView, canvas, context_menu::populate_popup_menu,
-    launch_order, layout_editor, tools,
+    InspectorTab, StudioMode, WorkspacesView, canvas, layout_editor, tools,
 };
 use crate::ui::theme::{Palette, Typography as _};
 
@@ -71,7 +65,7 @@ pub(super) fn render_inspector(
     let body = match tab {
         InspectorTab::Selection => render_selection_tab(view, pal, cx).into_any_element(),
         InspectorTab::Workspace => render_workspace_tab(view, pal, cx).into_any_element(),
-        InspectorTab::Apps => render_apps_tab(view, pal, cx).into_any_element(),
+        InspectorTab::Apps => super::apps_panel::render_apps_panel(view, pal, cx),
         InspectorTab::Live => render_live_tab(view, pal, cx).into_any_element(),
     };
 
@@ -1422,122 +1416,6 @@ fn option_row(
                 })
                 .on_click(on_click),
         )
-}
-
-fn render_apps_tab(
-    view: &WorkspacesView,
-    pal: &Palette,
-    cx: &mut Context<WorkspacesView>,
-) -> impl IntoElement {
-    let Some(profile) = view.active_profile() else {
-        return div()
-            .text_caption()
-            .text_color(pal.text_muted)
-            .child(tr!("workspaces.common.select_profile_first"))
-            .into_any_element();
-    };
-    let is_edit = view.mode == StudioMode::Edit;
-    let mut counts: BTreeMap<String, (usize, Option<String>, Option<uuid::Uuid>)> = BTreeMap::new();
-    for w in &profile.windows {
-        let entry = counts
-            .entry(w.app.name.clone())
-            .or_insert_with(|| (0, w.app.bundle_id.clone(), Some(w.id)));
-        entry.0 += 1;
-    }
-    let mut col = v_flex().gap_1().child(
-        div()
-            .text_body()
-            .child(tr!("workspaces.inspector.profile_apps", count => counts.len().to_string())),
-    );
-    for (ai, (name, (count, bid, first_win_id))) in counts.into_iter().enumerate() {
-        let icon = view.icon_for_app(bid.as_deref(), &name).cloned();
-        let row = h_flex()
-            .id(("ws-insp-app-row", ai))
-            .w_full()
-            .px_2()
-            .py_1()
-            .rounded(px(6.0))
-            .bg(pal.page)
-            .border_1()
-            .border_color(pal.border)
-            .justify_between()
-            .items_center()
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .items_center()
-                    .when_some(icon, |r, p| {
-                        r.child(img(p).w(px(15.0)).h(px(15.0)).rounded(px(3.0)))
-                    })
-                    .child(div().text_caption().child(name)),
-            )
-            .child(
-                div()
-                    .text_caption()
-                    .text_color(pal.text_muted)
-                    .child(tr!("workspaces.inspector.win_count", count => count.to_string())),
-            );
-        let row_el = if let Some(wid) = first_win_id {
-            let app_ctx = view.menu_context_for(None, Some(wid), Some(profile.id), cx);
-            let app_entries = menu::build(MenuTarget::WindowTile { window_id: wid }, &app_ctx);
-            let app_weak = cx.entity().downgrade();
-            row.context_menu(move |menu, window, cx| {
-                populate_popup_menu(menu, &app_entries, app_weak.clone(), window, cx)
-            })
-            .into_any_element()
-        } else {
-            row.into_any_element()
-        };
-        col = col.child(row_el);
-    }
-
-    if is_edit {
-        let mut running: BTreeMap<String, Option<String>> = BTreeMap::new();
-        for lw in &view.live_windows {
-            running
-                .entry(lw.app.name.clone())
-                .or_insert_with(|| lw.app.bundle_id.clone());
-        }
-        col = col.child(
-            div()
-                .pt_2()
-                .text_caption()
-                .text_color(pal.text_muted)
-                .child(tr!("workspaces.inspector.add_from_running", count => running.len().to_string())),
-        );
-        for (idx, (app_name, bundle_id)) in running.into_iter().take(12).enumerate() {
-            let name_for_btn = app_name.clone();
-            col = col.child(
-                h_flex()
-                    .w_full()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(6.0))
-                    .bg(pal.page)
-                    .border_1()
-                    .border_color(pal.border)
-                    .justify_between()
-                    .items_center()
-                    .child(div().text_caption().child(app_name))
-                    .child(
-                        Button::new(("add-app", idx))
-                            .outline()
-                            .xsmall()
-                            .label(tr!("workspaces.inspector.add_app"))
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                v.add_planned_window(
-                                    name_for_btn.clone(),
-                                    bundle_id.clone(),
-                                    None,
-                                    cx,
-                                );
-                            })),
-                    ),
-            );
-        }
-    }
-    col.child(launch_order::render_launch_order(view, pal, cx))
-        .into_any_element()
 }
 
 #[expect(

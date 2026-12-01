@@ -4,9 +4,12 @@
 //! Pure IPC client of `openlogi-agent`: never imports `openlogi-workspaces` or
 //! touches Accessibility/SkyLight directly.
 
+mod app_picker;
+mod apps_panel;
 mod canvas;
 mod capture_modal;
 pub(crate) mod context_menu;
+mod desktop_strip;
 mod grid_popover;
 mod inspector;
 mod installed_apps;
@@ -113,6 +116,7 @@ pub(super) enum StatusBanner {
     NotAppBundle(String),
     SavedMonitorDefault,
     ExportedClipboard,
+    MaxDesktopsReached(u32),
 }
 
 impl StatusBanner {
@@ -180,6 +184,9 @@ impl StatusBanner {
             }
             Self::SavedMonitorDefault => tr!("workspaces.tools.saved_monitor_default"),
             Self::ExportedClipboard => tr!("workspaces.menu.exported_clipboard"),
+            Self::MaxDesktopsReached(max) => {
+                tr!("workspaces.desktop.max_reached", max => max.to_string())
+            }
         }
     }
 }
@@ -290,6 +297,18 @@ pub struct WorkspacesView {
     pub(super) inspector_tab: InspectorTab,
     pub(super) sidebar_shown: bool,
     pub(super) inspector_shown: bool,
+    pub(super) inspector_width_px: u16,
+    pub(super) show_app_library: bool,
+    pub(in crate::features::workspaces) picker_tab: app_picker::AppPickerTab,
+    pub(super) picker_size_preset_id: Option<Uuid>,
+    pub(in crate::features::workspaces) apps_group_mode: apps_panel::AppsGroupMode,
+    pub(super) apps_search: Entity<InputState>,
+    #[expect(
+        dead_code,
+        reason = "held to keep the inspector apps search InputState subscription alive"
+    )]
+    apps_search_sub: Subscription,
+    pub(super) apps_selected_ids: BTreeSet<Uuid>,
     pub(super) zoom: f64,
     pub(super) profiles: Vec<WorkspaceProfileSummary>,
     pub(super) selected_profile_id: Option<Uuid>,
@@ -471,13 +490,35 @@ impl WorkspacesView {
             }
         });
 
+        let apps_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.apps.search_placeholder"))
+        });
+        let apps_search_sub = cx.subscribe(&apps_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+
+        let studio = AppState::try_global(cx).map(|s| s.read(cx).workspace_settings().studio);
+        let sidebar_shown = studio.as_ref().map_or(true, |st| st.sidebar_visible);
+        let inspector_shown = studio.as_ref().map_or(false, |st| !st.inspector_collapsed);
+        let inspector_width_px = studio.as_ref().map_or(275, |st| st.inspector_width_px);
+
         let focus_handle = cx.focus_handle();
         let hotkey_focus = cx.focus_handle();
         let view = Self {
             mode: StudioMode::View,
             inspector_tab: InspectorTab::Selection,
-            sidebar_shown: true,
-            inspector_shown: false,
+            sidebar_shown,
+            inspector_shown,
+            inspector_width_px,
+            show_app_library: false,
+            picker_tab: app_picker::AppPickerTab::default(),
+            picker_size_preset_id: None,
+            apps_group_mode: apps_panel::AppsGroupMode::default(),
+            apps_search,
+            apps_search_sub,
+            apps_selected_ids: BTreeSet::new(),
             zoom: 1.0,
             profiles: Vec::new(),
             selected_profile_id: None,
@@ -619,10 +660,31 @@ impl WorkspacesView {
                 .focus_handle(cx)
                 .is_focused(window)
             || self
+                .apps_search
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
                 .palette_input
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window)
+    }
+
+    pub(super) fn persist_studio_layout(&self, cx: &mut Context<Self>) {
+        if let Some(state) = AppState::try_global(cx) {
+            let sidebar_visible = self.sidebar_shown;
+            let inspector_collapsed = !self.inspector_shown;
+            let inspector_width_px = self.inspector_width_px;
+            state.update(cx, |s, cx| {
+                s.commit_workspace_settings(|ws| {
+                    ws.studio.sidebar_visible = sidebar_visible;
+                    ws.studio.inspector_collapsed = inspector_collapsed;
+                    ws.studio.inspector_width_px = inspector_width_px;
+                })
+                .emit(cx);
+            });
+        }
     }
 
     /// Escape: close the capture dialog (named or selective), the preview,
@@ -2415,6 +2477,12 @@ impl Render for WorkspacesView {
             cx,
         );
         crate::ui::components::localize_placeholder(
+            &self.apps_search,
+            tr!("workspaces.apps.search_placeholder"),
+            window,
+            cx,
+        );
+        crate::ui::components::localize_placeholder(
             &self.palette_input,
             tr!("workspaces.palette.placeholder"),
             window,
@@ -2448,7 +2516,7 @@ impl Render for WorkspacesView {
             self.sidebar_shown,
             215.0,
             self.inspector_shown,
-            275.0,
+            f64::from(self.inspector_width_px),
         );
         // Subtract app top nav (~44px), studio toolbar (~46px), and optional edit subheader (~40px).
         let canvas_h = (total_h
@@ -2471,6 +2539,10 @@ impl Render for WorkspacesView {
             reason = "clamped sidebar and inspector widths fit cleanly in f32 pixels"
         )]
         let (sidebar_w, inspector_w) = (cols.sidebar_w as f32, cols.inspector_w as f32);
+        let library_displays = self
+            .active_profile()
+            .map(|p| canvas::effective_displays(p, &self.live_displays))
+            .unwrap_or_else(|| self.live_displays.clone());
 
         v_flex()
             .relative()
@@ -2713,6 +2785,15 @@ impl Render for WorkspacesView {
                     .min_h_0()
                     .when(self.sidebar_shown, |row| {
                         row.child(sidebar::render_sidebar(self, &pal, sidebar_w, cx))
+                    })
+                    .when(self.mode == StudioMode::Edit && self.show_app_library, |row| {
+                        row.child(app_picker::render_app_picker(
+                            self,
+                            &library_displays,
+                            &pal,
+                            false,
+                            cx,
+                        ))
                     })
                     .child(
                         v_flex()

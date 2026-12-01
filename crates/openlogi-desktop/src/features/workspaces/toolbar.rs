@@ -16,7 +16,7 @@ use gpui_component::{
 };
 use openlogi_workspaces_core::studio_map::{DraftSession, validate_profile_draft};
 
-use super::{StudioMode, WorkspacesView};
+use super::{InspectorTab, StudioMode, WorkspacesView};
 use crate::ui::theme::{Palette, Typography as _};
 
 #[expect(
@@ -68,6 +68,7 @@ pub(super) fn render_toolbar(
                 .label(if view.sidebar_shown { "◧" } else { "▤" })
                 .on_click(cx.listener(|v, _, _, cx| {
                     v.sidebar_shown = !v.sidebar_shown;
+                    v.persist_studio_layout(cx);
                     cx.notify();
                 })),
         )
@@ -281,6 +282,27 @@ pub(super) fn render_toolbar(
                 )
             })
         })
+        .when(has_profile, |row| {
+            let win_count = view.active_profile().map_or(0, |p| p.windows.len());
+            let apps_active = view.inspector_shown && view.inspector_tab == InspectorTab::Apps;
+            row.child(
+                Button::new("studio-apps-chip")
+                    .small()
+                    .when(apps_active, Button::primary)
+                    .when(!apps_active, Button::outline)
+                    .label(tr!("workspaces.toolbar.apps_chip", count => win_count.to_string()))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if v.inspector_shown && v.inspector_tab == InspectorTab::Apps {
+                            v.inspector_shown = false;
+                        } else {
+                            v.inspector_tab = InspectorTab::Apps;
+                            v.inspector_shown = true;
+                        }
+                        v.persist_studio_layout(cx);
+                        cx.notify();
+                    })),
+            )
+        })
         .child(
             Button::new("studio-toggle-inspector")
                 .ghost()
@@ -288,6 +310,7 @@ pub(super) fn render_toolbar(
                 .label(if view.inspector_shown { "◨" } else { "⊞" })
                 .on_click(cx.listener(|v, _, _, cx| {
                     v.inspector_shown = !v.inspector_shown;
+                    v.persist_studio_layout(cx);
                     cx.notify();
                 })),
         )
@@ -394,4 +417,13 @@ pub(super) fn render_edit_subheader(
                     .bg(rgba(0xf59e_0bff)),
             )
         })
+        .child(div().flex_1())
+        .child(
+            Button::new("studio-toggle-app-library")
+                .small()
+                .when(view.show_app_library, Button::primary)
+                .when(!view.show_app_library, Button::outline)
+                .label(tr!("workspaces.toolbar.app_library"))
+                .on_click(_cx.listener(|v, _, _, cx| v.toggle_app_library(cx))),
+        )
 }

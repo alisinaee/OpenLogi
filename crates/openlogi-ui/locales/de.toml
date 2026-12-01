@@ -1637,6 +1637,7 @@ scanning_apps = "Scanning applications…"
 no_installed_match = "No installed apps match."
 more_items = "%{count} more; type to narrow the list"
 add_from_disk = "Add app from disk…"
+start_from_current_layout = "Start from current layout"
 hint_locked = "Layout locked — unlock in toolbar to move or resize tiles"
 hint_drag = "Drag tiles to move · 8 handles to resize · Click Space chips to switch Spaces"
 hint_inspect = "Click any Space chip to inspect Spaces · Switch to Edit for full layout control"
@@ -1825,6 +1826,35 @@ lock_position_on = "Lock Position: ON"
 lock_position_off = "Lock Position: OFF"
 locked_short = "Lock"
 
+[workspaces.desktop]
+add_tooltip = "Add Desktop"
+max_reached = "Limit of %{max} Desktops per display reached."
+
+[workspaces.apps]
+summary = "%{apps} apps · %{windows} windows · %{displays} display(s)"
+add_app = "+ Add app"
+search_placeholder = "Search apps, bundle IDs, or titles…"
+group_by_app = "By app"
+group_by_display = "By display"
+selected_count = "%{count} selected"
+toggle_restore = "Toggle restore"
+launch_only_group = "Launch Only"
+badge_launch_only = "Launch only"
+badge_minimized = "Minimized"
+badge_not_restored = "Skipped"
+
+[workspaces.picker]
+title = "App Library"
+size_default = "Default"
+tab_all = "All"
+tab_running = "Running"
+tab_installed = "Installed"
+tab_in_workspace = "In workspace"
+no_matches = "No matching applications."
+badge_running = "Running"
+badge_added = "In profile"
+shift_hint = "Click to add · Shift+click to keep open · Drag to a Desktop"
+
 [workspaces.menu]
 select = "Select"
 zoom_to_window = "Zoom to window"
@@ -1974,6 +2004,8 @@ run = "▶ Run"
 capture_3s = "⏱ 3s"
 problems = "Profile Issues"
 
+apps_chip = "Apps (%{count})"
+app_library = "Library"
 [workspaces.profile]
 name_placeholder = "Profile name"
 default_name = "Workspace %{number}"

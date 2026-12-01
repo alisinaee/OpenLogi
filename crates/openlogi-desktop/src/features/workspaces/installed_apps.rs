@@ -92,23 +92,46 @@ pub(super) fn scan_installed_apps() -> Vec<InstalledApp> {
 }
 
 impl WorkspacesView {
+    /// Start the background installed-apps scan if not yet cached, fetching real app icons when done.
+    pub(super) fn ensure_installed_apps_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.installed_apps.is_none() {
+            cx.spawn(async move |this, cx| {
+                let apps = cx
+                    .background_spawn(async move { scan_installed_apps() })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    let bundle_ids: Vec<String> = apps
+                        .iter()
+                        .filter_map(|a| a.bundle_id.clone())
+                        .collect();
+                    view.installed_apps = Some(apps);
+                    if !bundle_ids.is_empty() {
+                        view.fetch_app_icons(bundle_ids, cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     /// Toggle the `+` Add App popover. The first open starts the background
     /// scan of installed apps.
     pub(super) fn toggle_add_app_menu(&mut self, cx: &mut Context<Self>) {
         let next = !self.show_add_app_menu;
         self.close_popovers();
         self.show_add_app_menu = next;
-        if next && self.installed_apps.is_none() {
-            cx.spawn(async move |this, cx| {
-                let apps = cx
-                    .background_spawn(async move { scan_installed_apps() })
-                    .await;
-                let _ = this.update(cx, |view, cx| {
-                    view.installed_apps = Some(apps);
-                    cx.notify();
-                });
-            })
-            .detach();
+        if next {
+            self.ensure_installed_apps_loaded(cx);
+        }
+        cx.notify();
+    }
+
+    /// Toggle the Edit-mode left App Library drawer and load installed apps on first open.
+    pub(super) fn toggle_app_library(&mut self, cx: &mut Context<Self>) {
+        self.show_app_library = !self.show_app_library;
+        if self.show_app_library {
+            self.ensure_installed_apps_loaded(cx);
         }
         cx.notify();
     }

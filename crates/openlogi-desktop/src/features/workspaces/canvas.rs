@@ -9,18 +9,17 @@
 //! - Floating top-center Edit toolbar pill (`Monitor ⌄ | Grid | # | Snap | Link | Lock | ••• | +`)
 //! - Bottom status bar (`No place on a Space` chips + Zoom pill)
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    div, img, prelude::FluentBuilder as _, px, rgba,
+    AnyElement, AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::Input,
     menu::{ContextMenuExt as _, DropdownMenu as _},
     v_flex,
 };
@@ -32,8 +31,7 @@ use openlogi_workspaces_core::wire::{WindowCompareStatus, WorkspaceCompareReport
 use uuid::Uuid;
 
 use super::context_menu::populate_popup_menu;
-
-use super::installed_apps::InstalledApp;
+use super::desktop_strip::{DragBadge, DragPickerApp, DragWindowTile};
 use super::tools::grid_button_label;
 use super::{SpaceSelection, StudioMode, TileDragKind, WorkspacesView};
 use crate::ui::theme::{Palette, Typography as _};
@@ -42,13 +40,13 @@ const MONITOR_HEADER_H: f64 = 26.0;
 const SPACE_STRIP_H: f64 = 38.0;
 
 #[derive(Clone, Debug)]
-struct SpaceStripEntry {
-    position: u32,
-    selection: SpaceSelection,
-    label: String,
-    icon_bundle: Option<String>,
-    icon_app: String,
-    desktop_windows: Vec<(f64, f64, f64, f64, Hsla)>,
+pub(super) struct SpaceStripEntry {
+    pub(super) position: u32,
+    pub(super) selection: SpaceSelection,
+    pub(super) label: String,
+    pub(super) icon_bundle: Option<String>,
+    pub(super) icon_app: String,
+    pub(super) desktop_windows: Vec<(f64, f64, f64, f64, Hsla)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -182,13 +180,23 @@ pub(super) fn render_canvas(
             &vp_ctx,
         );
         let vp_weak = cx.entity().downgrade();
+        let active_desk_num = match active_sel {
+            SpaceSelection::Desktop(n) => n,
+            SpaceSelection::FullScreen(_) => 1,
+        };
+        let drop_disp = disp.uuid.clone();
         let mut viewport = div()
             .id(("ws-mon-vp", disp_idx))
             .relative()
             .w(px(inner_w as f32))
             .h(px(inner_h as f32))
             .bg(rgba(0x0d0e_14ff))
-            .overflow_hidden();
+            .overflow_hidden()
+            .when(is_edit, |el| {
+                el.on_drop(cx.listener(move |v, app: &DragPickerApp, _, cx| {
+                    v.drop_picker_app_onto_desktop(app, drop_disp.clone(), active_desk_num, cx);
+                }))
+            });
 
         // Per-monitor Edit-mode grid overlay.
         if is_edit && mon_tools.grid_enabled && mon_tools.show_grid_lines {
@@ -221,11 +229,55 @@ pub(super) fn render_canvas(
         }
 
         if visible_windows.is_empty() {
+            let empty_disp_uuid = disp.uuid.clone();
+            let profile_has_no_windows = profile.windows.is_empty();
             viewport = viewport.flex().items_center().justify_center().child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(pal.text_muted)
-                    .child(tr!("workspaces.canvas.no_windows_on_space")),
+                v_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(pal.text_muted)
+                            .child(tr!("workspaces.canvas.no_windows_on_space")),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(
+                                Button::new(("ws-empty-space-add", disp_idx))
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("workspaces.apps.add_app"))
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        v.active_monitor_uuid = Some(empty_disp_uuid.clone());
+                                        v.active_space_by_display.insert(
+                                            empty_disp_uuid.clone(),
+                                            active_sel,
+                                        );
+                                        if v.mode != StudioMode::Edit {
+                                            v.enter_edit_mode(cx);
+                                        }
+                                        if !v.show_add_app_menu {
+                                            v.toggle_add_app_menu(cx);
+                                        }
+                                    })),
+                            )
+                            .when(profile_has_no_windows, |r| {
+                                r.child(
+                                    Button::new(("ws-empty-sync-live", disp_idx))
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr!("workspaces.canvas.start_from_current_layout"))
+                                        .on_click(cx.listener(|v, _, _, cx| {
+                                            if v.mode != StudioMode::Edit {
+                                                v.enter_edit_mode(cx);
+                                            }
+                                            v.sync_draft_from_live(cx);
+                                        })),
+                                )
+                            }),
+                    ),
             );
         } else {
             for win in &visible_windows {
@@ -333,169 +385,18 @@ pub(super) fn render_canvas(
         }
 
         // Bottom Space Strip INSIDE the monitor card (matching SpaceStripView.swift).
-        let mut space_strip = h_flex()
-            .w_full()
-            .h(px(SPACE_STRIP_H as f32))
-            .px_1p5()
-            .py_1()
-            .gap_1()
-            .items_center()
-            .bg(rgba(0x1213_1aff))
-            .border_t_1()
-            .border_color(rgba(0x2325_31ff));
-
-        for (ei, entry) in entries.iter().enumerate() {
-            let sel = entry.selection;
-            let active = active_sel == sel;
-            let disp_key = disp.uuid.clone();
-            let chip_id = ("ws-sp-chip", disp_idx * 100 + ei);
-
-            let chip: AnyElement = match sel {
-                SpaceSelection::Desktop(desk_num) => {
-                    // Miniature colored outline rectangles of every window on this Desktop + centered `D1` pill!
-                    let chip_ctx = view.menu_context_for(
-                        Some(&disp.uuid),
-                        None,
-                        view.selected_profile_id,
-                        cx,
-                    );
-                    let chip_entries = menu::build(
-                        MenuTarget::DesktopChip {
-                            display_uuid: disp.uuid.clone(),
-                            number: desk_num,
-                        },
-                        &chip_ctx,
-                    );
-                    let chip_weak = cx.entity().downgrade();
-                    let mut mini_box = div()
-                        .id(chip_id)
-                        .relative()
-                        .flex_1()
-                        .h_full()
-                        .rounded(px(5.0))
-                        .overflow_hidden()
-                        .cursor_pointer()
-                        .bg(if active {
-                            rgba(0x1f23_3cff)
-                        } else {
-                            rgba(0x1718_22ff)
-                        })
-                        .border_1()
-                        .border_color(if active {
-                            rgba(0x6c7a_f0ff)
-                        } else {
-                            rgba(0x2a2c_38ff)
-                        })
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.active_space_by_display.insert(disp_key.clone(), sel);
-                            v.active_monitor_uuid = Some(disp_key.clone());
-                            cx.notify();
-                        }));
-
-                    for (rx, ry, rw, rh, stroke) in &entry.desktop_windows {
-                        mini_box = mini_box.child(
-                            div()
-                                .absolute()
-                                .left(gpui::relative(*rx as f32))
-                                .top(gpui::relative(*ry as f32))
-                                .w(gpui::relative(*rw as f32))
-                                .h(gpui::relative(*rh as f32))
-                                .rounded(px(2.0))
-                                .border_1()
-                                .border_color(*stroke),
-                        );
-                    }
-
-                    mini_box
-                        .child(
-                            div()
-                                .size_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .rounded(px(4.0))
-                                        .bg(rgba(0x0d0e_14d0))
-                                        .text_size(px(10.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(if active {
-                                            gpui::white()
-                                        } else {
-                                            pal.text_muted
-                                        })
-                                        .child(entry.label.clone()),
-                                ),
-                        )
-                        .context_menu(move |menu, window, cx| {
-                            populate_popup_menu(menu, &chip_entries, chip_weak.clone(), window, cx)
-                        })
-                        .into_any_element()
-                }
-                SpaceSelection::FullScreen(_) => {
-                    let icon_path = view
-                        .icon_for_app(entry.icon_bundle.as_deref(), &entry.icon_app)
-                        .cloned();
-                    div()
-                        .id(chip_id)
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .px_1p5()
-                        .rounded(px(5.0))
-                        .cursor_pointer()
-                        .bg(if active {
-                            rgba(0x1f23_3cff)
-                        } else {
-                            rgba(0x1718_22ff)
-                        })
-                        .border_1()
-                        .border_color(if active {
-                            rgba(0x6c7a_f0ff)
-                        } else {
-                            rgba(0x2a2c_38ff)
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.active_space_by_display.insert(disp_key.clone(), sel);
-                            v.active_monitor_uuid = Some(disp_key.clone());
-                            cx.notify();
-                        }))
-                        .when_some(icon_path, |el, path| {
-                            el.child(
-                                img(path)
-                                    .w(px(13.0))
-                                    .h(px(13.0))
-                                    .rounded(px(3.0))
-                                    .flex_shrink_0(),
-                            )
-                        })
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .font_weight(if active {
-                                    gpui::FontWeight::SEMIBOLD
-                                } else {
-                                    gpui::FontWeight::MEDIUM
-                                })
-                                .text_color(if active {
-                                    gpui::white()
-                                } else {
-                                    pal.text_muted
-                                })
-                                .truncate()
-                                .child(entry.label.clone()),
-                        )
-                        .into_any_element()
-                }
-            };
-            space_strip = space_strip.child(chip);
-        }
+        let space_strip = super::desktop_strip::render_desktop_strip(
+            view,
+            profile,
+            disp,
+            disp_idx,
+            &entries,
+            active_sel,
+            SPACE_STRIP_H,
+            is_edit,
+            pal,
+            cx,
+        );
 
         // Complete monitor frame positioned at exact physical desk coordinates.
         let monitor_card = v_flex()
@@ -894,6 +795,31 @@ fn render_window_tile(
                                     .text_size(px(8.5))
                                     .text_color(gpui::white())
                                     .child(tr!("workspaces.canvas.strip_stage_short")),
+                            )
+                        })
+                        .when(is_edit && !win.locked && !is_fs && tile_w >= 86.0, |row| {
+                            let drag_label = win.app.name.clone();
+                            row.child(
+                                div()
+                                    .id(("ws-tile-desk-drag", win_id.as_u128() as usize))
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded(px(3.0))
+                                    .bg(rgba(0x0000_0048))
+                                    .cursor_grab()
+                                    .text_size(px(8.5))
+                                    .text_color(gpui::white().opacity(0.85))
+                                    .child("⇄")
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_drag(
+                                        DragWindowTile {
+                                            window_id: win_id,
+                                            label: drag_label,
+                                        },
+                                        |drag, _, _, cx| cx.new(|_| DragBadge(drag.label.clone())),
+                                    ),
                             )
                         }),
                 )
@@ -1318,179 +1244,18 @@ fn render_floating_edit_pill(
             }
             col.child(pop)
         })
-        // `+` Quick Add Running App popover (adds directly to active monitor + Space!)
+        // Unified `+` App Picker popover (adds directly to active monitor + Space!)
         .when(view.show_add_app_menu, |col| {
-            let mut running: BTreeMap<String, Option<String>> = BTreeMap::new();
-            for lw in &view.live_windows {
-                running
-                    .entry(lw.app.name.clone())
-                    .or_insert_with(|| lw.app.bundle_id.clone());
-            }
-            let mut pop = v_flex()
-                .id("ws-add-app-pop")
-                .w(px(260.0))
-                .max_h(px(420.0))
-                .overflow_y_scroll()
-                .p_1p5()
-                .gap_0p5()
-                .rounded(px(10.0))
-                .bg(rgba(0x1c1d_25fa))
-                .border_1()
-                .border_color(rgba(0x3638_46ff))
-                .child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .text_size(px(10.5))
-                        .text_color(pal.text_muted)
-                        .child(tr!("workspaces.canvas.add_window_to", monitor => active_mon_name.clone())),
-                )
-                .child(
-                    div()
-                        .px_1()
-                        .pb_1()
-                        .child(Input::new(&view.add_app_search).small()),
-                );
-            let query = view.add_app_search.read(cx).value().trim().to_lowercase();
-            if running.is_empty() {
-                pop = pop.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child(tr!("workspaces.canvas.no_running_apps")),
-                );
-            } else {
-                for (ai, (app_name, bundle_id)) in running.into_iter().enumerate() {
-                    let icon = view
-                        .icon_for_app(bundle_id.as_deref(), &app_name)
-                        .cloned();
-                    let name_click = app_name.clone();
-                    pop = pop.child(
-                        h_flex()
-                            .id(("ws-quick-add", ai))
-                            .w_full()
-                            .px_2()
-                            .py_1()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .cursor_pointer()
-                            .hover(|el| el.bg(rgba(0x5c6b_f044)))
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                v.add_planned_window(name_click.clone(), bundle_id.clone(), None, cx);
-                            }))
-                            .when_some(icon, |r, p| {
-                                r.child(img(p).w(px(16.0)).h(px(16.0)).rounded(px(3.0)))
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(pal.text_primary)
-                                    .truncate()
-                                    .child(app_name),
-                            ),
-                    );
-                }
-            }
-            pop = pop.child(
-                div()
-                    .px_2()
-                    .pt_2()
-                    .pb_1()
-                    .text_size(px(10.5))
-                    .text_color(pal.text_muted)
-                    .child(tr!("workspaces.canvas.installed")),
-            );
-            match view.installed_apps.as_ref() {
-                None => {
-                    pop = pop.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_caption()
-                            .text_color(pal.text_muted)
-                            .child(tr!("workspaces.canvas.scanning_apps")),
-                    );
-                }
-                Some(apps) => {
-                    let matches: Vec<&InstalledApp> = apps
-                        .iter()
-                        .filter(|app| query.is_empty() || app.name.to_lowercase().contains(&query))
-                        .collect();
-                    if matches.is_empty() {
-                        pop = pop.child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .text_caption()
-                                .text_color(pal.text_muted)
-                                .child(tr!("workspaces.canvas.no_installed_match")),
-                        );
-                    }
-                    for (ii, app) in matches.iter().take(INSTALLED_LIST_LIMIT).enumerate() {
-                        let name = app.name.clone();
-                        let path = app.path.to_string_lossy().into_owned();
-                        let bundle_id = app.bundle_id.clone();
-                        pop = pop.child(
-                            h_flex()
-                                .id(("ws-installed-add", ii))
-                                .w_full()
-                                .px_2()
-                                .py_1()
-                                .rounded(px(6.0))
-                                .cursor_pointer()
-                                .hover(|el| el.bg(rgba(0x5c6b_f044)))
-                                .on_click(cx.listener(move |v, _, _, cx| {
-                                    v.add_planned_window(
-                                        name.clone(),
-                                        bundle_id.clone(),
-                                        Some(path.clone()),
-                                        cx,
-                                    );
-                                }))
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(pal.text_primary)
-                                        .truncate()
-                                        .child(app.name.clone()),
-                                ),
-                        );
-                    }
-                    if matches.len() > INSTALLED_LIST_LIMIT {
-                        pop = pop.child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .text_caption()
-                                .text_color(pal.text_muted)
-                                .child(tr!(
-                                    "workspaces.canvas.more_items",
-                                    count => (matches.len() - INSTALLED_LIST_LIMIT).to_string()
-                                )),
-                        );
-                    }
-                }
-            }
-            pop = pop.child(
-                div().px_1().pt_1().child(
-                    Button::new("ws-add-app-from-disk")
-                        .outline()
-                        .small()
-                        .w_full()
-                        .label(tr!("workspaces.canvas.add_from_disk"))
-                        .on_click(cx.listener(|_, _, _, cx| WorkspacesView::pick_app_from_disk(cx))),
-                ),
-            );
-            col.child(pop)
+            col.child(super::app_picker::render_app_picker(
+                view,
+                displays,
+                pal,
+                true,
+                cx,
+            ))
         })
         .into_any_element()
 }
-
-/// Cap on installed-app rows shown in the Add App popover; the search narrows the rest.
-const INSTALLED_LIST_LIMIT: usize = 60;
 
 /// Bottom status bar matching Windows Manager:
 /// Left: `⊞ No place on a Space: [icon] "Title"` chips (or concise tip)
@@ -1916,7 +1681,7 @@ pub(super) fn app_tint_colors(
     }
 }
 
-fn app_initial(name: &str) -> String {
+pub(super) fn app_initial(name: &str) -> String {
     name.chars()
         .next()
         .map_or_else(|| "?".to_owned(), |c| c.to_ascii_uppercase().to_string())

@@ -617,17 +617,17 @@ Use the Phase 0 answers; adjust thresholds to the measured numbers.
 ## 14. Phases 7–11
 
 ### Phase 7 — Apps list, App picker, Desktops (R2, R5)
-- [ ] Tests first: draft Desktop mutations (append, move, delete moves windows to the previous Desktop,
+- [x] Tests first: draft Desktop mutations (append, move, delete moves windows to the previous Desktop,
   refuse deleting the last); app picker search across Running and Installed; Apps grouping by app and
   by display; verify-status mapping.
-- [ ] `apps_panel.rs` (3.3); toolbar chip; persist inspector visibility and width in
+- [x] `apps_panel.rs` (3.3); toolbar chip; persist inspector visibility and width in
   `StudioLayoutSettings` (reuse `inspector_collapsed` if it means the same, else append a field).
-- [ ] `app_picker.rs` (3.6): fixes the Running search bug (`canvas.rs:1059`) and missing icons; Recent
+- [x] `app_picker.rs` (3.6): fixes the Running search bug (`canvas.rs:1059`) and missing icons; Recent
   from `openlogi-agent-core/src/app_usage.rs` if it exposes usage, else hide the tab.
-- [ ] `desktop_strip.rs`: chips, `+`, drag onto chips, empty-Desktop "+ Add app"; cap Desktops per
+- [x] `desktop_strip.rs`: chips, `+`, drag onto chips, empty-Desktop "+ Add app"; cap Desktops per
   display like Windows Manager (`ProfileDraftEditor.maxDesktopsPerDisplay` in `~/Works/windows_manager`).
-- [ ] `workspace_desktop_add(display_uuid)` RPC backed by `add_desktops(&uuid, 1)` (used by Live mode).
-- [ ] `cargo test -p openlogi-desktop features::workspaces && cargo test -p openlogi-ipc --test
+- [x] `workspace_desktop_add(display_uuid)` RPC backed by `add_desktops(&uuid, 1)` (used by Live mode).
+- [x] `cargo test -p openlogi-desktop features::workspaces && cargo test -p openlogi-ipc --test
   wire_format && cargo clippy -p openlogi-desktop --all-targets -- -D warnings` → PASS.
 - **Proof:** screenshots; GPUI test: drag from the picker onto chip D2 → `placement = Desktop { number: 2 }`.
 - **Commit:** `feat(gui): add the workspace apps list, app picker and per-monitor Desktops`.

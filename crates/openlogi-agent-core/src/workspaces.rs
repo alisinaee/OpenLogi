@@ -746,6 +746,18 @@ impl WorkspaceRuntime {
         self.manager.verify_profile(id)
     }
 
+    /// Create one new macOS Desktop Space on `display_uuid` via Mission Control.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if Mission Control fails to add the Desktop.
+    pub async fn add_desktop(&self, display_uuid: String) -> Result<bool, WorkspaceError> {
+        let added = self.manager.add_desktop(display_uuid).await?;
+        if added {
+            self.publish(None, false);
+        }
+        Ok(added)
+    }
+
     /// Export a profile as pretty JSON.
     ///
     /// # Errors

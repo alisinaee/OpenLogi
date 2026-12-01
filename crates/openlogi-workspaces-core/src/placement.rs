@@ -304,6 +304,26 @@ pub fn resolve_preset_kind(
     apply_resize_limits(raw, usable, limits)
 }
 
+/// Match `relative_frame` against known [`WindowSizePreset`] recipes within 3 % tolerance.
+#[must_use]
+pub fn matching_size_preset_title(
+    relative_frame: Rect,
+    presets: &[WindowSizePreset],
+) -> Option<&str> {
+    let eps = 0.03;
+    for preset in presets {
+        if let Some(norm) = preset_to_normalized_rect(&preset.kind)
+            && (relative_frame.x - norm.x).abs() <= eps
+            && (relative_frame.y - norm.y).abs() <= eps
+            && (relative_frame.width - norm.width).abs() <= eps
+            && (relative_frame.height - norm.height).abs() <= eps
+        {
+            return Some(preset.title.as_str());
+        }
+    }
+    None
+}
+
 /// Resolve a [`SizeTarget`] onto `usable` using configured `presets` and zone `layouts`.
 #[must_use]
 pub fn resolve_size(

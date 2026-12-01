@@ -1381,6 +1381,15 @@ impl Agent for AgentServer {
         .await
         .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
     }
+
+    async fn workspace_desktop_add(
+        self,
+        _: Context,
+        display_uuid: String,
+    ) -> Result<bool, openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        ws.add_desktop(display_uuid).await
+    }
 }
 
 /// Close the click-mode switcher and open the clipboard panel over the app it

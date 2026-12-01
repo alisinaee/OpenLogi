@@ -2113,6 +2113,12 @@ fn workspaces_wire_round_trip() {
         })
         .is_empty()
     );
+    assert!(
+        !wire_bytes(&AgentRequest::WorkspaceDesktopAdd {
+            display_uuid: "MAIN".to_owned(),
+        })
+        .is_empty()
+    );
 }
 
 #[test]

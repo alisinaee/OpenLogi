@@ -26,7 +26,7 @@ use openlogi_workspaces_core::menu::{
 use openlogi_workspaces_core::model::SpacePlacement;
 use openlogi_workspaces_core::placement;
 use openlogi_workspaces_core::profile::{
-    SavedSpaceKind, SavedStage, SpaceSnapshot, TitleMatch, WindowOrigin, WorkspaceProfile,
+    SavedSpaceKind, SavedStage, TitleMatch, WindowOrigin, WorkspaceProfile,
 };
 use openlogi_workspaces_core::restore::RestoreScope;
 use openlogi_workspaces_core::stage_manager::StageGeometry;
@@ -574,8 +574,10 @@ impl WorkspacesView {
                 );
             }
             MenuCommand::MoveWindowToNewDesktop(window_id) => {
+                let mut next_desk: Option<(String, u32)> = None;
+                let mut hit_max = false;
                 self.mutate_draft(
-                    move |p| {
+                    |p| {
                         let Some(du) = p
                             .windows
                             .iter()
@@ -584,15 +586,32 @@ impl WorkspacesView {
                         else {
                             return;
                         };
-                        let next_n = next_desktop_number(p, &du);
-                        append_desktop_snapshot(p, &du, next_n);
-                        if let Some(w) = p.windows.iter_mut().find(|w| w.id == window_id) {
-                            w.is_full_screen = false;
-                            w.placement = SpacePlacement::Desktop { number: next_n };
+                        match super::desktop_strip::draft_append_desktop(p, &du) {
+                            Ok(next_n) => {
+                                let _ = super::desktop_strip::assign_window_to_desktop(
+                                    p, window_id, &du, next_n,
+                                );
+                                next_desk = Some((du, next_n));
+                            }
+                            Err(super::desktop_strip::DesktopMutationError::MaxDesktopsReached(
+                                _,
+                            )) => {
+                                hit_max = true;
+                            }
+                            Err(_) => {}
                         }
                     },
                     cx,
                 );
+                if hit_max {
+                    self.status_banner = Some(StatusBanner::MaxDesktopsReached(
+                        super::desktop_strip::MAX_DESKTOPS_PER_DISPLAY,
+                    ));
+                    cx.notify();
+                } else if let Some((du, n)) = next_desk {
+                    self.active_space_by_display
+                        .insert(du, SpaceSelection::Desktop(n));
+                }
             }
             MenuCommand::ToggleWindowFullScreen(window_id) => {
                 self.selected_window_id = Some(window_id);
@@ -813,13 +832,7 @@ impl WorkspacesView {
                 self.toggle_add_app_menu(cx);
             }
             MenuCommand::AddDesktopOnMonitor(du) => {
-                self.mutate_draft(
-                    move |p| {
-                        let next_n = next_desktop_number(p, &du);
-                        append_desktop_snapshot(p, &du, next_n);
-                    },
-                    cx,
-                );
+                self.append_desktop_on_display(du, cx);
             }
             MenuCommand::SetMonitorGrid { display_uuid, grid } => {
                 self.mutate_display_tools(
@@ -1011,14 +1024,15 @@ impl WorkspacesView {
                 } else {
                     number.saturating_add(1)
                 };
-                if target >= 1 {
-                    let du = display_uuid.clone();
-                    self.mutate_draft(
-                        move |p| {
-                            swap_desktop_numbers(p, &du, number, target);
-                        },
-                        cx,
-                    );
+                let du = display_uuid.clone();
+                let mut moved = false;
+                self.mutate_draft(
+                    |p| {
+                        moved = super::desktop_strip::draft_move_desktop(p, &du, number, delta);
+                    },
+                    cx,
+                );
+                if moved {
                     self.active_space_by_display
                         .insert(display_uuid, SpaceSelection::Desktop(target));
                 }
@@ -1028,15 +1042,19 @@ impl WorkspacesView {
                 number,
             } => {
                 let du = display_uuid.clone();
-                let fallback = number.saturating_sub(1).max(1);
+                let mut fallback = None;
                 self.mutate_draft(
-                    move |p| {
-                        delete_desktop_from_profile(p, &du, number);
+                    |p| {
+                        if let Ok(fb) = super::desktop_strip::draft_delete_desktop(p, &du, number) {
+                            fallback = Some(fb);
+                        }
                     },
                     cx,
                 );
-                self.active_space_by_display
-                    .insert(display_uuid, SpaceSelection::Desktop(fallback));
+                if let Some(fb) = fallback {
+                    self.active_space_by_display
+                        .insert(display_uuid, SpaceSelection::Desktop(fb));
+                }
             }
             _ => {}
         }
@@ -1425,111 +1443,6 @@ impl WorkspacesView {
             self.pending_notes_sync = Some(p.notes.clone().unwrap_or_default());
         }
         let _ = ensure_draft_impl(&mut self.draft, &self.loaded_profile);
-    }
-}
-
-fn next_desktop_number(profile: &WorkspaceProfile, display_uuid: &str) -> u32 {
-    let from_spaces = profile
-        .spaces
-        .iter()
-        .filter(|s| {
-            s.display_uuid.eq_ignore_ascii_case(display_uuid) && s.kind == SavedSpaceKind::Desktop
-        })
-        .filter_map(|s| s.desktop_number)
-        .max()
-        .unwrap_or(1);
-    let from_wins = profile
-        .windows
-        .iter()
-        .filter(|w| w.display_uuid.eq_ignore_ascii_case(display_uuid))
-        .filter_map(|w| match w.placement {
-            SpacePlacement::Desktop { number } => Some(number),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(1);
-    from_spaces.max(from_wins).saturating_add(1)
-}
-
-fn append_desktop_snapshot(profile: &mut WorkspaceProfile, display_uuid: &str, number: u32) {
-    let next_pos = profile
-        .spaces
-        .iter()
-        .filter(|s| s.display_uuid.eq_ignore_ascii_case(display_uuid))
-        .map(|s| s.position)
-        .max()
-        .map_or(0, |m| m + 1);
-    profile.spaces.push(SpaceSnapshot {
-        display_uuid: display_uuid.to_owned(),
-        position: next_pos,
-        kind: SavedSpaceKind::Desktop,
-        desktop_number: Some(number),
-        full_screen_window_ids: Vec::new(),
-    });
-}
-
-fn swap_desktop_numbers(
-    profile: &mut WorkspaceProfile,
-    display_uuid: &str,
-    a: u32,
-    b: u32,
-) {
-    let swap = |n: u32| -> u32 {
-        if n == a {
-            b
-        } else if n == b {
-            a
-        } else {
-            n
-        }
-    };
-    for s in &mut profile.spaces {
-        if s.display_uuid.eq_ignore_ascii_case(display_uuid)
-            && let Some(n) = s.desktop_number
-        {
-            s.desktop_number = Some(swap(n));
-        }
-    }
-    for w in &mut profile.windows {
-        if w.display_uuid.eq_ignore_ascii_case(display_uuid)
-            && let SpacePlacement::Desktop { number } = w.placement
-        {
-            w.placement = SpacePlacement::Desktop {
-                number: swap(number),
-            };
-        }
-    }
-}
-
-fn delete_desktop_from_profile(
-    profile: &mut WorkspaceProfile,
-    display_uuid: &str,
-    number: u32,
-) {
-    let fallback = number.saturating_sub(1).max(1);
-    profile.spaces.retain(|s| {
-        !(s.display_uuid.eq_ignore_ascii_case(display_uuid)
-            && s.kind == SavedSpaceKind::Desktop
-            && s.desktop_number == Some(number))
-    });
-    for s in &mut profile.spaces {
-        if s.display_uuid.eq_ignore_ascii_case(display_uuid)
-            && let Some(n) = s.desktop_number
-            && n > number
-        {
-            s.desktop_number = Some(n - 1);
-        }
-    }
-    for w in &mut profile.windows {
-        if w.display_uuid.eq_ignore_ascii_case(display_uuid)
-            && let SpacePlacement::Desktop { number: wn } = w.placement
-        {
-            if wn == number {
-                w.placement = SpacePlacement::Desktop { number: fallback };
-            } else if wn > number {
-                w.placement = SpacePlacement::Desktop { number: wn - 1 };
-            }
-        }
     }
 }
 

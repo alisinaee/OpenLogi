@@ -260,7 +260,7 @@ pub use succession::Identity;
 ///      Window sizes / canvas defaults / `Action::{RunLaunchShortcut,
 ///      ApplyWindowSizePreset, AutoLayoutActiveDisplay, ShowArrangeHud,
 ///      ShowWindowMenu}`, `WorkspaceHotkeyTarget::SizePreset`,
-///      `Agent::workspace_window_apply`, `WorkspaceSnapshot::stage`
+///      `Agent::workspace_window_apply`, `Agent::workspace_desktop_add`, `WorkspaceSnapshot::stage`
 ///      (`StageGeometry`), `LiveWindow` stage fields,
 ///      `ProfileOptions::{restore_minimized, stage_manager}`,
 ///      `RestoreStep::ActivateStageWindow`, and
@@ -1666,4 +1666,10 @@ pub trait Agent {
         target: openlogi_workspaces_core::wire::WindowTarget,
         placement: openlogi_core::workspaces::WindowPlacement,
     ) -> Result<openlogi_workspaces_core::model::Rect, openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Create one new macOS Desktop Space on `display_uuid` via Mission Control.
+    /// Returns `Ok(true)` if added, `Ok(false)` if skipped (e.g. under Stage Manager).
+    async fn workspace_desktop_add(
+        display_uuid: String,
+    ) -> Result<bool, openlogi_workspaces_core::wire::WorkspaceError>;
 }
