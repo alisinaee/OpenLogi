@@ -2144,6 +2144,24 @@ fn workspaces_wire_round_trip() {
     );
     assert!(!wire_bytes(&AgentRequest::WorkspaceLiveUndo {}).is_empty());
     assert!(!wire_bytes(&AgentRequest::WorkspaceLiveDismissOverlays {}).is_empty());
+
+    let sc = openlogi_workspaces_core::shortcut::template_three_finder_folders(
+        uuid::Uuid::from_u128(0xABCD),
+        42,
+    );
+    assert_round_trip(&sc);
+    assert_round_trip(&sc.summary());
+    assert_round_trip(&openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Shortcut(sc.id));
+    assert!(!wire_bytes(&AgentRequest::WorkspaceShortcutsList {}).is_empty());
+    assert!(!wire_bytes(&AgentRequest::WorkspaceShortcutGet { id: sc.id }).is_empty());
+    assert!(
+        !wire_bytes(&AgentRequest::WorkspaceShortcutSave {
+            shortcut: sc.clone(),
+        })
+        .is_empty()
+    );
+    assert!(!wire_bytes(&AgentRequest::WorkspaceShortcutDelete { id: sc.id }).is_empty());
+    assert!(!wire_bytes(&AgentRequest::WorkspaceShortcutRun { id: sc.id }).is_empty());
 }
 
 #[test]

@@ -530,6 +530,7 @@ pub(super) fn render_live_canvas(
         );
     }
 
+    let mon_for_sc = active_mon_uuid.clone();
     top_bar = top_bar
         .child(div().flex_1())
         .child(
@@ -555,6 +556,15 @@ pub(super) fn render_live_canvas(
                 .xsmall()
                 .label(tr!("workspaces.live.save_workspace"))
                 .on_click(cx.listener(|v, _, _, cx| v.open_named_capture(cx))),
+        )
+        .child(
+            Button::new("ws-live-save-sc")
+                .outline()
+                .xsmall()
+                .label(tr!("workspaces.live.save_shortcut"))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.create_shortcut_from_live_display(mon_for_sc.clone(), cx);
+                })),
         );
 
     if displays.is_empty() {

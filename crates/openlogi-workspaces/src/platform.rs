@@ -5,6 +5,7 @@ use openlogi_workspaces_core::model::{
 };
 use openlogi_workspaces_core::profile::WindowResizeLimits;
 use openlogi_workspaces_core::restore::LiveWindow;
+use openlogi_workspaces_core::shortcut::Location;
 use openlogi_workspaces_core::wire::SkyLightHealth;
 use thiserror::Error;
 
@@ -136,5 +137,9 @@ pub trait WorkspacePlatform: Send + Sync {
     /// Read Accessibility min/max resize limits (`AXMinimumSize` / `AXMaximumSize`) for `(pid, window_id)`.
     fn read_resize_limits(&self, _pid: i32, _window_id: u32) -> Option<WindowResizeLimits> {
         None
+    }
+    /// Open a folder, file, or URL via an optional handler application (`None` uses default handler).
+    fn open_location(&self, _app: Option<&AppRef>, _location: &Location) -> StepActionOutcome {
+        StepActionOutcome::Failed("not supported on this platform".into())
     }
 }

@@ -654,22 +654,22 @@ Use the Phase 0 answers; adjust thresholds to the measured numbers.
 - **Commit:** `feat(workspaces,gui): add Live Layout, auto layout, live undo and window sizes`.
 
 ### Phase 9 — Shortcuts (R6)
-- [ ] Tests first: `plan_shortcut` for the four acceptance examples (3.7), display roles with 1, 2, 3
+- [x] Tests first: `plan_shortcut` for the four acceptance examples (3.7), display roles with 1, 2, 3
   displays and fallback reporting, Auto vs Per-item layout, Reuse vs New; runner with a fake platform:
   claimed window ids (three Finder windows never share one), acquisition order; store round trip
   under `shortcuts/<uuid>.json` with trash.
-- [ ] `WorkspacePlatform::open_location(app, location)` via `NSWorkspace openURLs:withApplicationAtURL:
+- [x] `WorkspacePlatform::open_location(app, location)` via `NSWorkspace openURLs:withApplicationAtURL:
   configuration:completionHandler:` (objc2; folders default to Finder; non-macOS stub); FFI inventory.
-- [ ] `shortcut_runner.rs`: per item — open or launch → acquire the window (new window id since the
+- [x] `shortcut_runner.rs`: per item — open or launch → acquire the window (new window id since the
   request → window whose `AXDocument` or title contains the location's last path component → the
   app's front window; skip claimed ids; report which rule matched) → Stage Manager activation when
   needed → move to Desktop → place → full screen → short Electron settle pass. Cancellation shares
   `workspace_profile_cancel_run`; the run report lists fallbacks.
-- [ ] Store, RPCs, `WorkspaceSnapshot::shortcuts`, `Action::RunLaunchShortcut`,
+- [x] Store, RPCs, `WorkspaceSnapshot::shortcuts`, `Action::RunLaunchShortcut`,
   `HotkeyTarget::Shortcut`, menu bar section, deeplink `openlogi://workspaces/shortcut/<id>/run` next
   to the existing ones in `crates/openlogi-desktop/src/app/deeplink.rs`.
-- [ ] Sidebar sections and `shortcut_editor.rs` with templates (3.7).
-- [ ] `cargo test -p openlogi-workspaces-core shortcut && cargo test -p openlogi-workspaces shortcut &&
+- [x] Sidebar sections and `shortcut_editor.rs` with templates (3.7).
+- [x] `cargo test -p openlogi-workspaces-core shortcut && cargo test -p openlogi-workspaces shortcut &&
   cargo test -p openlogi-ipc --test wire_format && cargo check -p openlogi-workspaces-core --target
   wasm32-unknown-unknown && cargo clippy -p openlogi-desktop -p openlogi-agent --all-targets -- -D
   warnings` → PASS.

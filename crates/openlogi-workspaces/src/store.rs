@@ -14,6 +14,7 @@ use openlogi_core::binding::KeyCombo;
 use openlogi_core::paths::{PathsError, data_dir};
 use openlogi_workspaces_core::legacy_import::{LegacyImportReport, parse_legacy_profile_json};
 use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
+use openlogi_workspaces_core::shortcut::{LaunchShortcut, LaunchShortcutSummary};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -69,6 +70,82 @@ impl WorkspaceStore {
 
     fn profile_path(&self, id: Uuid) -> PathBuf {
         self.profiles_dir().join(format!("{id}.json"))
+    }
+
+    fn shortcuts_dir(&self) -> PathBuf {
+        self.root.join("shortcuts")
+    }
+
+    fn shortcut_path(&self, id: Uuid) -> PathBuf {
+        self.shortcuts_dir().join(format!("{id}.json"))
+    }
+
+    /// Save `shortcut` atomically under `shortcuts/<uuid>.json`.
+    pub fn save_shortcut(&self, shortcut: &LaunchShortcut) -> Result<(), StoreError> {
+        write_json_atomic(&self.shortcut_path(shortcut.id), shortcut)
+    }
+
+    /// Load a saved shortcut by `id`.
+    pub fn load_shortcut(&self, id: Uuid) -> Result<LaunchShortcut, StoreError> {
+        let path = self.shortcut_path(id);
+        if !path.exists() {
+            return Err(StoreError::NotFound(id));
+        }
+        let bytes = fs::read(path)?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// List all valid saved shortcuts sorted by name (case-insensitive) then UUID.
+    pub fn list_shortcuts(&self) -> Result<Vec<LaunchShortcut>, StoreError> {
+        let dir = self.shortcuts_dir();
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut shortcuts = Vec::new();
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            match fs::read(&path)
+                .map_err(StoreError::from)
+                .and_then(|bytes| Ok(serde_json::from_slice::<LaunchShortcut>(&bytes)?))
+            {
+                Ok(s) => shortcuts.push(s),
+                Err(error) => {
+                    tracing::warn!(path = %path.display(), %error, "skipping unreadable launch shortcut");
+                }
+            }
+        }
+        shortcuts.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(shortcuts)
+    }
+
+    /// List compact summaries for all saved launch shortcuts.
+    pub fn list_shortcut_summaries(&self) -> Result<Vec<LaunchShortcutSummary>, StoreError> {
+        Ok(self
+            .list_shortcuts()?
+            .iter()
+            .map(LaunchShortcut::summary)
+            .collect())
+    }
+
+    /// Soft-delete a shortcut by moving it to `trash/<uuid>.json`.
+    pub fn delete_shortcut_to_trash(&self, id: Uuid) -> Result<(), StoreError> {
+        let src = self.shortcut_path(id);
+        if !src.exists() {
+            return Err(StoreError::NotFound(id));
+        }
+        let trash_dir = self.trash_dir();
+        fs::create_dir_all(&trash_dir)?;
+        let dst = unique_trash_path(&trash_dir, id)?;
+        fs::rename(src, dst)?;
+        Ok(())
     }
 
     /// Save `profile` atomically under `profiles/<uuid>.json`.
@@ -524,5 +601,28 @@ mod tests {
         assert_eq!(loaded.schema_version, 2);
         assert_eq!(loaded, profile);
         assert_eq!(loaded.editor.tools_for("disp-1"), Some(&tools));
+    }
+
+    #[test]
+    fn shortcut_store_round_trip_and_trash() {
+        use openlogi_workspaces_core::shortcut::template_three_finder_folders;
+
+        let dir = TempDir::new().expect("tempdir");
+        let store = WorkspaceStore::new(dir.path().to_path_buf());
+        let sc = template_three_finder_folders(Uuid::from_u128(0x9999), 1_700_000_000_000);
+        store.save_shortcut(&sc).expect("save shortcut");
+
+        let loaded = store.load_shortcut(sc.id).expect("load shortcut");
+        assert_eq!(loaded, sc);
+        let summaries = store.list_shortcut_summaries().expect("list summaries");
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].item_count, 3);
+
+        store
+            .delete_shortcut_to_trash(sc.id)
+            .expect("delete shortcut to trash");
+        assert!(store.load_shortcut(sc.id).is_err());
+        assert!(store.list_shortcut_summaries().unwrap().is_empty());
+        assert!(dir.path().join("trash").join(format!("{}.json", sc.id)).exists());
     }
 }

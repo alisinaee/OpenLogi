@@ -1701,4 +1701,36 @@ pub trait Agent {
 
     /// Dismiss any open Arrange HUD or pointer Window Menu overlay.
     async fn workspace_live_dismiss_overlays();
+
+    /// List compact summaries of all saved Launch Shortcuts.
+    async fn workspace_shortcuts_list() -> Result<
+        Vec<openlogi_workspaces_core::shortcut::LaunchShortcutSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+
+    /// Load a single full Launch Shortcut by UUID.
+    async fn workspace_shortcut_get(
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::LaunchShortcut,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
+
+    /// Save or update a Launch Shortcut atomically on disk and refresh hotkeys.
+    async fn workspace_shortcut_save(
+        shortcut: openlogi_workspaces_core::shortcut::LaunchShortcut,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Move a saved Launch Shortcut to Trash and refresh hotkeys.
+    async fn workspace_shortcut_delete(
+        id: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>;
+
+    /// Run a saved Launch Shortcut against the current live displays/windows.
+    async fn workspace_shortcut_run(
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::ShortcutRunReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    >;
 }

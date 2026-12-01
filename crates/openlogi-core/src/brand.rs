@@ -347,6 +347,11 @@ pub enum DeeplinkCommand {
         /// Profile UUID or name.
         id: String,
     },
+    /// Run a saved Launch Shortcut by UUID.
+    RunWorkspaceShortcut {
+        /// Shortcut UUID string.
+        id: String,
+    },
     /// Open Workspace Studio directly into the "Choose What to Save…" selective capture picker.
     ChooseWorkspaceCapture,
     /// Open Settings directly to the Permissions / Setup page.
@@ -370,6 +375,7 @@ impl DeeplinkCommand {
             | Self::RunWorkspace { .. }
             | Self::CaptureWorkspace { .. }
             | Self::OpenWorkspaceProfile { .. }
+            | Self::RunWorkspaceShortcut { .. }
             | Self::ChooseWorkspaceCapture => "workspaces",
             Self::OpenSwitcher => "switcher",
             Self::OpenClipboard => "clipboard",
@@ -422,6 +428,13 @@ impl DeeplinkCommand {
             Self::OpenWorkspaceProfile { id } => {
                 format!(
                     "{}://workspaces/profile/{}",
+                    Self::SCHEME,
+                    percent_encode(id)
+                )
+            }
+            Self::RunWorkspaceShortcut { id } => {
+                format!(
+                    "{}://workspaces/shortcut/{}/run",
                     Self::SCHEME,
                     percent_encode(id)
                 )
@@ -484,6 +497,11 @@ impl DeeplinkCommand {
                 Some("profile") => {
                     let id = percent_decode(segments.next()?);
                     (!id.is_empty()).then_some(Self::OpenWorkspaceProfile { id })
+                }
+                Some("shortcut") => {
+                    let id = percent_decode(segments.next()?);
+                    let action = segments.next()?;
+                    (action == "run" && !id.is_empty()).then_some(Self::RunWorkspaceShortcut { id })
                 }
                 _ => None,
             };

@@ -1534,6 +1534,56 @@ impl Agent for MockAgent {
         self.workspaces.dismiss_live_overlays();
     }
 
+    async fn workspace_shortcuts_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::shortcut::LaunchShortcutSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.shortcuts_list()
+    }
+
+    async fn workspace_shortcut_get(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::LaunchShortcut,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        self.workspaces.shortcut_get(id)
+    }
+
+    async fn workspace_shortcut_save(
+        self,
+        _: Context,
+        shortcut: openlogi_workspaces_core::shortcut::LaunchShortcut,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.shortcut_save(&shortcut)
+    }
+
+    async fn workspace_shortcut_delete(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        self.workspaces.shortcut_delete(id)
+    }
+
+    async fn workspace_shortcut_run(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::ShortcutRunReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let presets = openlogi_core::workspaces::default_window_size_presets();
+        let gaps = openlogi_core::workspaces::WindowGaps::default();
+        self.workspaces.shortcut_run(id, gaps, presets).await
+    }
+
     async fn set_dpi(self, _: Context, route: DeviceRoute, dpi: Dpi) -> Result<(), WriteError> {
         let mut state = self.state.lock().await;
         let settings = state.settings_for_mut(&route)?;

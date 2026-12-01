@@ -20,9 +20,10 @@ use openlogi_core::workspaces::{
 use openlogi_workspaces_core::arrange::{ArrangeWindow, layout_frames};
 use openlogi_workspaces_core::canvas_tools::{CanvasTile, EditKind, TileEdit, apply_edit};
 use openlogi_workspaces_core::menu::{
-    self, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuProfileInfo, MenuTarget,
-    MenuWindowInfo, TitleMatchKind,
+    self, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuProfileInfo, MenuShortcutInfo,
+    MenuTarget, MenuWindowInfo, TitleMatchKind,
 };
+use openlogi_workspaces_core::shortcut::LaunchShortcutSummary;
 use openlogi_workspaces_core::model::SpacePlacement;
 use openlogi_workspaces_core::placement;
 use openlogi_workspaces_core::profile::{
@@ -335,6 +336,21 @@ impl WorkspacesView {
                     || matches!(st.read(cx).agent_link(), AgentLink::Ready(_))
             }),
         }
+    }
+
+    pub(super) fn menu_context_for_shortcut(
+        &self,
+        sc: &LaunchShortcutSummary,
+        cx: &App,
+    ) -> MenuContext {
+        let mut ctx = self.menu_context_for(None, None, None, cx);
+        ctx.shortcut = Some(MenuShortcutInfo {
+            id: sc.id,
+            name: sc.name.clone(),
+            hotkey: sc.hotkey.clone(),
+            show_in_switcher: sc.show_in_switcher,
+        });
+        ctx
     }
 
     /// Single command dispatch entry point shared by all Studio context menus and ⌘K palette.
@@ -1202,6 +1218,40 @@ impl WorkspacesView {
             }
             MenuCommand::DeleteProfile(id) => {
                 self.delete_profile(id, window, cx);
+            }
+            MenuCommand::RunShortcut(id) | MenuCommand::TestRunShortcut(id) => {
+                self.run_shortcut_by_id(id, cx);
+            }
+            MenuCommand::EditShortcut(id) => {
+                self.select_shortcut(id, cx);
+            }
+            MenuCommand::DuplicateShortcut(id) => {
+                self.duplicate_shortcut_by_id(id, cx);
+            }
+            MenuCommand::RenameShortcut(id) => {
+                self.select_shortcut(id, cx);
+                self.shortcut_name_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
+            }
+            MenuCommand::SetShortcutHotkey(id) => {
+                if self.selected_shortcut_id != Some(id) || self.mode != StudioMode::Shortcut {
+                    self.select_shortcut(id, cx);
+                }
+                self.start_shortcut_hotkey_recording(window, cx);
+            }
+            MenuCommand::AssignShortcutToMouse(id) => {
+                self.assign_profile_to_mouse(id, cx);
+            }
+            MenuCommand::ToggleShortcutShowInSwitcher(id) => {
+                self.toggle_shortcut_switcher(id, cx);
+            }
+            MenuCommand::ExportShortcut(id) => {
+                self.export_shortcut_to_clipboard(id, cx);
+            }
+            MenuCommand::DeleteShortcut(id) => {
+                self.delete_shortcut_by_id(id, cx);
             }
             MenuCommand::ApplySizeToFrontmost(preset_id) => {
                 self.send_window_apply(

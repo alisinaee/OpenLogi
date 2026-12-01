@@ -712,6 +712,69 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
+    /// List compact summaries of all saved Launch Shortcuts.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if the store cannot be read.
+    pub fn shortcuts_list(
+        &self,
+    ) -> Result<Vec<openlogi_workspaces_core::shortcut::LaunchShortcutSummary>, WorkspaceError> {
+        self.manager.shortcuts_list()
+    }
+
+    /// Load a single Launch Shortcut by UUID.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError::NotFound`] if the shortcut does not exist.
+    pub fn shortcut_get(
+        &self,
+        id: Uuid,
+    ) -> Result<openlogi_workspaces_core::shortcut::LaunchShortcut, WorkspaceError> {
+        self.manager.shortcut_get(id)
+    }
+
+    /// Save or update a Launch Shortcut on disk and notify observers.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError::Runtime`] on write failure.
+    pub fn shortcut_save(
+        &self,
+        shortcut: &openlogi_workspaces_core::shortcut::LaunchShortcut,
+    ) -> Result<(), WorkspaceError> {
+        self.manager.shortcut_save(shortcut)?;
+        self.publish(None, true);
+        Ok(())
+    }
+
+    /// Move a Launch Shortcut to Trash and notify observers.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] if the shortcut does not exist or cannot be moved.
+    pub fn shortcut_delete(&self, id: Uuid) -> Result<(), WorkspaceError> {
+        self.manager.shortcut_delete(id)?;
+        self.publish(None, true);
+        Ok(())
+    }
+
+    /// Execute a saved Launch Shortcut against the current displays/windows.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError`] on conflict, missing shortcut, or platform failure.
+    pub async fn shortcut_run(
+        &self,
+        id: Uuid,
+        gaps: WindowGaps,
+        size_presets: Vec<WindowSizePreset>,
+    ) -> Result<openlogi_workspaces_core::shortcut::ShortcutRunReport, WorkspaceError> {
+        let layouts = vec![self.snap.layout()];
+        let res = self
+            .manager
+            .run_shortcut(id, gaps, size_presets, layouts)
+            .await;
+        self.publish(None, false);
+        res
+    }
+
     /// Soft-delete a profile to trash and notify observers.
     ///
     /// # Errors
@@ -1185,6 +1248,7 @@ fn compose_snapshot(
 ) -> WorkspaceSnapshot {
     let platform = manager.platform();
     let profiles = manager.store().list_profile_summaries().unwrap_or_default();
+    let shortcuts = manager.store().list_shortcut_summaries().unwrap_or_default();
     let live_displays = platform.live_displays().unwrap_or_default();
     let stage = platform.stage_geometry(&live_displays);
     WorkspaceSnapshot {
@@ -1198,6 +1262,7 @@ fn compose_snapshot(
         live_displays,
         hotkey_errors: hotkey_errors.to_vec(),
         stage,
+        shortcuts,
     }
 }
 

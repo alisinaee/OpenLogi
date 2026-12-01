@@ -2,13 +2,17 @@
 
 use std::collections::HashSet;
 use std::process::{Child, Command, ExitStatus};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use block2::RcBlock;
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+    NSWorkspace, NSWorkspaceOpenConfiguration,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use openlogi_workspaces_core::model::AppRef;
+use openlogi_workspaces_core::shortcut::Location;
 
 use super::skylight;
 use crate::platform::StepActionOutcome;
@@ -201,4 +205,90 @@ pub fn quit_app(app: &AppRef) -> StepActionOutcome {
         let _ = inst.terminate();
     }
     StepActionOutcome::ok()
+}
+
+fn expand_tilde(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return std::path::PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned();
+    }
+    raw.to_owned()
+}
+
+/// Open `location` (folder, file, or URL) using optional `app` via
+/// `NSWorkspace openURLs:withApplicationAtURL:configuration:completionHandler:` (objc2).
+/// Folders with `app == None` default to Finder (`com.apple.finder`).
+#[must_use]
+pub fn open_location(app: Option<&AppRef>, location: &Location) -> StepActionOutcome {
+    let url = match location {
+        Location::Folder(path) | Location::File(path) => {
+            let expanded = expand_tilde(path);
+            NSURL::fileURLWithPath(&NSString::from_str(&expanded))
+        }
+        Location::Url(raw) => {
+            let Some(u) = NSURL::URLWithString(&NSString::from_str(raw.trim())) else {
+                return StepActionOutcome::Failed(format!("invalid URL: {raw}"));
+            };
+            u
+        }
+    };
+
+    let ws = NSWorkspace::sharedWorkspace();
+    let cfg = NSWorkspaceOpenConfiguration::configuration();
+    cfg.setActivates(true);
+    if matches!(location, Location::Folder(_)) && app.is_some() {
+        cfg.setCreatesNewApplicationInstance(false);
+    }
+
+    let explicit_app = match (app, location) {
+        (Some(a), _) => Some(a.clone()),
+        (None, Location::Folder(_)) => Some(AppRef::new(Some("com.apple.finder"), "Finder")),
+        (None, _) => None,
+    };
+    let app_url = explicit_app.and_then(|a| {
+        if let Some(p) = a.path.as_deref() {
+            Some(NSURL::fileURLWithPath(&NSString::from_str(&expand_tilde(p))))
+        } else {
+            a.bundle_id
+                .as_deref()
+                .and_then(|bid| ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(bid)))
+        }
+    });
+
+    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    let block = RcBlock::new(
+        move |_running: *mut NSRunningApplication, err: *mut NSError| {
+            let outcome = if let Some(e) = unsafe { err.as_ref() } {
+                Err(e.localizedDescription().to_string())
+            } else {
+                Ok(())
+            };
+            let _ = tx.send(outcome);
+        },
+    );
+
+    if let Some(target_app_url) = app_url {
+        let urls = NSArray::from_slice(&[&*url]);
+        ws.openURLs_withApplicationAtURL_configuration_completionHandler(
+            &urls,
+            &target_app_url,
+            &cfg,
+            Some(&block),
+        );
+    } else {
+        ws.openURL_configuration_completionHandler(&url, &cfg, Some(&block));
+    }
+
+    match rx.recv_timeout(OPEN_TIMEOUT) {
+        Ok(Ok(())) => StepActionOutcome::ok(),
+        Ok(Err(msg)) => StepActionOutcome::Failed(msg),
+        Err(_) => StepActionOutcome::Ok {
+            detail: Some("NSWorkspace open completion timed out; continuing window check".to_owned()),
+            frame: None,
+        },
+    }
 }

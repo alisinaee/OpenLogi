@@ -452,7 +452,19 @@ impl Armed {
                         }));
                     }
                     ActionRequest::RunLaunchShortcut(id) => {
-                        tracing::info!(%id, "RunLaunchShortcut dispatched (runner arrives in Phase 9)");
+                        let ws = running.observable.workspaces().clone();
+                        tokio::spawn(async move {
+                            let cfg = openlogi_core::config::Config::load_or_default()
+                                .unwrap_or_default()
+                                .app_settings
+                                .workspaces;
+                            if let Err(err) = ws
+                                .shortcut_run(id, cfg.gaps, cfg.size_presets)
+                                .await
+                            {
+                                tracing::warn!(%id, ?err, "RunLaunchShortcut from mouse button failed");
+                            }
+                        });
                     }
                     ActionRequest::AutoLayoutActiveDisplay(preset) => {
                         let ws = running.observable.workspaces().clone();

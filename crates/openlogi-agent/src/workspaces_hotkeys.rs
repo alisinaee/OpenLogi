@@ -9,6 +9,7 @@ use openlogi_core::config::Config;
 use openlogi_core::workspaces::{WorkspaceHotkeySlot, WorkspaceSettings};
 use openlogi_workspaces_core::profile::WorkspaceProfileSummary;
 use openlogi_workspaces_core::restore::RestoreScope;
+use openlogi_workspaces_core::shortcut::LaunchShortcutSummary;
 use openlogi_workspaces_core::wire::{
     WorkspaceError, WorkspaceHotkeyError, WorkspaceHotkeyTarget,
 };
@@ -22,13 +23,14 @@ pub(crate) struct HotkeyConflict {
     pub(crate) conflict_with: WorkspaceHotkeyTarget,
 }
 
-/// Collect the deterministic set of desired workspace & profile hotkeys.
+/// Collect the deterministic set of desired workspace, profile, shortcut & size hotkeys.
 ///
-/// Global slots (in `BTreeMap` order) win over saved profiles; among profiles,
-/// earlier entries sorted by `(name.to_ascii_lowercase(), id)` win.
+/// Global slots (in `BTreeMap` order) win over saved profiles, then shortcuts,
+/// then window-size presets; within each group entries are sorted case-insensitively by name.
 pub(crate) fn collect_desired_hotkeys(
     settings: &WorkspaceSettings,
     profiles: &[WorkspaceProfileSummary],
+    shortcuts: &[LaunchShortcutSummary],
 ) -> (BTreeMap<WorkspaceHotkeyTarget, KeyCombo>, Vec<HotkeyConflict>) {
     let mut desired = BTreeMap::new();
     let mut conflicts = Vec::new();
@@ -61,6 +63,30 @@ pub(crate) fn collect_desired_hotkeys(
             continue;
         };
         let target = WorkspaceHotkeyTarget::Profile(prof.id);
+        if let Some((_, owner)) = claimed.iter().find(|(c, _)| c == combo) {
+            conflicts.push(HotkeyConflict {
+                target,
+                combo: combo.clone(),
+                conflict_with: *owner,
+            });
+            continue;
+        }
+        claimed.push((combo.clone(), target));
+        desired.insert(target, combo.clone());
+    }
+
+    let mut ordered_shortcuts: Vec<&LaunchShortcutSummary> = shortcuts.iter().collect();
+    ordered_shortcuts.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    for sc in ordered_shortcuts {
+        let Some(combo) = &sc.hotkey else {
+            continue;
+        };
+        let target = WorkspaceHotkeyTarget::Shortcut(sc.id);
         if let Some((_, owner)) = claimed.iter().find(|(c, _)| c == combo) {
             conflicts.push(HotkeyConflict {
                 target,
@@ -107,7 +133,11 @@ pub(crate) fn reconcile_all(observable: &Arc<ObservableState>, settings: &Worksp
         .workspaces()
         .profiles_list()
         .unwrap_or_default();
-    let (desired, conflicts) = collect_desired_hotkeys(settings, &profiles);
+    let shortcuts = observable
+        .workspaces()
+        .shortcuts_list()
+        .unwrap_or_default();
+    let (desired, conflicts) = collect_desired_hotkeys(settings, &profiles, &shortcuts);
     let conflict_errors: Vec<WorkspaceHotkeyError> = conflicts
         .into_iter()
         .map(|c| WorkspaceHotkeyError {
@@ -172,6 +202,25 @@ pub(crate) fn reconcile_all(observable: &Arc<ObservableState>, settings: &Worksp
                             warn!(%id, ?err, "window size preset hotkey failed");
                         }
                     }));
+                }
+                crate::hotkey_macos::HotkeyTarget::Shortcut(id) => {
+                    let ws = obs_fire.workspaces().clone();
+                    rt_fire.spawn(async move {
+                        info!(%id, "running Launch Shortcut from keyboard shortcut");
+                        let cfg = Config::load_or_default()
+                            .unwrap_or_default()
+                            .app_settings
+                            .workspaces;
+                        match ws.shortcut_run(id, cfg.gaps, cfg.size_presets).await {
+                            Ok(_) => {}
+                            Err(WorkspaceError::RunAlreadyInProgress) => {
+                                info!(%id, "shortcut hotkey ignored: run already in progress");
+                            }
+                            Err(err) => {
+                                warn!(%id, ?err, "Launch Shortcut hotkey failed");
+                            }
+                        }
+                    });
                 }
             });
 
@@ -272,6 +321,7 @@ mod tests {
     use openlogi_core::binding::{ActionRingIcon, KeyCombo};
     use openlogi_core::workspaces::{WindowSizeDirection, WorkspaceHotkeySlot, WorkspaceSettings};
     use openlogi_workspaces_core::profile::WorkspaceProfileSummary;
+    use openlogi_workspaces_core::shortcut::LaunchShortcutSummary;
     use openlogi_workspaces_core::wire::WorkspaceHotkeyTarget;
     use uuid::Uuid;
 
@@ -297,7 +347,7 @@ mod tests {
     #[test]
     fn collects_no_hotkeys_when_empty() {
         let settings = WorkspaceSettings::default();
-        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[]);
+        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[], &[]);
         assert!(desired.is_empty());
         assert!(conflicts.is_empty());
     }
@@ -309,7 +359,7 @@ mod tests {
         settings.hotkeys.insert(slot, combo("Ctrl+Alt+Left"));
         let p = profile(1, "Work", Some("Ctrl+Alt+1"));
 
-        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p]);
+        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p], &[]);
         assert!(conflicts.is_empty());
         assert_eq!(
             desired,
@@ -330,7 +380,7 @@ mod tests {
         settings.hotkeys.insert(slot, combo("Ctrl+Alt+1"));
         let p = profile(1, "Work", Some("Ctrl+Alt+1"));
 
-        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p]);
+        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p], &[]);
         assert_eq!(
             desired,
             BTreeMap::from([(WorkspaceHotkeyTarget::Slot(slot), combo("Ctrl+Alt+1"))])
@@ -351,7 +401,7 @@ mod tests {
         let p_beta = profile(2, "Beta", Some("Ctrl+Alt+2"));
         let p_alpha = profile(1, "alpha", Some("Ctrl+Alt+2"));
 
-        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p_beta, p_alpha]);
+        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p_beta, p_alpha], &[]);
         assert_eq!(
             desired,
             BTreeMap::from([(
@@ -373,10 +423,10 @@ mod tests {
     fn deleted_profile_is_absent_from_desired_hotkeys() {
         let settings = WorkspaceSettings::default();
         let p1 = profile(1, "Work", Some("Ctrl+Alt+1"));
-        let (desired, _) = collect_desired_hotkeys(&settings, &[p1]);
+        let (desired, _) = collect_desired_hotkeys(&settings, &[p1], &[]);
         assert_eq!(desired.len(), 1);
 
-        let (after_delete, conflicts) = collect_desired_hotkeys(&settings, &[]);
+        let (after_delete, conflicts) = collect_desired_hotkeys(&settings, &[], &[]);
         assert!(after_delete.is_empty());
         assert!(conflicts.is_empty());
     }
@@ -401,6 +451,11 @@ mod tests {
             HotkeyTarget::from_workspace_target(preset),
             HotkeyTarget::ClipboardToggle
         ));
+        let sc = WorkspaceHotkeyTarget::Shortcut(Uuid::from_u128(11));
+        assert!(!matches!(
+            HotkeyTarget::from_workspace_target(sc),
+            HotkeyTarget::ClipboardToggle
+        ));
     }
 
     #[test]
@@ -412,13 +467,49 @@ mod tests {
         settings.size_presets[1].hotkey = Some(combo("Ctrl+Alt+1"));
         let p1 = profile(1, "Work", Some("Ctrl+Alt+1"));
 
-        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p1]);
+        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p1], &[]);
         assert_eq!(
             desired.get(&WorkspaceHotkeyTarget::SizePreset(preset_id)),
             Some(&combo("Ctrl+Alt+R"))
         );
         assert!(conflicts.iter().any(|c| {
             c.target == WorkspaceHotkeyTarget::SizePreset(second_id)
+                && c.conflict_with == WorkspaceHotkeyTarget::Profile(Uuid::from_u128(1))
+        }));
+    }
+
+    #[test]
+    fn shortcut_hotkey_is_collected_and_defers_to_profiles() {
+        let settings = WorkspaceSettings::default();
+        let p1 = profile(1, "Work", Some("Ctrl+Alt+1"));
+        let sc_ok = LaunchShortcutSummary {
+            id: Uuid::from_u128(20),
+            name: "Finder Folders".to_owned(),
+            icon: ActionRingIcon::Layers,
+            hotkey: Some(combo("Ctrl+Alt+F")),
+            show_in_switcher: true,
+            item_count: 3,
+            display: openlogi_core::workspaces::DisplayRole::Current,
+            updated_at_ms: 0,
+        };
+        let sc_dup = LaunchShortcutSummary {
+            id: Uuid::from_u128(21),
+            name: "Duplicate".to_owned(),
+            icon: ActionRingIcon::Layers,
+            hotkey: Some(combo("Ctrl+Alt+1")),
+            show_in_switcher: true,
+            item_count: 1,
+            display: openlogi_core::workspaces::DisplayRole::Current,
+            updated_at_ms: 0,
+        };
+
+        let (desired, conflicts) = collect_desired_hotkeys(&settings, &[p1], &[sc_ok, sc_dup]);
+        assert_eq!(
+            desired.get(&WorkspaceHotkeyTarget::Shortcut(Uuid::from_u128(20))),
+            Some(&combo("Ctrl+Alt+F"))
+        );
+        assert!(conflicts.iter().any(|c| {
+            c.target == WorkspaceHotkeyTarget::Shortcut(Uuid::from_u128(21))
                 && c.conflict_with == WorkspaceHotkeyTarget::Profile(Uuid::from_u128(1))
         }));
     }

@@ -86,6 +86,18 @@ pub fn dispatch(command: &DeeplinkCommand, cx: &mut gpui::App) {
                 cx,
             );
         }
+        Cmd::RunWorkspaceShortcut { id } => {
+            let parsed = uuid::Uuid::parse_str(id).ok();
+            windows::main_window::with_workspaces_view(
+                move |ws, cx| {
+                    ws.refresh_from_agent(cx);
+                    if let Some(uuid) = parsed {
+                        ws.run_shortcut_by_id(uuid, cx);
+                    }
+                },
+                cx,
+            );
+        }
         Cmd::OpenSetup => {
             windows::main_window::ensure(cx);
             #[cfg(any(target_os = "macos", target_os = "linux"))]

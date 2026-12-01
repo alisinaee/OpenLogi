@@ -20,6 +20,7 @@ pub mod profile;
 pub mod recording;
 pub mod restore;
 pub mod rules;
+pub mod shortcut;
 pub mod spaces;
 pub mod stage_manager;
 pub mod studio_map;

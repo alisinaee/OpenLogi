@@ -63,10 +63,12 @@ pub(crate) enum HotkeyTarget {
     ClipboardToggle,
     /// Global workspace or window-management slot.
     Workspace(WorkspaceHotkeySlot),
-    /// Run a saved workspace profile by UUID.
+    /// Saved workspace profile by UUID.
     WorkspaceProfile(Uuid),
     /// Apply a saved window-size preset by UUID.
     SizePreset(Uuid),
+    /// Run a saved Launch Shortcut by UUID.
+    Shortcut(Uuid),
 }
 
 impl HotkeyTarget {
@@ -82,6 +84,9 @@ impl HotkeyTarget {
             }
             openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::SizePreset(id) => {
                 Self::SizePreset(id)
+            }
+            openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Shortcut(id) => {
+                Self::Shortcut(id)
             }
         }
     }
@@ -100,13 +105,19 @@ impl HotkeyTarget {
             Self::SizePreset(id) => {
                 Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::SizePreset(id))
             }
+            Self::Shortcut(id) => {
+                Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Shortcut(id))
+            }
         }
     }
 
     const fn is_workspace(self) -> bool {
         matches!(
             self,
-            Self::Workspace(_) | Self::WorkspaceProfile(_) | Self::SizePreset(_)
+            Self::Workspace(_)
+                | Self::WorkspaceProfile(_)
+                | Self::SizePreset(_)
+                | Self::Shortcut(_)
         )
     }
 }

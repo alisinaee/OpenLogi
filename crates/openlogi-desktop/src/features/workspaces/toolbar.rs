@@ -35,7 +35,20 @@ pub(super) fn render_toolbar(
     let has_profile = view.selected_profile_id.is_some();
     let is_dirty = view.draft.as_ref().is_some_and(DraftSession::is_dirty);
 
-    let (title_text, subtitle_text) = if let Some(prof) = view.active_profile() {
+    let (title_text, subtitle_text) = if view.mode == StudioMode::Shortcut {
+        if let Some(sc) = view.editing_shortcut.as_ref() {
+            (
+                sc.name.clone(),
+                tr!("workspaces.shortcuts.item_count", count => sc.items.len().to_string())
+                    .to_string(),
+            )
+        } else {
+            (
+                tr!("workspaces.sidebar.section_shortcuts").to_string(),
+                tr!("workspaces.toolbar.no_profile").to_string(),
+            )
+        }
+    } else if let Some(prof) = view.active_profile() {
         (
             prof.name.clone(),
             tr!(

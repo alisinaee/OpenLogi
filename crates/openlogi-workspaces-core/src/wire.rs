@@ -10,6 +10,7 @@ use crate::arrange::ArrangeSuggestion;
 use crate::model::{DisplayIdentity, Point, Rect};
 use crate::profile::WorkspaceProfileSummary;
 use crate::restore::RunProgress;
+use crate::shortcut::LaunchShortcutSummary;
 use crate::stage_manager::StageGeometry;
 
 /// Overall SkyLight capability health on macOS.
@@ -52,6 +53,8 @@ pub enum WorkspaceHotkeyTarget {
     Profile(Uuid),
     /// Named window-size preset UUID.
     SizePreset(Uuid),
+    /// Saved Launch Shortcut UUID.
+    Shortcut(Uuid),
 }
 
 /// Which OS window a placement or action targets.
@@ -105,6 +108,9 @@ pub struct WorkspaceSnapshot {
     /// Stage Manager state & reserved strip geometry per display.
     #[serde(default)]
     pub stage: Vec<StageGeometry>,
+    /// Compact summaries of all saved Launch Shortcuts.
+    #[serde(default)]
+    pub shortcuts: Vec<LaunchShortcutSummary>,
 }
 
 /// Selector union used by selective workspace capture.

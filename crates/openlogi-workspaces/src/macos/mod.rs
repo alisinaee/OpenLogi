@@ -19,6 +19,7 @@ use openlogi_workspaces_core::model::{
 };
 use openlogi_workspaces_core::profile::WindowResizeLimits;
 use openlogi_workspaces_core::restore::LiveWindow;
+use openlogi_workspaces_core::shortcut::Location;
 use openlogi_workspaces_core::stage_manager::{
     StageGeometry, StripEdge, annotate_live_windows, is_strip_thumbnail_shape,
 };
@@ -235,6 +236,10 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
 
     fn read_resize_limits(&self, pid: i32, window_id: u32) -> Option<WindowResizeLimits> {
         ax::read_resize_limits(pid, window_id)
+    }
+
+    fn open_location(&self, app: Option<&AppRef>, location: &Location) -> StepActionOutcome {
+        app_launcher::open_location(app, location)
     }
 }
 

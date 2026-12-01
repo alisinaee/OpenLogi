@@ -1454,6 +1454,81 @@ impl Agent for AgentServer {
     async fn workspace_live_dismiss_overlays(self, _: Context) {
         self.observable.workspaces().dismiss_live_overlays();
     }
+
+    async fn workspace_shortcuts_list(
+        self,
+        _: Context,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::shortcut::LaunchShortcutSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.shortcuts_list())
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_shortcut_get(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::LaunchShortcut,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let ws = self.observable.workspaces().clone();
+        tokio::task::spawn_blocking(move || ws.shortcut_get(id))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
+    }
+
+    async fn workspace_shortcut_save(
+        self,
+        _: Context,
+        shortcut: openlogi_workspaces_core::shortcut::LaunchShortcut,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        let res = tokio::task::spawn_blocking(move || ws.shortcut_save(&shortcut))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?;
+        if res.is_ok() {
+            self.reconcile_workspace_hotkeys(None);
+        }
+        res
+    }
+
+    async fn workspace_shortcut_delete(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        let ws = self.observable.workspaces().clone();
+        let res = tokio::task::spawn_blocking(move || ws.shortcut_delete(id))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?;
+        if res.is_ok() {
+            self.reconcile_workspace_hotkeys(None);
+        }
+        res
+    }
+
+    async fn workspace_shortcut_run(
+        self,
+        _: Context,
+        id: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::ShortcutRunReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        let cfg = openlogi_core::config::Config::load_or_default()
+            .unwrap_or_default()
+            .app_settings
+            .workspaces;
+        self.observable
+            .workspaces()
+            .shortcut_run(id, cfg.gaps, cfg.size_presets)
+            .await
+    }
 }
 
 /// Close the click-mode switcher and open the clipboard panel over the app it

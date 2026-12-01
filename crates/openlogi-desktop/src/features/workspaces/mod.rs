@@ -20,6 +20,7 @@ mod live_mode;
 mod onboarding;
 mod palette;
 mod preview_modal;
+mod shortcut_editor;
 mod sidebar;
 pub(crate) mod stage_strip;
 mod toolbar;
@@ -53,6 +54,7 @@ use openlogi_workspaces_core::profile::{
 };
 use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
 use openlogi_workspaces_core::rules::{check_shortcut_conflict, suggest_free_shortcut};
+use openlogi_workspaces_core::shortcut::{LaunchShortcut, LaunchShortcutSummary};
 use openlogi_workspaces_core::studio_map::{DraftSession, compute_column_widths};
 use openlogi_workspaces_core::wire::{
     CaptureSelector, SkyLightHealth, WorkspaceCompareReport, WorkspaceHotkeyError,
@@ -124,6 +126,13 @@ pub(super) enum StatusBanner {
     LiveFailed(String),
     DesktopAdded,
     DesktopAddSkipped,
+    ShortcutSaved,
+    ShortcutDeleted,
+    ShortcutRunFinished {
+        succeeded: usize,
+        total: usize,
+    },
+    ShortcutFailed(String),
 }
 
 impl StatusBanner {
@@ -200,6 +209,16 @@ impl StatusBanner {
             Self::LiveFailed(msg) => tr!("workspaces.live.status_failed", message => msg.clone()),
             Self::DesktopAdded => tr!("workspaces.live.status_desktop_added"),
             Self::DesktopAddSkipped => tr!("workspaces.canvas.stage_add_desktop_unavailable"),
+            Self::ShortcutSaved => tr!("workspaces.shortcuts.status_saved"),
+            Self::ShortcutDeleted => tr!("workspaces.shortcuts.status_deleted"),
+            Self::ShortcutRunFinished { succeeded, total } => tr!(
+                "workspaces.shortcuts.status_ran",
+                succeeded => succeeded.to_string(),
+                total => total.to_string()
+            ),
+            Self::ShortcutFailed(msg) => {
+                tr!("workspaces.shortcuts.status_failed", message => msg.clone())
+            }
         }
     }
 }
@@ -281,6 +300,7 @@ pub(super) enum StudioMode {
     Edit,
     Live,
     Layouts,
+    Shortcut,
 }
 
 /// Active tab inside the right Details Inspector.
@@ -328,6 +348,19 @@ pub struct WorkspacesView {
     pub(super) selected_profile_id: Option<Uuid>,
     pub(super) loaded_profile: Option<WorkspaceProfile>,
     pub(super) draft: Option<DraftSession>,
+    pub(super) shortcuts: Vec<LaunchShortcutSummary>,
+    pub(super) selected_shortcut_id: Option<Uuid>,
+    pub(super) editing_shortcut: Option<LaunchShortcut>,
+    pub(super) shortcut_dirty: bool,
+    pub(super) shortcut_recording_hotkey: bool,
+    pub(super) shortcut_name_input: Entity<InputState>,
+    #[expect(
+        dead_code,
+        reason = "held to keep the shortcut-name InputState subscription alive"
+    )]
+    shortcut_name_sub: Subscription,
+    pub(super) pending_shortcut_name_sync: Option<String>,
+    pub(super) shortcut_url_input: Entity<InputState>,
     pub(super) selected_window_id: Option<Uuid>,
     pub(super) active_space_by_display: BTreeMap<String, SpaceSelection>,
     pub(super) active_monitor_uuid: Option<String>,
@@ -517,6 +550,30 @@ impl WorkspacesView {
             }
         });
 
+        let shortcut_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.shortcuts.name_placeholder"))
+        });
+        let shortcut_name_sub =
+            cx.subscribe(&shortcut_name_input, |this, input, event: &InputEvent, cx| {
+                if matches!(
+                    event,
+                    InputEvent::Change | InputEvent::Blur | InputEvent::PressEnter { .. }
+                ) && this.mode == StudioMode::Shortcut
+                {
+                    let next_name = input.read(cx).value().to_string();
+                    if let Some(sc) = this.editing_shortcut.as_mut()
+                        && sc.name != next_name
+                    {
+                        sc.name = next_name;
+                        this.shortcut_dirty = true;
+                        cx.notify();
+                    }
+                }
+            });
+        let shortcut_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("workspaces.shortcuts.url_placeholder"))
+        });
+
         let studio = AppState::try_global(cx).map(|s| s.read(cx).workspace_settings().studio);
         let sidebar_shown = studio.as_ref().map_or(true, |st| st.sidebar_visible);
         let inspector_shown = studio.as_ref().map_or(false, |st| !st.inspector_collapsed);
@@ -542,6 +599,15 @@ impl WorkspacesView {
             selected_profile_id: None,
             loaded_profile: None,
             draft: None,
+            shortcuts: Vec::new(),
+            selected_shortcut_id: None,
+            editing_shortcut: None,
+            shortcut_dirty: false,
+            shortcut_recording_hotkey: false,
+            shortcut_name_input,
+            shortcut_name_sub,
+            pending_shortcut_name_sync: None,
+            shortcut_url_input,
             selected_window_id: None,
             active_space_by_display: BTreeMap::new(),
             active_monitor_uuid: None,
@@ -683,6 +749,16 @@ impl WorkspacesView {
                 .is_focused(window)
             || self
                 .apps_search
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .shortcut_name_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .shortcut_url_input
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window)
@@ -1455,6 +1531,7 @@ impl WorkspacesView {
                     icon_ids.extend(prof.windows.iter().filter_map(|w| w.app.bundle_id.clone()));
                 }
                 view.profiles = snap.profiles;
+                view.shortcuts = snap.shortcuts;
                 view.live_displays = snap.live_displays;
                 view.live_spaces = spaces;
                 view.live_windows = live_windows;
@@ -2012,6 +2089,7 @@ impl WorkspacesView {
             self.enter_edit_mode(cx);
         }
         self.hotkey_conflict = None;
+        self.shortcut_recording_hotkey = false;
         self.hotkey_recorder = Some(ShortcutRecorder::start(&self.hotkey_focus, window, cx));
         cx.notify();
     }
@@ -2046,11 +2124,19 @@ impl WorkspacesView {
             }
         }
         for prof in &self.profiles {
-            if Some(prof.id) == self.selected_profile_id {
+            if Some(prof.id) == self.selected_profile_id && !self.shortcut_recording_hotkey {
                 continue;
             }
             if let Some(combo) = &prof.hotkey {
                 out.push((prof.name.clone(), combo.clone()));
+            }
+        }
+        for sc in &self.shortcuts {
+            if self.shortcut_recording_hotkey && Some(sc.id) == self.selected_shortcut_id {
+                continue;
+            }
+            if let Some(combo) = &sc.hotkey {
+                out.push((sc.name.clone(), combo.clone()));
             }
         }
         (out, clip)
@@ -2459,12 +2545,18 @@ impl RecordsShortcut for WorkspacesView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let for_shortcut = self.shortcut_recording_hotkey || self.mode == StudioMode::Shortcut;
         self.hotkey_recorder = None;
+        self.shortcut_recording_hotkey = false;
         if let Recording::Chord(combo) = recording {
             let (existing, clip) = self.collect_taken_hotkeys(cx);
             self.hotkey_conflict = check_shortcut_conflict(&combo, &existing, clip.as_ref())
                 .map(|c| c.conflict_with);
-            self.mutate_draft(|p| p.options.hotkey = Some(combo), cx);
+            if for_shortcut {
+                self.mutate_editing_shortcut(|sc| sc.hotkey = Some(combo), cx);
+            } else {
+                self.mutate_draft(|p| p.options.hotkey = Some(combo), cx);
+            }
         }
         cx.notify();
     }
@@ -2513,6 +2605,25 @@ impl Render for WorkspacesView {
             window,
             cx,
         );
+        crate::ui::components::localize_placeholder(
+            &self.shortcut_name_input,
+            tr!("workspaces.shortcuts.name_placeholder"),
+            window,
+            cx,
+        );
+        crate::ui::components::localize_placeholder(
+            &self.shortcut_url_input,
+            tr!("workspaces.shortcuts.url_placeholder"),
+            window,
+            cx,
+        );
+        if let Some(next_sc_name) = self.pending_shortcut_name_sync.take() {
+            let current = self.shortcut_name_input.read(cx).value().to_string();
+            if current != next_sc_name {
+                self.shortcut_name_input
+                    .update(cx, |input, cx| input.set_value(next_sc_name, window, cx));
+            }
+        }
         if let Some(next_name) = self.pending_name_sync.take() {
             let current = self.name_input.read(cx).value().to_string();
             if current != next_name {
@@ -2557,6 +2668,9 @@ impl Render for WorkspacesView {
                 .into_any_element()
         } else if self.mode == StudioMode::Live {
             live_mode::render_live_canvas(self, &pal, cols.canvas_w, canvas_h, cx)
+                .into_any_element()
+        } else if self.mode == StudioMode::Shortcut {
+            shortcut_editor::render_shortcut_editor(self, &pal, cols.canvas_w, canvas_h, cx)
                 .into_any_element()
         } else {
             canvas::render_canvas(self, &pal, cols.canvas_w, canvas_h, cx).into_any_element()

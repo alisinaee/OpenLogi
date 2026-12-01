@@ -100,6 +100,17 @@ pub(super) fn collect_palette_items(view: &WorkspacesView, cx: &App) -> Vec<Pale
         });
     }
 
+    for sc in &view.shortcuts {
+        out.push(PaletteEntry {
+            command: MenuCommand::RunShortcut(sc.id),
+            label_key: "workspaces.palette.run_profile",
+            dynamic_label: Some(sc.name.clone()),
+            category_key: "workspaces.sidebar.section_shortcuts",
+            key_hint: None,
+            shortcut: sc.hotkey.clone(),
+        });
+    }
+
     let presets = AppState::try_global(cx).map_or_else(
         default_window_size_presets,
         |s| s.read(cx).workspace_settings().size_presets.clone(),

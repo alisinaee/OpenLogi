@@ -14,6 +14,7 @@ pub mod engine;
 pub mod macos;
 pub mod pin_watcher;
 pub mod platform;
+pub mod shortcut_runner;
 pub mod snap;
 pub mod space_backup;
 pub mod space_guard;

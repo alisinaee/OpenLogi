@@ -35,6 +35,22 @@ pub(super) fn render_sidebar(
     let is_dirty = view.draft.as_ref().is_some_and(DraftSession::is_dirty);
     let mut list = v_flex().gap_1().w_full().flex_1();
 
+    list = list.child(
+        h_flex()
+            .px_2()
+            .pt_0p5()
+            .pb_1()
+            .justify_between()
+            .items_center()
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(pal.text_muted)
+                    .child(tr!("workspaces.sidebar.section_workspaces")),
+            ),
+    );
+
     if view.profiles.is_empty() {
         list = list.child(
             v_flex()
@@ -252,6 +268,179 @@ pub(super) fn render_sidebar(
                     )
                     .context_menu(move |menu, window, cx| {
                         populate_popup_menu(menu, &row_entries, row_weak.clone(), window, cx)
+                    }),
+            );
+        }
+    }
+
+    // Shortcuts section in the sidebar.
+    list = list.child(
+        h_flex()
+            .px_2()
+            .pt_3()
+            .pb_1()
+            .justify_between()
+            .items_center()
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(pal.text_muted)
+                    .child(tr!("workspaces.sidebar.section_shortcuts")),
+            )
+            .child(
+                Button::new("ws-new-shortcut-hdr")
+                    .ghost()
+                    .xsmall()
+                    .label("+")
+                    .on_click(cx.listener(|v, _, _, cx| v.create_shortcut_from_template(0, cx))),
+            ),
+    );
+    if view.shortcuts.is_empty() {
+        list = list.child(
+            div()
+                .px_2p5()
+                .py_1p5()
+                .text_caption()
+                .text_color(pal.text_muted)
+                .child(tr!("workspaces.shortcuts.sidebar_empty")),
+        );
+    } else {
+        for sc in &view.shortcuts {
+            let sid = sc.id;
+            let selected = view.mode == super::StudioMode::Shortcut
+                && view.selected_shortcut_id == Some(sid);
+            let sc_subtitle = tr!(
+                "workspaces.shortcuts.item_count",
+                count => sc.item_count.to_string()
+            )
+            .to_string();
+            let hk_pill = sc.hotkey.as_ref().map(|c| c.compact_macos_label());
+            let sc_ctx = view.menu_context_for_shortcut(sc, cx);
+            let sc_entries = menu::build(MenuTarget::ShortcutRow { shortcut_id: sid }, &sc_ctx);
+            let sc_weak = cx.entity().downgrade();
+            list = list.child(
+                div()
+                    .id(("ws-shortcut-row", sid.as_u128() as usize))
+                    .group("sc-row")
+                    .px_2p5()
+                    .py_2()
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .bg(if selected {
+                        rgba(0x2628_38ff)
+                    } else {
+                        rgba(0x0000_0000)
+                    })
+                    .border_1()
+                    .border_color(if selected {
+                        rgba(0x464a_66ff)
+                    } else {
+                        rgba(0x0000_0000)
+                    })
+                    .hover(|el| {
+                        el.bg(if selected {
+                            rgba(0x2628_38ff)
+                        } else {
+                            rgba(0x1b1c_24ff)
+                        })
+                    })
+                    .on_click(cx.listener(move |v, _, _, cx| v.select_shortcut(sid, cx)))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .rounded(px(5.0))
+                                    .bg(if selected {
+                                        rgba(0x5c6b_f033)
+                                    } else {
+                                        rgba(0x1e20_2aff)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(11.0))
+                                    .text_color(if selected {
+                                        rgba(0x8896_ffff).into()
+                                    } else {
+                                        pal.text_muted
+                                    })
+                                    .child("⚡"),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0()
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_size(px(12.5))
+                                                    .font_weight(if selected {
+                                                        gpui::FontWeight::SEMIBOLD
+                                                    } else {
+                                                        gpui::FontWeight::MEDIUM
+                                                    })
+                                                    .text_color(pal.text_primary)
+                                                    .truncate()
+                                                    .child(sc.name.clone()),
+                                            )
+                                            .when_some(hk_pill, |r, pill| {
+                                                r.child(
+                                                    div()
+                                                        .px_1()
+                                                        .py_0()
+                                                        .rounded(px(4.0))
+                                                        .bg(pal.control)
+                                                        .text_size(px(10.0))
+                                                        .text_color(pal.text_muted)
+                                                        .child(pill),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .id(("sc-row-run", sid.as_u128() as usize))
+                                                    .px_1()
+                                                    .py_0p5()
+                                                    .rounded(px(4.0))
+                                                    .text_size(px(10.5))
+                                                    .text_color(pal.text_muted)
+                                                    .opacity(if selected { 1.0 } else { 0.0 })
+                                                    .group_hover("sc-row", |s| s.opacity(1.0))
+                                                    .hover(|s| {
+                                                        s.bg(rgba(0x3a3e_58ff))
+                                                            .text_color(pal.text_primary)
+                                                    })
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        |_, _, cx| cx.stop_propagation(),
+                                                    )
+                                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                                        v.run_shortcut_by_id(sid, cx);
+                                                    }))
+                                                    .child("▶"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(pal.text_muted)
+                                            .truncate()
+                                            .child(sc_subtitle),
+                                    ),
+                            ),
+                    )
+                    .context_menu(move |menu, window, cx| {
+                        populate_popup_menu(menu, &sc_entries, sc_weak.clone(), window, cx)
                     }),
             );
         }

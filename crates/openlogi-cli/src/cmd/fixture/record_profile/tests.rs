@@ -781,6 +781,49 @@ impl Agent for TestAgent {
     async fn workspace_live_dismiss_overlays(self, _: TarpcContext) {
         unreachable!("profile capture must not dismiss live overlays")
     }
+    async fn workspace_shortcuts_list(
+        self,
+        _: TarpcContext,
+    ) -> Result<
+        Vec<openlogi_workspaces_core::shortcut::LaunchShortcutSummary>,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not list shortcuts")
+    }
+    async fn workspace_shortcut_get(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::LaunchShortcut,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not load shortcuts")
+    }
+    async fn workspace_shortcut_save(
+        self,
+        _: TarpcContext,
+        _: openlogi_workspaces_core::shortcut::LaunchShortcut,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not save shortcuts")
+    }
+    async fn workspace_shortcut_delete(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+        unreachable!("profile capture must not delete shortcuts")
+    }
+    async fn workspace_shortcut_run(
+        self,
+        _: TarpcContext,
+        _: uuid::Uuid,
+    ) -> Result<
+        openlogi_workspaces_core::shortcut::ShortcutRunReport,
+        openlogi_workspaces_core::wire::WorkspaceError,
+    > {
+        unreachable!("profile capture must not run shortcuts")
+    }
     async fn reload_saved_config(
         self,
         _: TarpcContext,

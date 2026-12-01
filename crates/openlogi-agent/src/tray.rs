@@ -45,6 +45,7 @@ use openlogi_core::config::AppIcon;
 use openlogi_hid::DeviceIoSignal;
 use openlogi_workspaces_core::profile::WorkspaceProfileSummary;
 use openlogi_workspaces_core::restore::RestoreScope;
+use openlogi_workspaces_core::shortcut::LaunchShortcutSummary;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -198,6 +199,7 @@ struct WorkspacesMenu {
     observable: Arc<ObservableState>,
     accessibility_granted: bool,
     profiles: Vec<WorkspaceProfileSummary>,
+    shortcuts: Vec<LaunchShortcutSummary>,
     last_restored: Option<Uuid>,
     capturing_in_3s: bool,
 }
@@ -214,6 +216,7 @@ pub fn follow_workspaces(observable: Arc<ObservableState>) {
             if changed {
                 let acc = obs.snapshot.accessibility_granted;
                 let profiles = obs.snapshot.profiles.clone();
+                let shortcuts = obs.snapshot.shortcuts.clone();
                 let last_restored = obs.snapshot.last_restored_profile;
                 let obs_clone = Arc::clone(&observable);
                 DispatchQueue::main().exec_async(move || {
@@ -223,6 +226,7 @@ pub fn follow_workspaces(observable: Arc<ObservableState>) {
                         observable: obs_clone,
                         accessibility_granted: acc,
                         profiles,
+                        shortcuts,
                         last_restored,
                         capturing_in_3s: prev_countdown,
                     }));
@@ -293,6 +297,29 @@ fn add_workspace_items(menu: &objc2_app_kit::NSMenu, mtm: MainThreadMarker, targ
                 if ws.last_restored == Some(prof.id) {
                     item.setState(objc2_app_kit::NSControlStateValueOn);
                 }
+                if !ws.accessibility_granted {
+                    item.setEnabled(false);
+                }
+                menu.addItem(&item);
+            }
+        }
+        if !ws.shortcuts.is_empty() {
+            status_item::add_separator(menu, mtm);
+            for (idx, sc) in ws.shortcuts.iter().enumerate() {
+                let shortcut_suffix = sc
+                    .hotkey
+                    .as_ref()
+                    .map_or_else(String::new, |combo| format!("   {}", combo.compact_macos_label()));
+                let title = format!("Run {}{shortcut_suffix}", sc.name);
+                let tag = isize::try_from(idx).unwrap_or(isize::MAX);
+                let item = status_item::new_tagged_action_item(
+                    mtm,
+                    &title,
+                    sel!(runWorkspaceShortcut:),
+                    target,
+                    tag,
+                );
+                status_item::set_sf_symbol(&item, "bolt.fill");
                 if !ws.accessibility_granted {
                     item.setEnabled(false);
                 }
@@ -532,6 +559,40 @@ define_class!(
                                     id,
                                     RestoreScope::whole(),
                                     false,
+                                ));
+                            }
+                        });
+                }
+            });
+        }
+
+        #[unsafe(method(runWorkspaceShortcut:))]
+        fn run_workspace_shortcut(&self, sender: Option<&AnyObject>) {
+            let Some(sender) = sender else {
+                return;
+            };
+            let Some(item) = sender.downcast_ref::<NSMenuItem>() else {
+                return;
+            };
+            let Ok(idx) = usize::try_from(item.tag()) else {
+                return;
+            };
+            with_workspaces(|ws| {
+                if let Some(sc) = ws.shortcuts.get(idx) {
+                    let id = sc.id;
+                    let obs = Arc::clone(&ws.observable);
+                    let _ = std::thread::Builder::new()
+                        .name("tray-sc-run".into())
+                        .spawn(move || {
+                            if let Ok(rt) = openlogi_core::worker::runtime() {
+                                let cfg = openlogi_core::config::Config::load_or_default()
+                                    .unwrap_or_default()
+                                    .app_settings
+                                    .workspaces;
+                                let _ = rt.block_on(obs.workspaces().shortcut_run(
+                                    id,
+                                    cfg.gaps,
+                                    cfg.size_presets,
                                 ));
                             }
                         });

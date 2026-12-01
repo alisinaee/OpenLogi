@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use openlogi_core::workspaces::{WindowGaps, WindowSizePreset};
 use openlogi_workspaces_core::display_map::{match_displays, monitor_set_key, remap_frame};
+use openlogi_workspaces_core::layout::ZoneLayout;
 use openlogi_workspaces_core::model::{
     DisplayIdentity, DisplaySpaces, Rect, SpaceKind, SpacePlacement,
 };
@@ -16,6 +18,9 @@ use openlogi_workspaces_core::profile::{
 use openlogi_workspaces_core::restore::{
     LiveWindow, RestorePlan, RestoreReport, RestoreScope, RestoreStep, RunProgress,
     StepOutcomeKind, StepResult, build_restore_plan, match_windows,
+};
+use openlogi_workspaces_core::shortcut::{
+    LaunchShortcut, LaunchShortcutSummary, ShortcutLiveContext, ShortcutRunReport,
 };
 use openlogi_workspaces_core::wire::{
     CaptureSelector, WindowCompareEntry, WindowCompareStatus, WorkspaceCompareReport,
@@ -835,6 +840,101 @@ impl WorkspaceManager {
             StepActionOutcome::Skipped(_) => Ok(false),
             StepActionOutcome::Failed(err) => Err(WorkspaceError::Runtime(err)),
         }
+    }
+
+    /// List compact summaries of all saved Launch Shortcuts.
+    pub fn shortcuts_list(&self) -> Result<Vec<LaunchShortcutSummary>, WorkspaceError> {
+        self.store.list_shortcut_summaries().map_err(map_store_err)
+    }
+
+    /// Load a single full Launch Shortcut by UUID.
+    pub fn shortcut_get(&self, id: Uuid) -> Result<LaunchShortcut, WorkspaceError> {
+        self.store.load_shortcut(id).map_err(map_store_err)
+    }
+
+    /// Save or update a Launch Shortcut atomically on disk.
+    pub fn shortcut_save(&self, shortcut: &LaunchShortcut) -> Result<(), WorkspaceError> {
+        self.store.save_shortcut(shortcut).map_err(map_store_err)
+    }
+
+    /// Move a Launch Shortcut file to the Trash.
+    pub fn shortcut_delete(&self, id: Uuid) -> Result<(), WorkspaceError> {
+        self.store.delete_shortcut_to_trash(id).map_err(map_store_err)
+    }
+
+    /// Execute a saved Launch Shortcut under single-flight locking and
+    /// cooperative cancellation (shared with [`Self::cancel_run`]).
+    pub async fn run_shortcut(
+        &self,
+        id: Uuid,
+        gaps: WindowGaps,
+        size_presets: Vec<WindowSizePreset>,
+        layouts: Vec<ZoneLayout>,
+    ) -> Result<ShortcutRunReport, WorkspaceError> {
+        let Ok(_run_guard) = self.run_lock.try_lock() else {
+            return Err(WorkspaceError::RunAlreadyInProgress);
+        };
+        if !self.platform.accessibility_granted() {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        let shortcut = self.store.load_shortcut(id).map_err(map_store_err)?;
+        let displays = self
+            .platform_call(|p| p.live_displays())
+            .await
+            .map_err(map_platform_err)?;
+        let pointer = self.blocking(|p| p.pointer_location()).await.ok().flatten();
+        let current_display_uuid = self
+            .blocking(|p| {
+                p.live_windows()
+                    .ok()
+                    .and_then(|wins| wins.into_iter().find(|w| w.is_on_screen))
+                    .and_then(|w| w.display_uuid)
+            })
+            .await
+            .ok()
+            .flatten();
+        let stage = self
+            .blocking({
+                let displays_clone = displays.clone();
+                move |p| p.stage_geometry(&displays_clone)
+            })
+            .await
+            .unwrap_or_default();
+        let live_ctx = ShortcutLiveContext {
+            displays,
+            pointer,
+            current_display_uuid,
+            stage,
+            gaps,
+            size_presets,
+            layouts,
+        };
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut slot = self
+                .active_cancel
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *slot = Some(Arc::clone(&cancel));
+        }
+
+        let platform = Arc::clone(&self.platform);
+        let cancel_bg = Arc::clone(&cancel);
+        let res = tokio::task::spawn_blocking(move || {
+            crate::shortcut_runner::execute_shortcut(&shortcut, &live_ctx, platform.as_ref(), &cancel_bg)
+        })
+        .await
+        .map_err(|e| WorkspaceError::Runtime(format!("shortcut task failed: {e}")));
+
+        {
+            let mut slot = self
+                .active_cancel
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *slot = None;
+        }
+        res
     }
 }
 
