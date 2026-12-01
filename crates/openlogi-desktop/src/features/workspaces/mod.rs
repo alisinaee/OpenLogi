@@ -20,9 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, actions, div,
-    prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window,
+    actions, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     WindowExt as _,
@@ -32,6 +32,7 @@ use gpui_component::{
     input::{InputEvent, InputState},
     v_flex,
 };
+use openlogi_core::binding::KeyCombo;
 use openlogi_workspaces_core::display_map::monitor_set_key;
 use openlogi_workspaces_core::layout::{LayoutPreset, ZoneLayout};
 use openlogi_workspaces_core::model::{
@@ -42,19 +43,30 @@ use openlogi_workspaces_core::profile::{
     WorkspaceProfile, WorkspaceProfileSummary,
 };
 use openlogi_workspaces_core::restore::{LiveWindow, RestorePlan, RestoreScope};
+use openlogi_workspaces_core::rules::{check_shortcut_conflict, suggest_free_shortcut};
 use openlogi_workspaces_core::studio_map::{
     DraftSession, GridSpec, auto_layout_grid, compute_column_widths, linked_resize_horizontal,
     snap_rect_to_grid,
 };
-use openlogi_workspaces_core::wire::{CaptureSelector, SkyLightHealth, WorkspaceCompareReport};
+use openlogi_workspaces_core::wire::{
+    CaptureSelector, SkyLightHealth, WorkspaceCompareReport, WorkspaceHotkeyError,
+};
 use uuid::Uuid;
 
+use crate::features::binding_editor::{Recording, RecordsShortcut, ShortcutRecorder};
 use crate::state::AppState;
 use crate::ui::theme::{self, Typography as _};
 
 /// Key context of the Workspace Studio root. The Studio's key bindings in
 /// `app/menu.rs` are scoped to it, so they only fire while focus is inside the view.
 pub(crate) const WORKSPACES_KEY_CONTEXT: &str = "Workspaces";
+
+/// Events emitted by [`WorkspacesView`] for outer shell navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspacesViewEvent {
+    /// Switch to the Devices view so the user can bind this profile to a mouse button.
+    AssignToMouseButton(Uuid),
+}
 
 /// A status-banner message. It is kept as data and turned into text at render time, so a live
 /// language change re-localizes a banner that is still on screen.
@@ -316,8 +328,14 @@ pub struct WorkspacesView {
     installed_apps: Option<Vec<installed_apps::InstalledApp>>,
     pub(super) add_app_search: Entity<InputState>,
     _add_app_search_sub: Subscription,
+    pub(super) hotkey_focus: FocusHandle,
+    pub(super) hotkey_recorder: Option<ShortcutRecorder>,
+    pub(super) hotkey_conflict: Option<String>,
+    pub(super) hotkey_errors: Vec<WorkspaceHotkeyError>,
     focus_handle: FocusHandle,
 }
+
+impl EventEmitter<WorkspacesViewEvent> for WorkspacesView {}
 
 impl WorkspacesView {
     /// Construct the inline Workspace Studio view and trigger an initial agent refresh.
@@ -381,6 +399,7 @@ impl WorkspacesView {
         });
 
         let focus_handle = cx.focus_handle();
+        let hotkey_focus = cx.focus_handle();
         let view = Self {
             mode: StudioMode::View,
             inspector_tab: InspectorTab::Selection,
@@ -431,6 +450,10 @@ impl WorkspacesView {
             installed_apps: None,
             add_app_search,
             _add_app_search_sub: add_app_search_sub,
+            hotkey_focus,
+            hotkey_recorder: None,
+            hotkey_conflict: None,
+            hotkey_errors: Vec::new(),
             focus_handle,
         };
         view.refresh_from_agent(cx);
@@ -577,6 +600,8 @@ impl WorkspacesView {
 
     pub(super) fn discard_draft(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
+        self.hotkey_recorder = None;
+        self.hotkey_conflict = None;
         self.draft = None;
         self.mode = StudioMode::View;
         self.active_drag = None;
@@ -1564,6 +1589,7 @@ impl WorkspacesView {
                 view.live_windows = live_windows;
                 view.accessibility_granted = snap.accessibility_granted;
                 view.skylight = snap.skylight;
+                view.hotkey_errors = snap.hotkey_errors;
                 if view.draft.is_none() {
                     view.selected_profile_id = target_id;
                     if let Some(ref prof) = loaded {
@@ -1584,6 +1610,8 @@ impl WorkspacesView {
 
     pub(crate) fn select_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.close_popovers();
+        self.hotkey_recorder = None;
+        self.hotkey_conflict = None;
         self.selected_profile_id = Some(id);
         self.selected_window_id = None;
         self.compare = None;
@@ -2092,6 +2120,65 @@ impl WorkspacesView {
         self.run_profile_scoped(id, RestoreScope::whole(), cx);
     }
 
+    pub(super) fn run_profile_by_id(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.close_popovers();
+        self.run_profile_scoped(id, RestoreScope::whole(), cx);
+    }
+
+    pub(super) fn assign_profile_to_mouse(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.close_popovers();
+        cx.emit(WorkspacesViewEvent::AssignToMouseButton(id));
+    }
+
+    pub(super) fn start_hotkey_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != StudioMode::Edit {
+            self.enter_edit_mode(cx);
+        }
+        self.hotkey_conflict = None;
+        self.hotkey_recorder = Some(ShortcutRecorder::start(&self.hotkey_focus, window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn clear_profile_hotkey(&mut self, cx: &mut Context<Self>) {
+        if self.mode != StudioMode::Edit {
+            self.enter_edit_mode(cx);
+        }
+        self.hotkey_recorder = None;
+        self.hotkey_conflict = None;
+        self.mutate_draft(|p| p.options.hotkey = None, cx);
+    }
+
+    pub(super) fn suggest_profile_hotkey(&mut self, cx: &mut Context<Self>) {
+        if self.mode != StudioMode::Edit {
+            self.enter_edit_mode(cx);
+        }
+        let (taken, clip) = self.collect_taken_hotkeys(cx);
+        let combos: Vec<KeyCombo> = taken.into_iter().map(|(_, c)| c).collect();
+        if let Some(free) = suggest_free_shortcut(&combos, clip.as_ref()) {
+            self.hotkey_conflict = None;
+            self.mutate_draft(|p| p.options.hotkey = Some(free), cx);
+        }
+    }
+
+    fn collect_taken_hotkeys(&self, cx: &gpui::App) -> (Vec<(String, KeyCombo)>, Option<KeyCombo>) {
+        let mut out = Vec::new();
+        let clip = AppState::try_read(cx).and_then(|s| s.clipboard_settings().hotkey.clone());
+        if let Some(state) = AppState::try_read(cx) {
+            for (slot, combo) in &state.workspace_settings().hotkeys {
+                out.push((format!("{slot:?}"), combo.clone()));
+            }
+        }
+        for prof in &self.profiles {
+            if Some(prof.id) == self.selected_profile_id {
+                continue;
+            }
+            if let Some(combo) = &prof.hotkey {
+                out.push((prof.name.clone(), combo.clone()));
+            }
+        }
+        (out, clip)
+    }
+
     /// Run a deeplink `RunWorkspace` request. The profile may be a UUID or a
     /// case-insensitive name; names are resolved against the agent's profile
     /// list inside the background task, so this works before the view has
@@ -2526,6 +2613,24 @@ fn find_linked_neighbor(
             limits: other.resize_limits,
             is_right_neighbor: right_edge,
         })
+}
+
+impl RecordsShortcut for WorkspacesView {
+    fn shortcut_recorded(
+        &mut self,
+        recording: Recording,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hotkey_recorder = None;
+        if let Recording::Chord(combo) = recording {
+            let (existing, clip) = self.collect_taken_hotkeys(cx);
+            self.hotkey_conflict = check_shortcut_conflict(&combo, &existing, clip.as_ref())
+                .map(|c| c.conflict_with);
+            self.mutate_draft(|p| p.options.hotkey = Some(combo), cx);
+        }
+        cx.notify();
+    }
 }
 
 impl Render for WorkspacesView {

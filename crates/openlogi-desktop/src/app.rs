@@ -33,7 +33,7 @@ use crate::features::pointer::dpi::DpiPanel;
 use crate::features::pointer::momentum::{MomentumPanel, MomentumScope};
 use crate::features::pointer::smartshift::SmartShiftPanel;
 use crate::features::profiles::{AppCatalogPicker, ProfileIconCache};
-use crate::features::workspaces::WorkspacesView;
+use crate::features::workspaces::{WorkspacesView, WorkspacesViewEvent};
 use crate::services::assets::user_cache_root;
 use crate::state::{AgentLink, AppState, DeviceRecord, StateEvent, StateEvents};
 use crate::ui::theme::{self, ContentWidth, Typography as _};
@@ -278,6 +278,8 @@ pub struct AppView {
     active_section: MainSection,
     route: Route,
     workspaces_view: Entity<WorkspacesView>,
+    #[expect(dead_code, reason = "held to keep the WorkspacesView event subscription alive")]
+    workspaces_obs: Subscription,
     switcher_view: Option<Entity<SwitcherDesignerView>>,
     clipboard_tab: Entity<ClipboardTabView>,
     mouse_model: Entity<MouseModelView>,
@@ -366,6 +368,19 @@ impl AppView {
         }
 
         let workspaces_view = cx.new(|cx| WorkspacesView::new(window, cx));
+        let workspaces_obs = cx.subscribe(&workspaces_view, |this, _, event, cx| match event {
+            WorkspacesViewEvent::AssignToMouseButton(_) => {
+                this.active_section = MainSection::Devices;
+                let record_key = AppState::try_read(cx)
+                    .and_then(|s| s.current_record().or_else(|| s.devices().first()))
+                    .map(|r| r.record_key().to_owned());
+                if let Some(key) = record_key {
+                    this.open_device(key, cx);
+                } else {
+                    cx.notify();
+                }
+            }
+        });
         let clipboard_tab = cx.new(|cx| ClipboardTabView::new(window, cx));
         let mouse_model = cx.new(|cx| MouseModelView::new(window, cx));
         let action_ring_panel = cx.new(ActionRingPanel::new);
@@ -393,6 +408,7 @@ impl AppView {
             active_section: MainSection::Devices,
             route: Route::Home,
             workspaces_view,
+            workspaces_obs,
             switcher_view: None,
             clipboard_tab,
             mouse_model,

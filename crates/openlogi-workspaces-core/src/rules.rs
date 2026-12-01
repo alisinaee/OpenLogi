@@ -1,6 +1,7 @@
 //! Pure Auto-Profile decision rules, per-app Window Rules, and shortcut conflict checks.
 
 use openlogi_core::binding::KeyCombo;
+use openlogi_core::workspaces::WorkspaceHotkeySlot;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -98,6 +99,36 @@ impl WindowRule {
     }
 }
 
+/// Logical owner of a global keyboard shortcut checked for collisions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShortcutOwner {
+    /// OpenLogi Clipboard History toggle hotkey.
+    Clipboard,
+    /// Global workspace or window-management hotkey slot.
+    GlobalSlot(WorkspaceHotkeySlot),
+    /// Saved workspace profile hotkey.
+    Workspace {
+        /// Workspace profile UUID.
+        id: Uuid,
+        /// Workspace display name.
+        name: String,
+    },
+    /// Saved launch shortcut hotkey.
+    LaunchShortcut {
+        /// Launch shortcut UUID.
+        id: Uuid,
+        /// Shortcut display name.
+        name: String,
+    },
+    /// Saved window size preset hotkey.
+    WindowSizePreset {
+        /// Preset UUID.
+        id: Uuid,
+        /// Preset title.
+        title: String,
+    },
+}
+
 /// Conflict detected when binding a workspace global shortcut.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutConflict {
@@ -129,6 +160,27 @@ pub fn check_shortcut_conflict(
                 combo: candidate.clone(),
                 conflict_with: owner.clone(),
             });
+        }
+    }
+    None
+}
+
+/// Suggest the first unused `Ctrl+Alt+1`..`Ctrl+Alt+9` combination that is not
+/// in `taken` and does not match `clipboard_hotkey`.
+#[must_use]
+pub fn suggest_free_shortcut(
+    taken: &[KeyCombo],
+    clipboard_hotkey: Option<&KeyCombo>,
+) -> Option<KeyCombo> {
+    for digit in 1..=9 {
+        let Ok(candidate) = format!("Ctrl+Alt+{digit}").parse::<KeyCombo>() else {
+            continue;
+        };
+        if clipboard_hotkey == Some(&candidate) {
+            continue;
+        }
+        if !taken.iter().any(|existing| existing == &candidate) {
+            return Some(candidate);
         }
     }
     None
@@ -193,5 +245,31 @@ mod tests {
         let clip: KeyCombo = "Ctrl+Alt+1".parse().expect("valid combo");
         let c = check_shortcut_conflict(&combo, &[], Some(&clip)).expect("must conflict");
         assert_eq!(c.conflict_with, "Clipboard History");
+
+        let other: KeyCombo = "Ctrl+Alt+2".parse().expect("valid combo");
+        let bindings = vec![("Workspace: Work".to_owned(), other.clone())];
+        let c2 = check_shortcut_conflict(&other, &bindings, Some(&clip)).expect("must conflict");
+        assert_eq!(c2.conflict_with, "Workspace: Work");
+    }
+
+    #[test]
+    fn suggest_free_shortcut_picks_first_available_ctrl_alt_digit() {
+        assert_eq!(
+            suggest_free_shortcut(&[], None),
+            Some("Ctrl+Alt+1".parse().expect("valid"))
+        );
+        let taken = vec![
+            "Ctrl+Alt+1".parse().expect("valid"),
+            "Ctrl+Alt+2".parse().expect("valid"),
+        ];
+        let clip: KeyCombo = "Ctrl+Alt+3".parse().expect("valid");
+        assert_eq!(
+            suggest_free_shortcut(&taken, Some(&clip)),
+            Some("Ctrl+Alt+4".parse().expect("valid"))
+        );
+        let all_nine: Vec<KeyCombo> = (1..=9)
+            .map(|n| format!("Ctrl+Alt+{n}").parse().expect("valid"))
+            .collect();
+        assert_eq!(suggest_free_shortcut(&all_nine, None), None);
     }
 }

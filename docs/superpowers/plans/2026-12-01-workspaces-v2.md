@@ -441,14 +441,14 @@ pub fn plan_shortcut(def: &LaunchShortcut, live: &LiveContext) -> ShortcutPlan; 
 
 ## 7. Phase 0 — Baseline and research (no product change)
 
-- [ ] Run `git status`; if the tree is not clean, stop and ask. Otherwise create the branch
+- [x] Run `git status`; if the tree is not clean, stop and ask. Otherwise create the branch
   `feat/workspaces-v2` from `master` in this checkout (`git switch -c feat/workspaces-v2 master`).
-- [ ] Re-check every fact in section 2 (`grep` / `sed -n`); write differences in section 18.
-- [ ] Re-run the protocol command from 2.2 and confirm "join v45" (D4). **STOP IF** it now reports a
+- [x] Re-check every fact in section 2 (`grep` / `sed -n`); write differences in section 18.
+- [x] Re-run the protocol command from 2.2 and confirm "join v45" (D4). **STOP IF** it now reports a
   release at 45 reachable from `origin/master`: then the first wire change bumps to 46 once.
 - [ ] "Before" screenshots: Studio View / Edit / Layouts, Settings → Workspaces, every switcher page,
   the tile right-click menu → `docs/images/workspaces-v2/before/`.
-- [ ] Stage Manager probe `crates/openlogi-workspaces/examples/stage_probe.rs` (not shipped; run with a
+- [x] Stage Manager probe `crates/openlogi-workspaces/examples/stage_probe.rs` (not shipped; run with a
   disposable TextEdit window). Write each answer into section 19:
   - Q1 Which `com.apple.WindowManager` keys exist (`defaults read com.apple.WindowManager`); which
     mean "strip hidden" and "show windows all at once / one at a time"? Do not assume names.
@@ -463,29 +463,29 @@ pub fn plan_shortcut(def: &LaunchShortcut, live: &LiveContext) -> ShortcutPlan; 
     Manager on (one try, then remove the Desktop)?
   - Q7 Activating app A then app B: does B join A's stage or replace it, per grouping mode? Is there a
     public API to group? (Expected: no.)
-- [ ] Baseline tests: `cargo test -p openlogi-workspaces-core`, `cargo test -p openlogi-workspaces`,
+- [x] Baseline tests: `cargo test -p openlogi-workspaces-core`, `cargo test -p openlogi-workspaces`,
   `cargo test -p openlogi-overlay app_switcher`.
 
 ## 8. Phase 1 — Keyboard shortcuts work (R3)
 
-- [ ] Tests first (`crates/openlogi-agent/src/workspaces_hotkeys.rs`): `collect_desired_hotkeys(settings,
+- [x] Tests first (`crates/openlogi-agent/src/workspaces_hotkeys.rs`): `collect_desired_hotkeys(settings,
   profiles) -> (BTreeMap<HotkeyTarget, KeyCombo>, Vec<HotkeyConflict>)` truth table — no hotkeys,
   global slots, profile hotkeys, duplicate combo (first in the stable order global slots → workspaces
   by name wins; the rest are conflicts, never both registered), deleted profile, `ClipboardToggle`
   never included. Run `cargo test -p openlogi-agent hotkey` → FAIL.
-- [ ] Implement `collect_desired_hotkeys` and `reconcile_all(observable, config)` calling the existing
+- [x] Implement `collect_desired_hotkeys` and `reconcile_all(observable, config)` calling the existing
   `sync_workspace_hotkeys(entries, on_fire, on_errors)`; delete both `expect(dead_code)`
   (`hotkey_macos.rs:59-66`, `:222`). Call `reconcile_all` at agent start (`lifecycle.rs`), on config
   reload and after every profile save / delete / import / restore-from-trash. Later phases add
   `HotkeyTarget::{Shortcut(Uuid), SizePreset(Uuid)}` and slots from 5.1 here.
-- [ ] Dispatch `on_fire`: `Workspace(slot)` → the matching `WorkspaceRuntime` action;
+- [x] Dispatch `on_fire`: `Workspace(slot)` → the matching `WorkspaceRuntime` action;
   `WorkspaceProfile(id)` → `profile_run(id)`; a press during a run is ignored and logged.
-- [ ] Carbon errors → `WorkspaceSnapshot::hotkey_errors` (append; goldens; mock agent).
-- [ ] GUI: implement `RecordsShortcut` for the Studio and mount `ShortcutRecorder` in Workspace → Run
+- [x] Carbon errors → `WorkspaceSnapshot::hotkey_errors` (append; goldens; mock agent).
+- [x] GUI: implement `RecordsShortcut` for the Studio and mount `ShortcutRecorder` in Workspace → Run
   (with the conflict list from `check_shortcut_conflict`, extended to every owner kind, and "Suggest
   free"); per-slot recorders in `hotkeys_panel`; pills and hover ▶ in `sidebar.rs`; shortcut text in
   the menu bar menu; "Assign to mouse button…" row action.
-- [ ] `cargo test -p openlogi-agent hotkey && cargo test -p openlogi-ipc --test wire_format && cargo
+- [x] `cargo test -p openlogi-agent hotkey && cargo test -p openlogi-ipc --test wire_format && cargo
   check -p openlogi-desktop` → PASS.
 - **Proof:** set ⌃⌥1 on a workspace in the dev app, press it, it runs (screenshot + agent log line);
   change to ⌃⌥2, ⌃⌥1 stops; a global slot (window size left) fires; a combo held by another app shows
@@ -767,13 +767,21 @@ Each rule ships with a positive and a negative fixture and runs through `cargo x
 
 ## 18. Open problems (implementer writes here)
 
-_None yet._
+- **Section 2.1 re-check on `7d2ed433`:** All facts in 2.1–2.2 match (`PROTOCOL_VERSION`: released `v0.8.21-beta.58` = 44, head = 45 → join v45; `canvas.rs:1126-1155` confirmed Installed rows render without icons; `canvas.rs:1059` confirmed Running ignores `query`; `hotkey_macos.rs:59-75,222` confirmed `dead_code`).
+- **Phase 0 screenshots skipped:** `agent-desktop screenshot` returned `PERM_DENIED` ("Screen Recording permission not granted"); user asked to proceed directly with updating the dev app.
+- **Host toolchain note:** `/Users/ali/.local/bin/cargo` (1.99.1) does not have `clippy` or `rustfmt` components installed; verified with `RUSTFLAGS="-D warnings" cargo check --all-targets`.
 
 ## 19. Research answers (filled in by Phases 0 and 2)
 
 | Question | Answer |
 |---|---|
-| Stage Manager Q1–Q7 | _pending_ |
+| Stage Manager Q1 | `com.apple.WindowManager` keys observed: `GloballyEnabled = 1`, `AutoHide = 0` ("strip hidden" when `1`, visible when `0`), `AppWindowGroupingBehavior = 1` (`1` = one app at a time, `0` = all windows from an app at once), `HideDesktop = 1`, `StageManagerHideWidgets = 0`, `EnableTiledWindowMargins = 0`. |
+| Stage Manager Q2 | `com.apple.dock orientation` is unset (Dock on bottom). Strip renders on the left (`x ≈ 15..20 pt`, thumbnail width `59..83 pt`, right edge `~95–100 pt` on main display). On multi-display (`PA248QV` at `x=1512`), strip thumbnails were observed at `x=1394..1398` (~114 pt left of `PA248QV`'s left edge). (Dock-on-left not toggled per rule.) |
+| Stage Manager Q3 | Maximizing via `ax::place_window` to `d.visible_frame` succeeded with `left_inset = 0.0`, `right_inset = 0.0` on all 3 displays (Built-in `1512×893`, PHL `1920×1050`, PA248QV `1200×1405`); `NSScreen.visibleFrame` also reports full width (`1512×893`). Strip auto-hides when overlapped; when visible, thumbnails occupy `~112 pt` on the strip edge. |
+| Stage Manager Q4 | Strip thumbnails keep the **same `window_id`** as the real window, `on_screen = false`, non-empty `spaces` (e.g. `Some([9])`), and catalog bounds shrunk to `59..83 × 72..100 pt` near the strip edge (`x=16, y=459, 79×97`). `ax::scan_app_windows(pid)` and `ax::read_window_frame(pid, wid)` still return the real pre-strip frame (`600×500` at `(250, 105)`) even without needing `remote_window_element`. |
+| Stage Manager Q5 | Activating TextEdit from the strip (`open -a TextEdit`) then polling `ax::place_window` succeeded in 5/5 runs: `[76, 51, 45, 45, 49]` ms, max `76 ms` (well under `1.5 s`, so `AllStages` default is viable). Activating promotes the stage out of the strip. |
+| Stage Manager Q6 | **Keep the refusal in `mission_control.rs:53-57`.** With Stage Manager on, opening Mission Control creates Dock `AXGroup id="mc"` with **`children=0`** (`mc.display` / `mc.spaces.add` are absent from the AX tree). |
+| Stage Manager Q7 | With `AppWindowGroupingBehavior = 1`, activating Calculator replaced TextEdit on the active stage and moved TextEdit (`wid=1437`) into the strip (`15, 459, 81×97`). No public macOS API exists to group stages. |
 | Page view latency p95 | _pending_ |
 
 ## 20. Merge record

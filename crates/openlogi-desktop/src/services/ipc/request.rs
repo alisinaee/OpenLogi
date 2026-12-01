@@ -1150,6 +1150,23 @@ impl Request for ReadClipboardStatus {
     }
 }
 
+/// Read the Workspaces subsystem snapshot (including hotkey errors) for Settings.
+pub struct ReadWorkspaceStatus {
+    pub reply: oneshot::Sender<Option<openlogi_workspaces_core::wire::WorkspaceSnapshot>>,
+}
+
+impl Request for ReadWorkspaceStatus {
+    type Answer = Box<openlogi_workspaces_core::wire::WorkspaceSnapshot>;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client.workspace_status(context::current()).await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, _: &UpdateSender) {
+        let _ = self.reply.send(outcome.ok().map(|b| *b));
+    }
+}
+
 /// Clear the clipboard history in `scope`; the number of items removed goes
 /// back over `reply`, `None` when no agent answered.
 pub struct ClipboardClear {
@@ -1307,6 +1324,7 @@ commands! {
     #[cfg(all(target_os = "macos", debug_assertions))]
     PollEventMonitor,
     ReadClipboardStatus,
+    ReadWorkspaceStatus,
     ClipboardClear,
     ClipboardSetPaused,
     ClipboardImportMaccy,

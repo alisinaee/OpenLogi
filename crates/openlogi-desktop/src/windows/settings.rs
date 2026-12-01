@@ -147,6 +147,9 @@ pub struct SettingsView {
     /// The Clipboard page's live state: the agent's status and the ignore-list fields.
     clipboard_panel: Entity<clipboard::ClipboardPanel>,
     _clipboard_obs: Subscription,
+    /// The Workspaces page's live state: shortcut recorder and Carbon hotkey errors.
+    workspaces_panel: Entity<workspaces::WorkspacesSettingsPanel>,
+    _workspaces_obs: Subscription,
     /// Which themes the Appearance grid shows (All / Light / Dark).
     theme_filter: ThemeFilter,
     /// Free-text filter for the Appearance theme grid (search 50+ themes by name).
@@ -214,6 +217,9 @@ impl SettingsView {
         let clipboard_panel = cx.new(|cx| clipboard::ClipboardPanel::new(window, cx));
         clipboard_panel.update(cx, |_, cx| clipboard::ClipboardPanel::refresh(cx));
         let clipboard_obs = cx.observe(&clipboard_panel, |_, _, cx| cx.notify());
+        let workspaces_panel = cx.new(workspaces::WorkspacesSettingsPanel::new);
+        workspaces_panel.update(cx, |_, cx| workspaces::WorkspacesSettingsPanel::refresh(cx));
+        let workspaces_obs = cx.observe(&workspaces_panel, |_, _, cx| cx.notify());
         let state_obs = Self::observe_app_state(cx);
         let activation_obs = Self::observe_registration_status(window, cx);
 
@@ -282,6 +288,8 @@ impl SettingsView {
             _installation_obs: installation_obs,
             clipboard_panel,
             _clipboard_obs: clipboard_obs,
+            workspaces_panel,
+            _workspaces_obs: workspaces_obs,
             theme_filter: ThemeFilter::All,
             theme_search,
             initial_page,
@@ -678,7 +686,7 @@ impl Render for SettingsView {
         // About so [`SettingsPage::index`] stays platform-independent.
         #[cfg(target_os = "macos")]
         let settings = settings.page(diagnostics::diagnostics_page());
-        let settings = settings.page(workspaces::workspaces_page());
+        let settings = settings.page(workspaces::workspaces_page(&self.workspaces_panel));
 
         div()
             .size_full()

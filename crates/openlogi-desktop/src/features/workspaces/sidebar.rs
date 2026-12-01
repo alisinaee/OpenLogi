@@ -5,7 +5,7 @@
 
 use gpui::SharedString;
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::{
@@ -64,9 +64,11 @@ pub(super) fn render_sidebar(
             )
             .to_string();
 
+            let hotkey_pill = prof.hotkey.as_ref().map(|c| c.compact_macos_label());
             list = list.child(
                 div()
                     .id(("ws-profile-row", id.as_u128() as usize))
+                    .group("ws-row")
                     .px_2p5()
                     .py_2()
                     .rounded(px(8.0))
@@ -129,6 +131,8 @@ pub(super) fn render_sidebar(
                                                     .gap_1p5()
                                                     .child(
                                                         div()
+                                                            .flex_1()
+                                                            .min_w_0()
                                                             .text_size(px(12.5))
                                                             .font_weight(if selected {
                                                                 gpui::FontWeight::SEMIBOLD
@@ -139,6 +143,18 @@ pub(super) fn render_sidebar(
                                                             .truncate()
                                                             .child(prof.name.clone()),
                                                     )
+                                                    .when_some(hotkey_pill, |r, pill| {
+                                                        r.child(
+                                                            div()
+                                                                .px_1()
+                                                                .py_0()
+                                                                .rounded(px(4.0))
+                                                                .bg(pal.control)
+                                                                .text_size(px(10.0))
+                                                                .text_color(pal.text_muted)
+                                                                .child(pill),
+                                                        )
+                                                    })
                                                     .when(selected && is_dirty, |r| {
                                                         r.child(
                                                             div()
@@ -147,7 +163,32 @@ pub(super) fn render_sidebar(
                                                                 .rounded(px(999.0))
                                                                 .bg(rgba(0xf59e_0bff)),
                                                         )
-                                                    }),
+                                                    })
+                                                    .child(
+                                                        div()
+                                                            .id(("ws-row-run", id.as_u128() as usize))
+                                                            .px_1()
+                                                            .py_0p5()
+                                                            .rounded(px(4.0))
+                                                            .text_size(px(10.5))
+                                                            .text_color(pal.text_muted)
+                                                            .opacity(if selected { 1.0 } else { 0.0 })
+                                                            .group_hover("ws-row", |s| s.opacity(1.0))
+                                                            .hover(|s| {
+                                                                s.bg(rgba(0x3a3e_58ff))
+                                                                    .text_color(pal.text_primary)
+                                                            })
+                                                            .on_mouse_down(
+                                                                MouseButton::Left,
+                                                                |_, _, cx| cx.stop_propagation(),
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |v, _, _, cx| {
+                                                                    v.run_profile_by_id(id, cx);
+                                                                },
+                                                            ))
+                                                            .child("▶"),
+                                                    ),
                                             )
                                             .child(
                                                 div()
@@ -160,26 +201,43 @@ pub(super) fn render_sidebar(
                             )
                             .when(selected, |col| {
                                 col.child(
-                                    h_flex()
+                                    v_flex()
                                         .gap_1()
                                         .pt_1()
                                         .pl(px(30.0))
                                         .child(
-                                            Button::new(("ws-dup", id.as_u128() as usize))
-                                                .outline()
-                                                .xsmall()
-                                                .label(tr!("workspaces.common.duplicate"))
-                                                .on_click(cx.listener(move |v, _, _, cx| {
-                                                    v.duplicate_selected(cx);
-                                                })),
+                                            h_flex()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new(("ws-dup", id.as_u128() as usize))
+                                                        .outline()
+                                                        .xsmall()
+                                                        .label(tr!("workspaces.common.duplicate"))
+                                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                                            v.duplicate_selected(cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new(("ws-del", id.as_u128() as usize))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label(tr!("workspaces.common.delete"))
+                                                        .on_click(cx.listener(
+                                                            move |v, _, window, cx| {
+                                                                v.delete_profile(id, window, cx);
+                                                            },
+                                                        )),
+                                                ),
                                         )
                                         .child(
-                                            Button::new(("ws-del", id.as_u128() as usize))
+                                            Button::new(("ws-assign-mouse", id.as_u128() as usize))
                                                 .ghost()
                                                 .xsmall()
-                                                .label(tr!("workspaces.common.delete"))
-                                                .on_click(cx.listener(move |v, _, window, cx| {
-                                                    v.delete_profile(id, window, cx);
+                                                .label(tr!(
+                                                    "workspaces.sidebar.assign_mouse_button"
+                                                ))
+                                                .on_click(cx.listener(move |v, _, _, cx| {
+                                                    v.assign_profile_to_mouse(id, cx);
                                                 })),
                                         ),
                                 )

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use gpui::SharedString;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::{
     Sizable as _,
@@ -16,6 +16,7 @@ use gpui_component::{
 use openlogi_workspaces_core::model::SpacePlacement;
 use openlogi_workspaces_core::profile::{OtherAppsPolicy, TitleMatch};
 use openlogi_workspaces_core::studio_map::validate_profile_draft;
+use openlogi_workspaces_core::wire::WorkspaceHotkeyTarget;
 
 use super::{InspectorTab, StudioMode, WorkspacesView, launch_order};
 use crate::ui::theme::{Palette, Typography as _};
@@ -476,6 +477,20 @@ fn render_options_tab(
     };
     let opts = &profile.options;
     let is_edit = view.mode == StudioMode::Edit;
+    let hotkey_recording = view.hotkey_recorder.is_some();
+    let hotkey_label: SharedString = if hotkey_recording {
+        tr!("clipboard.hotkey_recording")
+    } else if let Some(combo) = &opts.hotkey {
+        SharedString::from(combo.rendered_label())
+    } else {
+        tr!("workspaces.inspector.hotkey_none")
+    };
+    let os_error = view
+        .hotkey_errors
+        .iter()
+        .find(|e| e.target == WorkspaceHotkeyTarget::Profile(profile.id))
+        .map(|e| e.message.clone());
+    let conflict = view.hotkey_conflict.clone();
     let other_label = match opts.other_apps {
         OtherAppsPolicy::Leave => tr!("workspaces.inspector.policy_leave"),
         OtherAppsPolicy::Hide => tr!("workspaces.inspector.policy_hide"),
@@ -488,6 +503,91 @@ fn render_options_tab(
             div()
                 .text_body()
                 .child(tr!("workspaces.inspector.restore_options")),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(pal.border)
+                .bg(pal.page)
+                .track_focus(&view.hotkey_focus)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_caption()
+                                .child(tr!("workspaces.inspector.hotkey_title")),
+                        )
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(px(4.0))
+                                .bg(pal.control)
+                                .text_caption()
+                                .text_color(if opts.hotkey.is_some() || hotkey_recording {
+                                    pal.text_primary
+                                } else {
+                                    pal.text_muted
+                                })
+                                .child(hotkey_label),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .flex_wrap()
+                        .child(
+                            Button::new("opt-hk-record")
+                                .outline()
+                                .xsmall()
+                                .label(tr!("actions.record_shortcut"))
+                                .on_click(cx.listener(|v, _, window, cx| {
+                                    v.start_hotkey_recording(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("opt-hk-suggest")
+                                .outline()
+                                .xsmall()
+                                .label(tr!("workspaces.inspector.hotkey_suggest"))
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.suggest_profile_hotkey(cx);
+                                })),
+                        )
+                        .when(opts.hotkey.is_some(), |r| {
+                            r.child(
+                                Button::new("opt-hk-clear")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr!("workspaces.inspector.hotkey_clear"))
+                                    .on_click(cx.listener(|v, _, _, cx| {
+                                        v.clear_profile_hotkey(cx);
+                                    })),
+                            )
+                        }),
+                )
+                .when_some(conflict, |c, owner| {
+                    c.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgba(0xf59e_0bff))
+                            .child(tr!("workspaces.inspector.hotkey_conflict", owner => owner)),
+                    )
+                })
+                .when_some(os_error, |c, detail| {
+                    c.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgba(0xef44_44ff))
+                            .child(tr!("workspaces.inspector.hotkey_os_error", detail => detail)),
+                    )
+                }),
         )
         .child(option_row(
             tr!("workspaces.inspector.opt_launch"),
