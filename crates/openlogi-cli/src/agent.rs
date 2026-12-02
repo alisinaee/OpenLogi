@@ -29,6 +29,17 @@ pub(crate) enum CallFailure {
     Disconnected,
 }
 
+impl CallFailure {
+    /// The failure as an error naming what the agent was `doing`, worded to
+    /// follow "the running Agent … while".
+    pub(crate) fn while_doing(self, doing: &str) -> anyhow::Error {
+        match self {
+            Self::TimedOut => anyhow!("the running Agent timed out while {doing}"),
+            Self::Disconnected => anyhow!("the running Agent disconnected while {doing}"),
+        }
+    }
+}
+
 /// Make one call to the agent, bounded by [`CALL_TIMEOUT`]. Every RPC the CLI
 /// issues goes through here, so none of them can wait on a wedged agent
 /// forever and none of them picks a budget of its own.
@@ -52,12 +63,5 @@ pub(crate) async fn connect() -> Result<AgentClient, ConnectError> {
 pub(crate) async fn snapshot(client: &AgentClient) -> Result<AgentSnapshot> {
     call(client.snapshot(context::current()))
         .await
-        .map_err(|failure| match failure {
-            CallFailure::TimedOut => {
-                anyhow!("the running Agent timed out while providing its device snapshot")
-            }
-            CallFailure::Disconnected => {
-                anyhow!("the running Agent disconnected while providing its device snapshot")
-            }
-        })
+        .map_err(|failure| failure.while_doing("providing its device snapshot"))
 }
