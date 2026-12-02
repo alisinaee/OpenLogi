@@ -8,7 +8,9 @@ use gpui::{
     WindowBounds, WindowKind, WindowOptions, div, px, rgba,
 };
 use openlogi_core::workspaces::{DesktopTarget, DisplayRole, SizeTarget, WindowPlacement};
-use openlogi_workspaces_core::menu::{self, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuTarget};
+use openlogi_workspaces_core::menu::{
+    self, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuTarget,
+};
 use openlogi_workspaces_core::wire::{WindowMenuState, WindowTarget};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
@@ -220,7 +222,10 @@ pub(crate) fn present(
     )]
     let local_y = ((state.pointer.y - state.display_frame.y) as f32).clamp(12.0, max_y);
     let bounds = Bounds::new(
-        gpui::point(px(f32::from(db.origin.x) + local_x), px(f32::from(db.origin.y) + local_y)),
+        gpui::point(
+            px(f32::from(db.origin.x) + local_x),
+            px(f32::from(db.origin.y) + local_y),
+        ),
         gpui::size(px(MENU_WIDTH), px(MENU_HEIGHT_EST)),
     );
     let options = WindowOptions {
@@ -301,7 +306,10 @@ impl Render for WindowMenuView {
             let lbl = entry_label(&entry);
             let cmd = entry.command.clone();
             let sender = self.commands.clone();
-            let shortcut = entry.shortcut.as_ref().map(|c| c.rendered_label());
+            let shortcut = entry
+                .shortcut
+                .as_ref()
+                .map(openlogi_core::binding::KeyCombo::rendered_label);
             list = list.child(
                 div()
                     .id(("ws-ptr-menu-item", idx))

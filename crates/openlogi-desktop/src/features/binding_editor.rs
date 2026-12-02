@@ -88,7 +88,6 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         Action::NextTab | Action::NextKeypadPage => "action-icons/chevron-right.svg",
         Action::PrevTab | Action::PreviousKeypadPage => "action-icons/chevron-left.svg",
         Action::ReloadPage => "action-icons/rotate-cw.svg",
-        Action::MissionControl | Action::ShowActionsRing => "action-icons/layout-grid.svg",
         Action::AppExpose
         | Action::GShift
         | Action::RunWorkspaceProfile(_)
@@ -126,7 +125,9 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::TapKeyHoldingModifiers(_)
         | Action::TypeText(_) => "action-icons/keyboard.svg",
         Action::RunAppleScript(_) | Action::RunShellCommand(_) => "action-icons/terminal.svg",
-        Action::SnapWindowToZone { .. }
+        Action::MissionControl
+        | Action::ShowActionsRing
+        | Action::SnapWindowToZone { .. }
         | Action::CycleWindowSize(_)
         | Action::ApplyWindowSizePreset(_)
         | Action::AutoLayoutActiveDisplay(_)

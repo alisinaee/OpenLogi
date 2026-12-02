@@ -71,8 +71,7 @@ fn focused_first<'a>(ordered: &[&'a ArrangeWindow]) -> Vec<&'a ArrangeWindow> {
 
 fn grid_dimensions(n: usize) -> (usize, usize) {
     match n {
-        0 => (1, 1),
-        1 => (1, 1),
+        0 | 1 => (1, 1),
         2 => (2, 1),
         3 | 4 => (2, 2),
         5 | 6 => (3, 2),
@@ -89,6 +88,10 @@ fn grid_dimensions(n: usize) -> (usize, usize) {
 
 /// Compute target window frames for `preset` over `windows` inside `usable` with `gaps`.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 pub fn layout_frames(
     preset: AutoLayoutPreset,
     windows: &[ArrangeWindow],
@@ -222,9 +225,7 @@ pub fn suggest(
     let ultrawide = usable.height > 0.0 && (usable.width / usable.height) > ULTRAWIDE_ASPECT;
     let mut presets = match windows.len() {
         1 => vec![AutoLayoutPreset::Columns, AutoLayoutPreset::CenterFocus],
-        2 => vec![AutoLayoutPreset::Columns, AutoLayoutPreset::MainAndStack],
-        3 => vec![AutoLayoutPreset::Columns, AutoLayoutPreset::MainAndStack],
-        4 => vec![AutoLayoutPreset::Grid, AutoLayoutPreset::MainAndStack],
+        2 | 3 => vec![AutoLayoutPreset::Columns, AutoLayoutPreset::MainAndStack],
         _ => vec![AutoLayoutPreset::Grid, AutoLayoutPreset::MainAndStack],
     };
     if ultrawide {
@@ -241,7 +242,9 @@ pub fn suggest(
                     .iter()
                     .find(|w| w.pid == key.pid && w.id == key.window_id)
                     .and_then(|w| w.min_size)
-                    .is_none_or(|min| rect.width + 0.5 >= min.width && rect.height + 0.5 >= min.height)
+                    .is_none_or(|min| {
+                        rect.width + 0.5 >= min.width && rect.height + 0.5 >= min.height
+                    })
             });
             ArrangeSuggestion {
                 preset,
@@ -272,7 +275,14 @@ mod tests {
         for count in 1..=6 {
             let wins: Vec<ArrangeWindow> = (0..count)
                 .rev()
-                .map(|i| win(u32::try_from(i + 1).unwrap(), f64::from(u32::try_from(i).unwrap()) * 200.0, i == 0, None))
+                .map(|i| {
+                    win(
+                        u32::try_from(i + 1).unwrap(),
+                        f64::from(u32::try_from(i).unwrap()) * 200.0,
+                        i == 0,
+                        None,
+                    )
+                })
                 .collect();
             let offers = suggest(&wins, usable, WindowGaps::default());
             assert!(!offers.is_empty());
@@ -281,7 +291,12 @@ mod tests {
 
         // Unsorted input preserves left-to-right spatial order in Columns.
         let wins = vec![win(2, 900.0, false, None), win(1, 100.0, true, None)];
-        let cols = layout_frames(AutoLayoutPreset::Columns, &wins, usable, WindowGaps::default());
+        let cols = layout_frames(
+            AutoLayoutPreset::Columns,
+            &wins,
+            usable,
+            WindowGaps::default(),
+        );
         assert_eq!(cols[0].0.window_id, 1);
         assert!(cols[0].1.x < cols[1].1.x);
     }

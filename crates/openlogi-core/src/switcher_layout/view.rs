@@ -427,7 +427,7 @@ pub struct CanvasView {
     #[serde(default)]
     pub workspaces_page: Option<u8>,
     /// Live connected displays, used by the overlay's right-click app context
-    /// menu ("Open / Full Screen on <Display>").
+    /// menu ("Open / Full Screen on `<Display>`").
     #[serde(default)]
     pub displays: Vec<SwitcherDisplayItem>,
     /// Scroll-to-page threshold and transition settings.

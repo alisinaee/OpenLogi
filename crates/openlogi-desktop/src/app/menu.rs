@@ -138,9 +138,21 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("secondary-e", EnterEdit, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("secondary-z", UndoEdit, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("secondary-shift-z", RedoEdit, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-shift-a", OpenAddApp, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-k", OpenCommandPalette, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-shift-p", PreviewSelected, Some(WORKSPACES_KEY_CONTEXT)),
+        KeyBinding::new(
+            "secondary-shift-a",
+            OpenAddApp,
+            Some(WORKSPACES_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            "secondary-k",
+            OpenCommandPalette,
+            Some(WORKSPACES_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            "secondary-shift-p",
+            PreviewSelected,
+            Some(WORKSPACES_KEY_CONTEXT),
+        ),
         KeyBinding::new("enter", PaletteConfirm, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("escape", DismissOverlay, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new(

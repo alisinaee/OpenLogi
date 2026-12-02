@@ -38,9 +38,9 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
     Accent, Appearance, Geometry, LayoutError, MAX_OPACITY, MAX_PAGE_SCROLL_THRESHOLD_PX,
-    MAX_ROW_HEIGHT, MIN_OPACITY, MIN_PAGE_SCROLL_THRESHOLD_PX, Material, PageScrollState, Rect, Rgb,
-    Row, RowFilter, RowKind, ScrollInput, ScrollPhase, ScrollUnit, SwitcherLayout, SwitcherSources,
-    TileContent, ViewRow, Widget, logical_px, shared_size,
+    MAX_ROW_HEIGHT, MIN_OPACITY, MIN_PAGE_SCROLL_THRESHOLD_PX, Material, PageScrollState, Rect,
+    Rgb, Row, RowFilter, RowKind, ScrollInput, ScrollPhase, ScrollUnit, SwitcherLayout,
+    SwitcherSources, TileContent, ViewRow, Widget, logical_px, shared_size,
 };
 
 use crate::state::{AppState, StateEvent};
@@ -373,11 +373,7 @@ impl SwitcherDesignerView {
     /// Build the Page scroll threshold slider (`MIN_PAGE_SCROLL_THRESHOLD_PX..=MAX_PAGE_SCROLL_THRESHOLD_PX`).
     fn build_page_scroll_slider(initial: u16, cx: &mut Context<Self>) -> CommitSlider<u16> {
         CommitSlider::previewing(
-            SliderRange::new(
-                MIN_PAGE_SCROLL_THRESHOLD_PX,
-                MAX_PAGE_SCROLL_THRESHOLD_PX,
-            )
-            .step(10.0),
+            SliderRange::new(MIN_PAGE_SCROLL_THRESHOLD_PX, MAX_PAGE_SCROLL_THRESHOLD_PX).step(10.0),
             initial.clamp(MIN_PAGE_SCROLL_THRESHOLD_PX, MAX_PAGE_SCROLL_THRESHOLD_PX),
             cx,
             |this, value, _| {
@@ -984,7 +980,9 @@ impl SwitcherDesignerView {
                     phase,
                 )
             }
-            ScrollDelta::Lines(delta) => (delta.x, delta.y, ScrollUnit::Lines, ScrollPhase::Discrete),
+            ScrollDelta::Lines(delta) => {
+                (delta.x, delta.y, ScrollUnit::Lines, ScrollPhase::Discrete)
+            }
         };
         let now_ms = u64::try_from(self.try_epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
         let step = self.try_page_scroll.feed(

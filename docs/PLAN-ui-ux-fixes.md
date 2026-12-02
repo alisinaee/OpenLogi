@@ -520,7 +520,7 @@ The planner confirmed V7 and V18 by eye.
 | V3 | Devices, carousel | Arrows are faint | 5 |
 | V4 | Devices, grid | "More actions" (…) on a device card opens no menu | 5 |
 | V5 | Devices, grid | "…" buttons small and low contrast | 5 |
-| V6, V7 | MX Master, Buttons, 1080 px wide | The right inspector is cut off by the window edge ("Tap and hold… Run one action on a tap and a", "Use ges"). The canvas plus the 328 px inspector need more than 1080 px | 5 |
+| V6, V7 | MX Master, Buttons, 1080 px wide | The right inspector is cut off by the window edge ("Tap and hold… Run one action on a tap and a", "Use ge…"). The canvas plus the 328 px inspector need more than 1080 px | 5 |
 | V8 | MX Master, Buttons, app profile | "Add app" touches the right edge; inspector clipped | 5 |
 | V9, V33 | Actions Ring | Icon grid's last row is cut at the panel bottom, at every window height (fixed-height box) | 5 |
 | V10, V26 | Actions Ring | Custom shortcut placeholder cut ("…or Page") | 5 |

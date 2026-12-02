@@ -83,8 +83,7 @@ pub(super) fn save_monitor_tools_default(
     {
         ws.monitor_tools.insert(existing_key, normalized);
     } else {
-        ws.monitor_tools
-            .insert(display_uuid.to_owned(), normalized);
+        ws.monitor_tools.insert(display_uuid.to_owned(), normalized);
     }
 }
 
@@ -160,19 +159,22 @@ pub(super) fn proposed_rect_for_drag(start: Rect, kind: TileDragKind, dx: f64, d
         TileDragKind::ResizeSW => {
             Rect::new(start.x + dx, start.y, start.width - dx, start.height + dy)
         }
-        TileDragKind::ResizeNW => {
-            Rect::new(start.x + dx, start.y + dy, start.width - dx, start.height - dy)
-        }
+        TileDragKind::ResizeNW => Rect::new(
+            start.x + dx,
+            start.y + dy,
+            start.width - dx,
+            start.height - dy,
+        ),
     }
 }
 
 /// Compact badge label for the monitor header's Grid button (`12×6` or localized `Off`).
 #[must_use]
 pub(super) fn grid_button_label(tools: &CanvasTools) -> String {
-    if !tools.grid_enabled {
-        tr!("workspaces.tools.grid_off").to_string()
-    } else {
+    if tools.grid_enabled {
         format!("{}×{}", tools.grid.columns, tools.grid.rows)
+    } else {
+        tr!("workspaces.tools.grid_off").to_string()
     }
 }
 
@@ -186,20 +188,19 @@ impl WorkspacesView {
             || (None, fallback_defaults),
             |state| {
                 let ws = state.read(cx).workspace_settings();
-                (Some(ws.monitor_tools.clone()), ws.canvas_defaults.clone())
+                (Some(ws.monitor_tools.clone()), ws.canvas_defaults)
             },
         );
         let mon_map = monitor_tools.unwrap_or_default();
         if let Some(profile) = self.active_profile() {
-            profile
+            *profile
                 .editor
                 .effective_tools(display_uuid, &mon_map, &global_defaults)
-                .clone()
         } else if let Some((_, mon)) = mon_map
             .iter()
             .find(|(uuid, _)| uuid.eq_ignore_ascii_case(display_uuid))
         {
-            mon.clone()
+            *mon
         } else {
             global_defaults
         }
@@ -217,10 +218,10 @@ impl WorkspacesView {
     }
 
     pub(super) fn active_monitor_uuid_or_first(&self) -> Option<String> {
-        let displays = self
-            .active_profile()
-            .map(|p| canvas::effective_displays(p, &self.live_displays))
-            .unwrap_or_else(|| self.live_displays.clone());
+        let displays = self.active_profile().map_or_else(
+            || self.live_displays.clone(),
+            |p| canvas::effective_displays(p, &self.live_displays),
+        );
         self.active_monitor_uuid
             .as_deref()
             .and_then(|uuid| {
@@ -261,8 +262,10 @@ impl WorkspacesView {
         let normalized = normalized_tools(tools);
         let uuids: Vec<String> = self
             .active_profile()
-            .map(|p| canvas::effective_displays(p, &self.live_displays))
-            .unwrap_or_else(|| self.live_displays.clone())
+            .map_or_else(
+                || self.live_displays.clone(),
+                |p| canvas::effective_displays(p, &self.live_displays),
+            )
             .into_iter()
             .map(|d| d.uuid)
             .collect();
@@ -375,8 +378,8 @@ impl WorkspacesView {
                 cx.notify();
                 return;
             };
-            let is_fs = win.is_full_screen
-                || matches!(win.placement, SpacePlacement::FullScreen { .. });
+            let is_fs =
+                win.is_full_screen || matches!(win.placement, SpacePlacement::FullScreen { .. });
             if win.locked || is_fs {
                 (win.frame, true, display_visible, Vec::new())
             } else {
@@ -435,21 +438,31 @@ impl WorkspacesView {
         bypass: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some((win_id, kind, disp_uuid, start_mouse, start_frame, vis, usable, px_per_pt, prev_moved, initial_frames)) =
-            self.active_drag.as_ref().map(|drag| {
-                (
-                    drag.window_id,
-                    drag.kind,
-                    drag.display_uuid.clone(),
-                    drag.start_mouse,
-                    drag.start_frame,
-                    drag.display_visible,
-                    drag.usable_frame,
-                    drag.px_per_pt,
-                    drag.moved,
-                    drag.initial_frames.clone(),
-                )
-            })
+        let Some((
+            win_id,
+            kind,
+            disp_uuid,
+            start_mouse,
+            start_frame,
+            vis,
+            usable,
+            px_per_pt,
+            prev_moved,
+            initial_frames,
+        )) = self.active_drag.as_ref().map(|drag| {
+            (
+                drag.window_id,
+                drag.kind,
+                drag.display_uuid.clone(),
+                drag.start_mouse,
+                drag.start_frame,
+                drag.display_visible,
+                drag.usable_frame,
+                drag.px_per_pt,
+                drag.moved,
+                drag.initial_frames.clone(),
+            )
+        })
         else {
             return;
         };
@@ -547,12 +560,7 @@ impl WorkspacesView {
             return;
         }
         for (tid, orig_frame, orig_rel) in drag.initial_frames {
-            if let Some(win) = draft
-                .working_mut()
-                .windows
-                .iter_mut()
-                .find(|w| w.id == tid)
-            {
+            if let Some(win) = draft.working_mut().windows.iter_mut().find(|w| w.id == tid) {
                 win.frame = orig_frame;
                 win.relative_frame = orig_rel;
             }
@@ -591,7 +599,7 @@ mod tests {
         let mut draft = DraftSession::new(profile);
         let base = CanvasTools::default();
 
-        apply_tool_change_to_draft(&mut draft, "MAIN", base.clone(), |t| {
+        apply_tool_change_to_draft(&mut draft, "MAIN", base, |t| {
             t.link_enabled = true;
             t.grid.columns = 24;
             t.grid.rows = 12;
@@ -629,7 +637,7 @@ mod tests {
             link_enabled: true,
             ..CanvasTools::default()
         };
-        save_monitor_tools_default(&mut ws, "MON-A", monitor_tools.clone());
+        save_monitor_tools_default(&mut ws, "MON-A", monitor_tools);
 
         let mut profile = WorkspaceProfile::new(Uuid::from_u128(2), "Mix", "MON-A+MON-B", 0);
         let profile_override = CanvasTools {
@@ -641,7 +649,7 @@ mod tests {
             overlap_lock: true,
             ..CanvasTools::default()
         };
-        profile.editor.set_for("MON-B", profile_override.clone());
+        profile.editor.set_for("MON-B", profile_override);
 
         // MON-A has no profile override -> inherits monitor_tools default.
         assert_eq!(

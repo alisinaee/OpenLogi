@@ -621,8 +621,13 @@ mod tests {
         store
             .delete_shortcut_to_trash(sc.id)
             .expect("delete shortcut to trash");
-        assert!(store.load_shortcut(sc.id).is_err());
+        store.load_shortcut(sc.id).unwrap_err();
         assert!(store.list_shortcut_summaries().unwrap().is_empty());
-        assert!(dir.path().join("trash").join(format!("{}.json", sc.id)).exists());
+        assert!(
+            dir.path()
+                .join("trash")
+                .join(format!("{}.json", sc.id))
+                .exists()
+        );
     }
 }

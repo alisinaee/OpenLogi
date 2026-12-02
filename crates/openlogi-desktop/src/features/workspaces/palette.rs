@@ -111,10 +111,9 @@ pub(super) fn collect_palette_items(view: &WorkspacesView, cx: &App) -> Vec<Pale
         });
     }
 
-    let presets = AppState::try_global(cx).map_or_else(
-        default_window_size_presets,
-        |s| s.read(cx).workspace_settings().size_presets.clone(),
-    );
+    let presets = AppState::try_global(cx).map_or_else(default_window_size_presets, |s| {
+        s.read(cx).workspace_settings().size_presets.clone()
+    });
     for preset in presets {
         if preset.show_in_menus {
             out.push(PaletteEntry {
@@ -138,7 +137,10 @@ impl WorkspacesView {
         self.palette_selected_idx = 0;
         self.palette_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.palette_input.read(cx).focus_handle(cx).focus(window, cx);
+        self.palette_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
         cx.notify();
     }
 
@@ -165,7 +167,9 @@ impl WorkspacesView {
         let items = collect_palette_items(self, cx);
         let query = self.palette_input.read(cx).value().to_string();
         let filtered = filter_palette_items(&items, &query, resolve_palette_label);
-        if let Some((idx, _)) = filtered.get(self.palette_selected_idx).or_else(|| filtered.first())
+        if let Some((idx, _)) = filtered
+            .get(self.palette_selected_idx)
+            .or_else(|| filtered.first())
             && let Some(entry) = items.get(*idx)
         {
             let cmd = entry.command.clone();
@@ -175,6 +179,10 @@ impl WorkspacesView {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+)]
 pub(super) fn render_command_palette(
     view: &WorkspacesView,
     pal: &Palette,
@@ -191,7 +199,11 @@ pub(super) fn render_command_palette(
         .palette_selected_idx
         .min(ranked.len().saturating_sub(1));
 
-    let mut rows = v_flex().id("ws-palette-list").gap_0p5().max_h(px(320.0)).overflow_y_scroll();
+    let mut rows = v_flex()
+        .id("ws-palette-list")
+        .gap_0p5()
+        .max_h(px(320.0))
+        .overflow_y_scroll();
     if ranked.is_empty() {
         rows = rows.child(
             div()
@@ -211,7 +223,7 @@ pub(super) fn render_command_palette(
             let hint = entry
                 .shortcut
                 .as_ref()
-                .map(|c| c.compact_macos_label())
+                .map(openlogi_core::binding::KeyCombo::compact_macos_label)
                 .or_else(|| entry.key_hint.clone());
             rows = rows.child(
                 h_flex()

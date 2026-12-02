@@ -84,8 +84,7 @@ pub fn is_strip_thumbnail_shape(bounds: Rect, display: &DisplayIdentity, edge: S
         return false;
     }
     // Vertically aligned with this display.
-    let v_overlap =
-        bounds.max_y().min(display.frame.max_y()) - bounds.y.max(display.frame.y);
+    let v_overlap = bounds.max_y().min(display.frame.max_y()) - bounds.y.max(display.frame.y);
     if v_overlap <= 0.0 {
         return false;
     }
@@ -108,12 +107,14 @@ pub fn is_parked_offscreen(bounds: Rect, display: &DisplayIdentity) -> bool {
     if area <= 0.0 {
         return false;
     }
-    let ix = (bounds.max_x().min(display.frame.max_x()) - bounds.x.max(display.frame.x)).max(0.0);
-    let iy = (bounds.max_y().min(display.frame.max_y()) - bounds.y.max(display.frame.y)).max(0.0);
-    (ix * iy) < 0.10 * area
+    let overlap_w =
+        (bounds.max_x().min(display.frame.max_x()) - bounds.x.max(display.frame.x)).max(0.0);
+    let overlap_h =
+        (bounds.max_y().min(display.frame.max_y()) - bounds.y.max(display.frame.y)).max(0.0);
+    (overlap_w * overlap_h) < 0.10 * area
 }
 
-/// Group vertical thumbnail rects (within [`CLUSTER_VERTICAL_GAP_PT`] gap) into clusters of `window_id`s.
+/// Group vertical thumbnail rects (within a `CLUSTER_VERTICAL_GAP_PT` gap) into clusters of `window_id`s.
 #[must_use]
 pub fn cluster_thumbnails(items: &[(u32, Rect)]) -> Vec<Vec<u32>> {
     if items.is_empty() {
@@ -220,17 +221,14 @@ pub fn annotate_live_windows(
             next_group += 1;
         }
         if let Some(parked) = parked_ids_by_disp.remove(&disp_key) {
-            for wid in parked {
-                group_for_wid.insert(wid, next_group);
-                next_group += 1;
+            for (group, wid) in (next_group..).zip(parked) {
+                group_for_wid.insert(wid, group);
             }
         }
     }
     for (_, parked) in parked_ids_by_disp {
-        let mut next_group = 1_u32;
-        for wid in parked {
-            group_for_wid.insert(wid, next_group);
-            next_group += 1;
+        for (group, wid) in (1_u32..).zip(parked) {
+            group_for_wid.insert(wid, group);
         }
     }
 
@@ -340,6 +338,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "test fixture: each flag is one LiveWindow field under test"
+    )]
     fn live(wid: u32, on_screen: bool, srv: Rect, hidden: bool, min: bool, fs: bool) -> LiveWindow {
         LiveWindow {
             window_id: wid,
@@ -411,14 +413,49 @@ mod tests {
         assert!((usable_frame(&main, Some(&stage_right)).width - 1400.0).abs() < 0.01);
 
         let mut wins = vec![
-            live(1, true, Rect::new(200.0, 100.0, 700.0, 500.0), false, false, false),
-            live(2, false, Rect::new(16.0, 459.0, 79.0, 97.0), false, false, false),
-            live(3, false, Rect::new(16.0, 100.0, 79.0, 97.0), true, false, false), // hidden
-            live(4, false, Rect::new(16.0, 220.0, 79.0, 97.0), false, true, false), // minimized
-            live(5, true, Rect::new(0.0, 0.0, 1512.0, 918.0), false, false, true),  // fullscreen
+            live(
+                1,
+                true,
+                Rect::new(200.0, 100.0, 700.0, 500.0),
+                false,
+                false,
+                false,
+            ),
+            live(
+                2,
+                false,
+                Rect::new(16.0, 459.0, 79.0, 97.0),
+                false,
+                false,
+                false,
+            ),
+            live(
+                3,
+                false,
+                Rect::new(16.0, 100.0, 79.0, 97.0),
+                true,
+                false,
+                false,
+            ), // hidden
+            live(
+                4,
+                false,
+                Rect::new(16.0, 220.0, 79.0, 97.0),
+                false,
+                true,
+                false,
+            ), // minimized
+            live(
+                5,
+                true,
+                Rect::new(0.0, 0.0, 1512.0, 918.0),
+                false,
+                false,
+                true,
+            ), // fullscreen
         ];
         annotate_live_windows(&mut wins, &[main], &[stage_left]);
-        assert_eq!(wins[0].stage.unwrap().is_active, true);
+        assert!(wins[0].stage.unwrap().is_active);
         assert!(wins[1].is_in_stage_strip);
         assert_eq!(wins[1].stage.unwrap().group, 1);
         assert_eq!(wins[2].stage, None);

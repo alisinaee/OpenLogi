@@ -96,9 +96,9 @@ impl HotkeyTarget {
     ) -> Option<openlogi_workspaces_core::wire::WorkspaceHotkeyTarget> {
         match self {
             Self::ClipboardToggle => None,
-            Self::Workspace(slot) => {
-                Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Slot(slot))
-            }
+            Self::Workspace(slot) => Some(
+                openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Slot(slot),
+            ),
             Self::WorkspaceProfile(id) => {
                 Some(openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::Profile(id))
             }

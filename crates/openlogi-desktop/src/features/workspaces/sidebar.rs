@@ -84,7 +84,10 @@ pub(super) fn render_sidebar(
             )
             .to_string();
 
-            let hotkey_pill = prof.hotkey.as_ref().map(|c| c.compact_macos_label());
+            let hotkey_pill = prof
+                .hotkey
+                .as_ref()
+                .map(openlogi_core::binding::KeyCombo::compact_macos_label);
             let row_ctx = view.menu_context_for(None, None, Some(id), cx);
             let row_entries = menu::build(MenuTarget::WorkspaceRow { profile_id: id }, &row_ctx);
             let row_weak = cx.entity().downgrade();
@@ -189,14 +192,23 @@ pub(super) fn render_sidebar(
                                                     })
                                                     .child(
                                                         div()
-                                                            .id(("ws-row-run", id.as_u128() as usize))
+                                                            .id((
+                                                                "ws-row-run",
+                                                                id.as_u128() as usize,
+                                                            ))
                                                             .px_1()
                                                             .py_0p5()
                                                             .rounded(px(4.0))
                                                             .text_size(px(10.5))
                                                             .text_color(pal.text_muted)
-                                                            .opacity(if selected { 1.0 } else { 0.0 })
-                                                            .group_hover("ws-row", |s| s.opacity(1.0))
+                                                            .opacity(if selected {
+                                                                1.0
+                                                            } else {
+                                                                0.0
+                                                            })
+                                                            .group_hover("ws-row", |s| {
+                                                                s.opacity(1.0)
+                                                            })
                                                             .hover(|s| {
                                                                 s.bg(rgba(0x3a3e_58ff))
                                                                     .text_color(pal.text_primary)
@@ -236,9 +248,11 @@ pub(super) fn render_sidebar(
                                                         .outline()
                                                         .xsmall()
                                                         .label(tr!("workspaces.common.duplicate"))
-                                                        .on_click(cx.listener(move |v, _, _, cx| {
-                                                            v.duplicate_selected(cx);
-                                                        })),
+                                                        .on_click(cx.listener(
+                                                            move |v, _, _, cx| {
+                                                                v.duplicate_selected(cx);
+                                                            },
+                                                        )),
                                                 )
                                                 .child(
                                                     Button::new(("ws-del", id.as_u128() as usize))
@@ -267,7 +281,7 @@ pub(super) fn render_sidebar(
                             }),
                     )
                     .context_menu(move |menu, window, cx| {
-                        populate_popup_menu(menu, &row_entries, row_weak.clone(), window, cx)
+                        populate_popup_menu(menu, &row_entries, &row_weak, window, cx)
                     }),
             );
         }
@@ -308,14 +322,17 @@ pub(super) fn render_sidebar(
     } else {
         for sc in &view.shortcuts {
             let sid = sc.id;
-            let selected = view.mode == super::StudioMode::Shortcut
-                && view.selected_shortcut_id == Some(sid);
+            let selected =
+                view.mode == super::StudioMode::Shortcut && view.selected_shortcut_id == Some(sid);
             let sc_subtitle = tr!(
                 "workspaces.shortcuts.item_count",
                 count => sc.item_count.to_string()
             )
             .to_string();
-            let hk_pill = sc.hotkey.as_ref().map(|c| c.compact_macos_label());
+            let hk_pill = sc
+                .hotkey
+                .as_ref()
+                .map(openlogi_core::binding::KeyCombo::compact_macos_label);
             let sc_ctx = view.menu_context_for_shortcut(sc, cx);
             let sc_entries = menu::build(MenuTarget::ShortcutRow { shortcut_id: sid }, &sc_ctx);
             let sc_weak = cx.entity().downgrade();
@@ -420,10 +437,9 @@ pub(super) fn render_sidebar(
                                                         s.bg(rgba(0x3a3e_58ff))
                                                             .text_color(pal.text_primary)
                                                     })
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        |_, _, cx| cx.stop_propagation(),
-                                                    )
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                    })
                                                     .on_click(cx.listener(move |v, _, _, cx| {
                                                         v.run_shortcut_by_id(sid, cx);
                                                     }))
@@ -440,7 +456,7 @@ pub(super) fn render_sidebar(
                             ),
                     )
                     .context_menu(move |menu, window, cx| {
-                        populate_popup_menu(menu, &sc_entries, sc_weak.clone(), window, cx)
+                        populate_popup_menu(menu, &sc_entries, &sc_weak, window, cx)
                     }),
             );
         }

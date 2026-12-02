@@ -4,9 +4,8 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Focusable as _, IntoElement,
-    ParentElement as _, RenderOnce, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px, rgba,
+    App, AppContext as _, ClipboardItem, Context, Focusable as _, IntoElement, ParentElement as _,
+    RenderOnce, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, rgba,
 };
 use gpui_component::WindowExt as _;
 use gpui_component::button::ButtonVariant;
@@ -23,13 +22,13 @@ use openlogi_workspaces_core::menu::{
     self, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuProfileInfo, MenuShortcutInfo,
     MenuTarget, MenuWindowInfo, TitleMatchKind,
 };
-use openlogi_workspaces_core::shortcut::LaunchShortcutSummary;
 use openlogi_workspaces_core::model::SpacePlacement;
 use openlogi_workspaces_core::placement;
 use openlogi_workspaces_core::profile::{
     SavedSpaceKind, SavedStage, TitleMatch, WindowOrigin, WorkspaceProfile,
 };
 use openlogi_workspaces_core::restore::RestoreScope;
+use openlogi_workspaces_core::shortcut::LaunchShortcutSummary;
 use openlogi_workspaces_core::stage_manager::StageGeometry;
 use openlogi_workspaces_core::studio_map::DraftSession;
 use openlogi_workspaces_core::wire::WindowTarget;
@@ -55,7 +54,7 @@ fn to_milli(frac: f64) -> u16 {
 /// Resolve a [`MenuEntry`] translation key and optional dynamic value into localized display text.
 #[must_use]
 pub(super) fn resolve_entry_label(entry: &MenuEntry) -> String {
-    let base = if entry.label_key.is_empty() {
+    if entry.label_key.is_empty() {
         entry.dynamic_label.clone().unwrap_or_default()
     } else if let Some(dyn_val) = &entry.dynamic_label {
         let translated = rust_i18n::t!(entry.label_key);
@@ -68,8 +67,7 @@ pub(super) fn resolve_entry_label(entry: &MenuEntry) -> String {
         }
     } else {
         rust_i18n::t!(entry.label_key).into_owned()
-    };
-    base
+    }
 }
 
 fn format_menu_item_label(entry: &MenuEntry) -> String {
@@ -86,7 +84,7 @@ fn format_menu_item_label(entry: &MenuEntry) -> String {
 pub(super) fn populate_popup_menu(
     mut menu: PopupMenu,
     entries: &[MenuEntry],
-    weak: WeakEntity<WorkspacesView>,
+    weak: &WeakEntity<WorkspacesView>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -103,7 +101,7 @@ pub(super) fn populate_popup_menu(
                 let children = entry.children.clone();
                 let weak_sub = weak.clone();
                 menu = menu.submenu(label, window, cx, move |sub, win, cx| {
-                    populate_popup_menu(sub, &children, weak_sub.clone(), win, cx)
+                    populate_popup_menu(sub, &children, &weak_sub, win, cx)
                 });
             }
             cmd => {
@@ -176,6 +174,10 @@ pub(super) fn apply_window_size_in_draft(
 
 impl WorkspacesView {
     /// Build a [`MenuContext`] snapshot for `menu::build` from current Studio & AppState state.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+    )]
     pub(super) fn menu_context_for(
         &self,
         display_uuid: Option<&str>,
@@ -184,9 +186,10 @@ impl WorkspacesView {
         cx: &App,
     ) -> MenuContext {
         let profile = self.active_profile();
-        let displays_raw = profile
-            .map(|p| canvas::effective_displays(p, &self.live_displays))
-            .unwrap_or_else(|| self.live_displays.clone());
+        let displays_raw = profile.map_or_else(
+            || self.live_displays.clone(),
+            |p| canvas::effective_displays(p, &self.live_displays),
+        );
 
         let (size_presets, monitor_tools, default_tools) = AppState::try_global(cx).map_or_else(
             || {
@@ -201,45 +204,39 @@ impl WorkspacesView {
                 let mut tools = ws.monitor_tools.clone();
                 if let Some(p) = profile {
                     for dt in &p.editor.per_display {
-                        tools.insert(dt.display_uuid.clone(), dt.tools.clone());
+                        tools.insert(dt.display_uuid.clone(), dt.tools);
                     }
                 }
-                (
-                    ws.size_presets.clone(),
-                    tools,
-                    ws.canvas_defaults.clone(),
-                )
+                (ws.size_presets.clone(), tools, ws.canvas_defaults)
             },
         );
 
         let displays: Vec<MenuDisplayInfo> = displays_raw
             .iter()
             .map(|d| {
-                let desktop_count = profile
-                    .map(|p| {
-                        let from_spaces = p
-                            .spaces
-                            .iter()
-                            .filter(|s| {
-                                s.display_uuid.eq_ignore_ascii_case(&d.uuid)
-                                    && s.kind == SavedSpaceKind::Desktop
-                            })
-                            .filter_map(|s| s.desktop_number)
-                            .max()
-                            .unwrap_or(1);
-                        let from_wins = p
-                            .windows
-                            .iter()
-                            .filter(|w| w.display_uuid.eq_ignore_ascii_case(&d.uuid))
-                            .filter_map(|w| match w.placement {
-                                SpacePlacement::Desktop { number } => Some(number),
-                                _ => None,
-                            })
-                            .max()
-                            .unwrap_or(1);
-                        from_spaces.max(from_wins)
-                    })
-                    .unwrap_or(1);
+                let desktop_count = profile.map_or(1, |p| {
+                    let from_spaces = p
+                        .spaces
+                        .iter()
+                        .filter(|s| {
+                            s.display_uuid.eq_ignore_ascii_case(&d.uuid)
+                                && s.kind == SavedSpaceKind::Desktop
+                        })
+                        .filter_map(|s| s.desktop_number)
+                        .max()
+                        .unwrap_or(1);
+                    let from_wins = p
+                        .windows
+                        .iter()
+                        .filter(|w| w.display_uuid.eq_ignore_ascii_case(&d.uuid))
+                        .filter_map(|w| match w.placement {
+                            SpacePlacement::Desktop { number } => Some(number),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(1);
+                    from_spaces.max(from_wins)
+                });
                 MenuDisplayInfo {
                     uuid: d.uuid.clone(),
                     name: d.name.clone(),
@@ -260,9 +257,9 @@ impl WorkspacesView {
         let window = window_id
             .and_then(|wid| profile.and_then(|p| p.windows.iter().find(|w| w.id == wid)))
             .map(|w| {
-                let max_z = profile
-                    .map(|p| p.windows.iter().map(|x| x.z_index).max().unwrap_or(0))
-                    .unwrap_or(0);
+                let max_z = profile.map_or(0, |p| {
+                    p.windows.iter().map(|x| x.z_index).max().unwrap_or(0)
+                });
                 MenuWindowInfo {
                     id: w.id,
                     display_uuid: w.display_uuid.clone(),
@@ -299,7 +296,7 @@ impl WorkspacesView {
                         .loaded_profile
                         .as_ref()
                         .filter(|lp| lp.id == pid)
-                        .map_or(true, |lp| lp.options.show_in_switcher),
+                        .is_none_or(|lp| lp.options.show_in_switcher),
                 })
         });
 
@@ -362,7 +359,6 @@ impl WorkspacesView {
     ) {
         self.close_popovers();
         match cmd {
-            MenuCommand::Separator | MenuCommand::Submenu => {}
             MenuCommand::SelectWindow(_)
             | MenuCommand::ZoomToWindow(_)
             | MenuCommand::ApplyWindowSize { .. }
@@ -444,10 +440,9 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let presets = AppState::try_global(cx).map_or_else(
-            default_window_size_presets,
-            |s| s.read(cx).workspace_settings().size_presets.clone(),
-        );
+        let presets = AppState::try_global(cx).map_or_else(default_window_size_presets, |s| {
+            s.read(cx).workspace_settings().size_presets.clone()
+        });
         let gaps = self.effective_gaps(cx);
         let stage = self.live_stage.clone();
 
@@ -534,7 +529,11 @@ impl WorkspacesView {
                 window_id,
                 zone_index,
             } => {
-                let Some(zone) = self.active_layout.zones.get(usize::from(zone_index)).cloned()
+                let Some(zone) = self
+                    .active_layout
+                    .zones
+                    .get(usize::from(zone_index))
+                    .cloned()
                 else {
                     return;
                 };
@@ -609,9 +608,9 @@ impl WorkspacesView {
                                 );
                                 next_desk = Some((du, next_n));
                             }
-                            Err(super::desktop_strip::DesktopMutationError::MaxDesktopsReached(
-                                _,
-                            )) => {
+                            Err(
+                                super::desktop_strip::DesktopMutationError::MaxDesktopsReached(_),
+                            ) => {
                                 hit_max = true;
                             }
                             Err(_) => {}
@@ -648,7 +647,7 @@ impl WorkspacesView {
                     move |p| {
                         if let Some(w) = p.windows.iter_mut().find(|w| w.id == window_id) {
                             w.stage = Some(SavedStage {
-                                group: if active { 0 } else { 1 },
+                                group: u32::from(!active),
                                 is_active: active,
                                 is_heuristic: false,
                             });
@@ -670,7 +669,9 @@ impl WorkspacesView {
                                 TitleMatchKind::Any => TitleMatch::Any,
                                 TitleMatchKind::Contains => TitleMatch::Contains(sample),
                                 TitleMatchKind::Exact => TitleMatch::Exact(sample),
-                                TitleMatchKind::Regex => TitleMatch::Regex(escape_regex_chars(&sample)),
+                                TitleMatchKind::Regex => {
+                                    TitleMatch::Regex(escape_regex_chars(&sample))
+                                }
                                 TitleMatchKind::DocumentPath => {
                                     let doc = w
                                         .document_path
@@ -947,7 +948,8 @@ impl WorkspacesView {
                             })
                             .collect();
                         for (k, next_rect) in layout_frames(preset, &inputs, usable, gaps) {
-                            if let Some(&sid) = eligible_ids.get(usize::try_from(k.window_id).unwrap_or(usize::MAX))
+                            if let Some(&sid) =
+                                eligible_ids.get(usize::try_from(k.window_id).unwrap_or(usize::MAX))
                                 && let Some(win) = p.windows.iter_mut().find(|w| w.id == sid)
                             {
                                 apply_frame_with_relative(win, next_rect, disp.visible_frame);
@@ -1076,6 +1078,10 @@ impl WorkspacesView {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+    )]
     fn dispatch_canvas_workspace_command(
         &mut self,
         cmd: MenuCommand,
@@ -1101,7 +1107,7 @@ impl WorkspacesView {
                 copied.frame.x += 24.0;
                 copied.frame.y += 24.0;
                 if let Some(du) = self.active_monitor_uuid_or_first() {
-                    copied.display_uuid = du.clone();
+                    copied.display_uuid.clone_from(&du);
                     if let Some(SpaceSelection::Desktop(n)) =
                         self.active_space_by_display.get(&du).copied()
                     {
@@ -1188,7 +1194,8 @@ impl WorkspacesView {
                 self.inspector_tab = InspectorTab::Workspace;
                 self.start_hotkey_recording(window, cx);
             }
-            MenuCommand::AssignProfileToMouse(id) => {
+            // Both open the Devices page, where the binding is chosen.
+            MenuCommand::AssignProfileToMouse(id) | MenuCommand::AssignShortcutToMouse(id) => {
                 self.assign_profile_to_mouse(id, cx);
             }
             MenuCommand::SetProfileIcon { profile_id, icon } => {
@@ -1201,13 +1208,13 @@ impl WorkspacesView {
                 if self.selected_profile_id != Some(id) {
                     self.select_profile(id, cx);
                 }
-                self.mutate_draft(|p| p.options.show_in_switcher = !p.options.show_in_switcher, cx);
+                self.mutate_draft(
+                    |p| p.options.show_in_switcher = !p.options.show_in_switcher,
+                    cx,
+                );
             }
             MenuCommand::ExportProfile(id) => {
-                let target = self
-                    .active_profile()
-                    .filter(|p| p.id == id)
-                    .cloned();
+                let target = self.active_profile().filter(|p| p.id == id).cloned();
                 if let Some(profile) = target
                     && let Ok(json) = serde_json::to_string_pretty(&profile)
                 {
@@ -1240,9 +1247,6 @@ impl WorkspacesView {
                     self.select_shortcut(id, cx);
                 }
                 self.start_shortcut_hotkey_recording(window, cx);
-            }
-            MenuCommand::AssignShortcutToMouse(id) => {
-                self.assign_profile_to_mouse(id, cx);
             }
             MenuCommand::ToggleShortcutShowInSwitcher(id) => {
                 self.toggle_shortcut_switcher(id, cx);
@@ -1318,9 +1322,7 @@ impl WorkspacesView {
                     WindowPlacement {
                         display: DisplayRole::Current,
                         desktop: DesktopTarget::Current,
-                        size: SizeTarget::Preset(
-                            openlogi_core::workspaces::PRESET_FULL_SCREEN_ID,
-                        ),
+                        size: SizeTarget::Preset(openlogi_core::workspaces::PRESET_FULL_SCREEN_ID),
                     },
                     cx,
                 );
@@ -1435,6 +1437,10 @@ impl WorkspacesView {
         );
     }
 
+    #[expect(
+        clippy::similar_names,
+        reason = "paired x/y (or one-per-control) bindings named for the axis or control they belong to"
+    )]
     pub(super) fn nudge_selected_points(&mut self, dx_pt: f64, dy_pt: f64, cx: &mut Context<Self>) {
         let Some(win_id) = self.selected_window_id else {
             return;
@@ -1468,6 +1474,10 @@ impl WorkspacesView {
         );
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "a WorkspacesView action, dispatched like its siblings that use the view"
+    )]
     pub(super) fn send_window_apply(
         &mut self,
         target: WindowTarget,
@@ -1484,7 +1494,11 @@ impl WorkspacesView {
                                 .await
                                 .ok()?;
                         let _ = client
-                            .workspace_window_apply(tarpc::context::current(), target, placement_req)
+                            .workspace_window_apply(
+                                tarpc::context::current(),
+                                target,
+                                placement_req,
+                            )
                             .await;
                         Some(())
                     })
@@ -1522,7 +1536,12 @@ impl WorkspacesView {
                 if is_app {
                     view.add_planned_window(name, None, Some(doc_str), cx);
                 } else {
-                    view.add_planned_window("Finder".to_owned(), Some("com.apple.finder".to_owned()), None, cx);
+                    view.add_planned_window(
+                        "Finder".to_owned(),
+                        Some("com.apple.finder".to_owned()),
+                        None,
+                        cx,
+                    );
                     if let Some(wid) = view.selected_window_id {
                         let title_copy = name;
                         view.mutate_draft(
@@ -1546,15 +1565,16 @@ impl WorkspacesView {
         &self,
         el: gpui::Stateful<gpui::Div>,
         win_id: Uuid,
-        disp_uuid: String,
+        disp_uuid: &str,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         use gpui_component::menu::ContextMenuExt as _;
-        let ctx_menu = self.menu_context_for(Some(&disp_uuid), Some(win_id), self.selected_profile_id, cx);
+        let ctx_menu =
+            self.menu_context_for(Some(disp_uuid), Some(win_id), self.selected_profile_id, cx);
         let entries = menu::build(MenuTarget::WindowTile { window_id: win_id }, &ctx_menu);
         let weak = cx.entity().downgrade();
         el.context_menu(move |menu, window, cx| {
-            populate_popup_menu(menu, &entries, weak.clone(), window, cx)
+            populate_popup_menu(menu, &entries, &weak, window, cx)
         })
     }
 }
@@ -1575,12 +1595,12 @@ fn escape_regex_chars(input: &str) -> String {
 
 fn ensure_draft_impl<'a>(
     draft: &'a mut Option<DraftSession>,
-    loaded: &Option<WorkspaceProfile>,
+    loaded: Option<&WorkspaceProfile>,
 ) -> Option<&'a mut DraftSession> {
     if draft.is_none()
-        && let Some(p) = loaded.clone()
+        && let Some(p) = loaded
     {
-        *draft = Some(DraftSession::new(p));
+        *draft = Some(DraftSession::new(p.clone()));
     }
     draft.as_mut()
 }
@@ -1593,7 +1613,7 @@ impl WorkspacesView {
             self.pending_name_sync = Some(p.name.clone());
             self.pending_notes_sync = Some(p.notes.clone().unwrap_or_default());
         }
-        let _ = ensure_draft_impl(&mut self.draft, &self.loaded_profile);
+        let _ = ensure_draft_impl(&mut self.draft, self.loaded_profile.as_ref());
     }
 }
 
@@ -1711,7 +1731,9 @@ impl RenderOnce for StudioContextMenu {
 
 #[cfg(test)]
 mod tests {
-    use openlogi_core::workspaces::{PRESET_RIGHT_HALF_ID, WindowGaps, default_window_size_presets};
+    use openlogi_core::workspaces::{
+        PRESET_RIGHT_HALF_ID, WindowGaps, default_window_size_presets,
+    };
     use openlogi_workspaces_core::model::{AppRef, DisplayIdentity, Rect, SpacePlacement};
     use openlogi_workspaces_core::profile::{
         TitleMatch, WindowOrigin, WindowSnapshot, WorkspaceProfile,

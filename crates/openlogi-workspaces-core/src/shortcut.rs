@@ -6,9 +6,9 @@
 
 use openlogi_core::binding::{ActionRingIcon, KeyCombo};
 use openlogi_core::workspaces::{
-    AutoLayoutPreset, DesktopTarget, DisplayRole, SizeTarget, WindowGaps, WindowPlacement,
-    WindowSizeKind, WindowSizePreset, PRESET_LEFT_HALF_ID, PRESET_MAXIMIZE_ID,
-    PRESET_RIGHT_HALF_ID,
+    AutoLayoutPreset, DesktopTarget, DisplayRole, PRESET_LEFT_HALF_ID, PRESET_MAXIMIZE_ID,
+    PRESET_RIGHT_HALF_ID, SizeTarget, WindowGaps, WindowPlacement, WindowSizeKind,
+    WindowSizePreset,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -325,6 +325,10 @@ pub struct ShortcutRunReport {
 
 /// Build a concrete deterministic [`ShortcutPlan`] from `def` and `live`.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 pub fn plan_shortcut(def: &LaunchShortcut, live: &ShortcutLiveContext) -> ShortcutPlan {
     let mut fallbacks = Vec::new();
     let Some(base_pick) = resolve_display(
@@ -376,9 +380,7 @@ pub fn plan_shortcut(def: &LaunchShortcut, live: &ShortcutLiveContext) -> Shortc
             let auto_frames = layout_frames(preset, &synthetic, base_usable, live.gaps);
             let mut items = Vec::with_capacity(def.items.len());
             for (idx, item) in def.items.iter().enumerate() {
-                let target_frame = auto_frames
-                    .get(idx)
-                    .map_or(base_usable, |(_, r)| *r);
+                let target_frame = auto_frames.get(idx).map_or(base_usable, |(_, r)| *r);
                 items.push(ShortcutPlannedItem {
                     item_id: item.id,
                     target: item.target.clone(),
@@ -684,7 +686,11 @@ mod tests {
         let p1 = plan_shortcut(&finder3, &ctx2);
         assert_eq!(p1.items.len(), 3);
         assert!(p1.fallbacks.is_empty());
-        assert!(p1.items.iter().all(|i| i.window_policy == WindowPolicy::AlwaysNew));
+        assert!(
+            p1.items
+                .iter()
+                .all(|i| i.window_policy == WindowPolicy::AlwaysNew)
+        );
         assert!(p1.items[0].target_frame.x < p1.items[1].target_frame.x);
         assert!(p1.items[1].target_frame.x < p1.items[2].target_frame.x);
 

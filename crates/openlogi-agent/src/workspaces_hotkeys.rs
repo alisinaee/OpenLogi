@@ -10,9 +10,7 @@ use openlogi_core::workspaces::{WorkspaceHotkeySlot, WorkspaceSettings};
 use openlogi_workspaces_core::profile::WorkspaceProfileSummary;
 use openlogi_workspaces_core::restore::RestoreScope;
 use openlogi_workspaces_core::shortcut::LaunchShortcutSummary;
-use openlogi_workspaces_core::wire::{
-    WorkspaceError, WorkspaceHotkeyError, WorkspaceHotkeyTarget,
-};
+use openlogi_workspaces_core::wire::{WorkspaceError, WorkspaceHotkeyError, WorkspaceHotkeyTarget};
 use tracing::{info, warn};
 
 /// A desired workspace hotkey skipped because an earlier target already claimed the combo.
@@ -31,7 +29,10 @@ pub(crate) fn collect_desired_hotkeys(
     settings: &WorkspaceSettings,
     profiles: &[WorkspaceProfileSummary],
     shortcuts: &[LaunchShortcutSummary],
-) -> (BTreeMap<WorkspaceHotkeyTarget, KeyCombo>, Vec<HotkeyConflict>) {
+) -> (
+    BTreeMap<WorkspaceHotkeyTarget, KeyCombo>,
+    Vec<HotkeyConflict>,
+) {
     let mut desired = BTreeMap::new();
     let mut conflicts = Vec::new();
     let mut claimed: Vec<(KeyCombo, WorkspaceHotkeyTarget)> = Vec::new();
@@ -128,15 +129,13 @@ pub(crate) fn collect_desired_hotkeys(
 
 /// Reconcile every workspace & profile global hotkey against `settings` and the
 /// current saved profiles on disk.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 pub(crate) fn reconcile_all(observable: &Arc<ObservableState>, settings: &WorkspaceSettings) {
-    let profiles = observable
-        .workspaces()
-        .profiles_list()
-        .unwrap_or_default();
-    let shortcuts = observable
-        .workspaces()
-        .shortcuts_list()
-        .unwrap_or_default();
+    let profiles = observable.workspaces().profiles_list().unwrap_or_default();
+    let shortcuts = observable.workspaces().shortcuts_list().unwrap_or_default();
     let (desired, conflicts) = collect_desired_hotkeys(settings, &profiles, &shortcuts);
     let conflict_errors: Vec<WorkspaceHotkeyError> = conflicts
         .into_iter()
@@ -165,8 +164,8 @@ pub(crate) fn reconcile_all(observable: &Arc<ObservableState>, settings: &Worksp
             .collect();
         let obs_fire = Arc::clone(observable);
         let rt_fire = rt.clone();
-        let on_fire: Arc<dyn Fn(crate::hotkey_macos::HotkeyTarget) + Send + Sync> =
-            Arc::new(move |target| match target {
+        let on_fire: Arc<dyn Fn(crate::hotkey_macos::HotkeyTarget) + Send + Sync> = Arc::new(
+            move |target| match target {
                 crate::hotkey_macos::HotkeyTarget::ClipboardToggle => {}
                 crate::hotkey_macos::HotkeyTarget::Workspace(slot) => {
                     let obs = Arc::clone(&obs_fire);
@@ -222,7 +221,8 @@ pub(crate) fn reconcile_all(observable: &Arc<ObservableState>, settings: &Worksp
                         }
                     });
                 }
-            });
+            },
+        );
 
         let obs_err = Arc::clone(observable);
         let desired_for_err = desired;

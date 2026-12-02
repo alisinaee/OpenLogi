@@ -2159,12 +2159,17 @@ fn page_tabs(
         );
     }
     if let Some(active_rect) = view.tabs.get(usize::from(view.page)) {
-        let count = view.tabs.len();
+        // A page index is a `u8`, so the tab count and positions fit `u8`.
+        let last = u8::try_from(view.tabs.len().saturating_sub(1)).unwrap_or(u8::MAX);
         let cur_f = f32::from(view.page);
-        let target_f = (cur_f + tab_delta_tabs).clamp(0.0, (count.saturating_sub(1)) as f32);
-        let lo = target_f.floor() as usize;
-        let hi = (lo + 1).min(count.saturating_sub(1));
-        let frac = target_f - (lo as f32);
+        let target_f = (cur_f + tab_delta_tabs).clamp(0.0, f32::from(last));
+        let lo = (0..=last)
+            .rev()
+            .find(|&i| f32::from(i) <= target_f)
+            .unwrap_or(0);
+        let hi = lo.saturating_add(1).min(last);
+        let frac = target_f - f32::from(lo);
+        let (lo, hi) = (usize::from(lo), usize::from(hi));
         let r0 = view.tabs.get(lo).copied().unwrap_or(*active_rect);
         let r1 = view.tabs.get(hi).copied().unwrap_or(r0);
         let interp_x = logical_px(r0.x) + (logical_px(r1.x) - logical_px(r0.x)) * frac;
@@ -3923,7 +3928,7 @@ mod tests {
     use openlogi_core::switcher_layout::{ClockStyle, ScriptWidget};
 
     #[test]
-    fn a_keyboard_layout_shows_its_countrys_flag() {
+    fn a_keyboard_layout_shows_its_country_flag() {
         let flag = |name| super::layout_flag(name).and_then(super::flag_emoji);
         assert_eq!(flag("U.S."), Some("\u{1F1FA}\u{1F1F8}".into()));
         assert_eq!(

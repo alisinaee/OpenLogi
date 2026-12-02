@@ -246,6 +246,10 @@ fn with_workspaces(work: impl FnOnce(&WorkspacesMenu)) {
     });
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 fn add_workspace_items(menu: &objc2_app_kit::NSMenu, mtm: MainThreadMarker, target: &MenuTarget) {
     WORKSPACES.with_borrow(|state| {
         let Some(ws) = state.as_ref() else {
@@ -277,10 +281,9 @@ fn add_workspace_items(menu: &objc2_app_kit::NSMenu, mtm: MainThreadMarker, targ
         } else {
             for (idx, prof) in ws.profiles.iter().enumerate() {
                 let disp_count = prof.display_count.max(1);
-                let shortcut_suffix = prof
-                    .hotkey
-                    .as_ref()
-                    .map_or_else(String::new, |combo| format!("   {}", combo.compact_macos_label()));
+                let shortcut_suffix = prof.hotkey.as_ref().map_or_else(String::new, |combo| {
+                    format!("   {}", combo.compact_macos_label())
+                });
                 let title = format!(
                     "Run {}  ({}w · {}m){shortcut_suffix}",
                     prof.name, prof.window_count, disp_count
@@ -306,10 +309,9 @@ fn add_workspace_items(menu: &objc2_app_kit::NSMenu, mtm: MainThreadMarker, targ
         if !ws.shortcuts.is_empty() {
             status_item::add_separator(menu, mtm);
             for (idx, sc) in ws.shortcuts.iter().enumerate() {
-                let shortcut_suffix = sc
-                    .hotkey
-                    .as_ref()
-                    .map_or_else(String::new, |combo| format!("   {}", combo.compact_macos_label()));
+                let shortcut_suffix = sc.hotkey.as_ref().map_or_else(String::new, |combo| {
+                    format!("   {}", combo.compact_macos_label())
+                });
                 let title = format!("Run {}{shortcut_suffix}", sc.name);
                 let tag = isize::try_from(idx).unwrap_or(isize::MAX);
                 let item = status_item::new_tagged_action_item(

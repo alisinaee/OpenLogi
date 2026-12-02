@@ -271,7 +271,7 @@ pub struct DeviceConfig {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub per_app_bindings: BTreeMap<String, BTreeMap<ButtonId, PerAppBinding>>,
     /// Per-application mouse-setting overrides, keyed like
-    /// [`Self::per_app_bindings`]. Resolved by [`Config::app_device_settings`].
+    /// [`Self::per_app_bindings`]. Resolved by [`Config::app_device_settings`](crate::config::Config::app_device_settings).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub per_app_settings: BTreeMap<String, AppDeviceSettings>,
     /// Host-rendered Actions Ring settings and complete per-application layouts.

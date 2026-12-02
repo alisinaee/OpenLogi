@@ -2,8 +2,8 @@
 //! monitor cards (and showcased in `ui/gallery.rs`).
 
 use gpui::{
-    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
 use openlogi_workspaces_core::stage_manager::{StageStripGroup, StripEdge};
@@ -51,8 +51,8 @@ impl RenderOnce for StageStripCard {
             .gap_1()
             .bg(pal.panel.opacity(0.92))
             .border_color(pal.border)
-            .when(is_left, |d| d.border_r_1())
-            .when(!is_left, |d| d.border_l_1())
+            .when(is_left, gpui::Styled::border_r_1)
+            .when(!is_left, gpui::Styled::border_l_1)
             .child(
                 div()
                     .text_size(px(8.5))

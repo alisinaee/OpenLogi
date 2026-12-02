@@ -100,10 +100,8 @@ impl WorkspacesView {
                     .background_spawn(async move { scan_installed_apps() })
                     .await;
                 let _ = this.update(cx, |view, cx| {
-                    let bundle_ids: Vec<String> = apps
-                        .iter()
-                        .filter_map(|a| a.bundle_id.clone())
-                        .collect();
+                    let bundle_ids: Vec<String> =
+                        apps.iter().filter_map(|a| a.bundle_id.clone()).collect();
                     view.installed_apps = Some(apps);
                     if !bundle_ids.is_empty() {
                         view.fetch_app_icons(bundle_ids, cx);

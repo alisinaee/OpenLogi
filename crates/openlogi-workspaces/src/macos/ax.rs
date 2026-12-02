@@ -184,7 +184,8 @@ pub fn window_at_position(x: f64, y: f64) -> Option<(i32, u32)> {
         reason = "AXUIElementCopyElementAtPosition takes C float coordinates"
     )]
     // SAFETY: `system` is live and `raw` is a writable out-pointer initialized on AXError::Success.
-    let err = unsafe { system.copy_element_at_position(x as f32, y as f32, NonNull::from(&mut raw)) };
+    let err =
+        unsafe { system.copy_element_at_position(x as f32, y as f32, NonNull::from(&mut raw)) };
     let ptr = NonNull::new(raw.cast_mut())?;
     // SAFETY: Copy-rule ownership adopted into `CFRetained`.
     let hit = unsafe { CFRetained::from_raw(ptr) };
@@ -385,7 +386,7 @@ pub fn raise_window(pid: i32, window_id: u32) -> StepActionOutcome {
 }
 
 /// Activate `pid` (promoting a Stage Manager strip stage out of the strip) and place `window_id`
-/// within [`STAGE_ACTIVATE_TIMEOUT`]. Returns `Skipped` if still unreachable after the budget.
+/// within `STAGE_ACTIVATE_TIMEOUT`. Returns `Skipped` if still unreachable after the budget.
 #[must_use]
 pub fn activate_and_place_window(
     pid: i32,

@@ -251,7 +251,9 @@ pub fn open_location(app: Option<&AppRef>, location: &Location) -> StepActionOut
     };
     let app_url = explicit_app.and_then(|a| {
         if let Some(p) = a.path.as_deref() {
-            Some(NSURL::fileURLWithPath(&NSString::from_str(&expand_tilde(p))))
+            Some(NSURL::fileURLWithPath(&NSString::from_str(&expand_tilde(
+                p,
+            ))))
         } else {
             a.bundle_id
                 .as_deref()
@@ -262,6 +264,8 @@ pub fn open_location(app: Option<&AppRef>, location: &Location) -> StepActionOut
     let (tx, rx) = mpsc::channel::<Result<(), String>>();
     let block = RcBlock::new(
         move |_running: *mut NSRunningApplication, err: *mut NSError| {
+            // SAFETY: AppKit passes either null or an `NSError` that stays
+            // alive for the duration of this completion call.
             let outcome = if let Some(e) = unsafe { err.as_ref() } {
                 Err(e.localizedDescription().to_string())
             } else {
@@ -287,7 +291,9 @@ pub fn open_location(app: Option<&AppRef>, location: &Location) -> StepActionOut
         Ok(Ok(())) => StepActionOutcome::ok(),
         Ok(Err(msg)) => StepActionOutcome::Failed(msg),
         Err(_) => StepActionOutcome::Ok {
-            detail: Some("NSWorkspace open completion timed out; continuing window check".to_owned()),
+            detail: Some(
+                "NSWorkspace open completion timed out; continuing window check".to_owned(),
+            ),
             frame: None,
         },
     }

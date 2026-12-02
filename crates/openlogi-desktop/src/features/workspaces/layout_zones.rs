@@ -73,8 +73,11 @@ pub(super) fn grid_dims(layout: &ZoneLayout) -> Option<(u16, u16)> {
 /// An even `rows` x `cols` grid of zones in row-major order, both dimensions
 /// clamped to `1..=MAX_GRID_DIM`.
 pub(super) fn grid_layout(rows: u16, cols: u16, gap: f64) -> ZoneLayout {
-    let mut layout =
-        ZoneLayout::from_grid(rows.clamp(1, MAX_GRID_DIM), cols.clamp(1, MAX_GRID_DIM), gap);
+    let mut layout = ZoneLayout::from_grid(
+        rows.clamp(1, MAX_GRID_DIM),
+        cols.clamp(1, MAX_GRID_DIM),
+        gap,
+    );
     for z in &mut layout.zones {
         z.id = Uuid::new_v4();
     }

@@ -145,11 +145,14 @@ fn grid_lines_for_display(display: Rect, tools: &CanvasTools) -> (Vec<f64>, Vec<
     (xs, ys)
 }
 
+/// A magnet edge: its coordinate, and the span it covers on the other axis.
+type MagnetEdge = (f64, f64, f64);
+
 fn magnet_targets(
     edited_id: Uuid,
     tiles: &[CanvasTile],
     display: Rect,
-) -> (Vec<(f64, f64, f64)>, Vec<(f64, f64, f64)>) {
+) -> (Vec<MagnetEdge>, Vec<MagnetEdge>) {
     let mut xs = vec![
         (display.x, display.y, display.max_y()),
         (display.mid_x(), display.y, display.max_y()),
@@ -175,11 +178,11 @@ fn magnet_targets(
 fn snap_coord(
     val: f64,
     grid_vals: &[f64],
-    magnet_vals: &[(f64, f64, f64)],
+    magnet_vals: &[MagnetEdge],
     grid_on: bool,
     magnet_on: bool,
     magnet_thresh: f64,
-) -> Option<(f64, Option<(f64, f64, f64)>)> {
+) -> Option<(f64, Option<MagnetEdge>)> {
     let mut best_grid: Option<(f64, f64)> = None;
     if grid_on {
         for &g in grid_vals {
@@ -212,6 +215,10 @@ fn snap_coord(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 fn snap_bounds(
     proposed: Rect,
     edited_id: Uuid,
@@ -220,8 +227,8 @@ fn snap_bounds(
     display: Rect,
     tools: &CanvasTools,
 ) -> (Rect, Vec<Guide>) {
-    let (grid_xs, grid_ys) = grid_lines_for_display(display, tools);
-    let (mag_xs, mag_ys) = magnet_targets(edited_id, tiles, display);
+    let (grid_cols, grid_rows) = grid_lines_for_display(display, tools);
+    let (magnet_cols, magnet_rows) = magnet_targets(edited_id, tiles, display);
     let mag_thresh = f64::from(tools.magnet_threshold_pt.max(1));
     let mut out = proposed;
     let mut guides = Vec::new();
@@ -231,16 +238,16 @@ fn snap_bounds(
             // Check left vs right edge independently; whichever needs less correction wins.
             let left_cand = snap_coord(
                 out.x,
-                &grid_xs,
-                &mag_xs,
+                &grid_cols,
+                &magnet_cols,
                 tools.grid_enabled,
                 tools.magnet_enabled,
                 mag_thresh,
             );
             let right_cand = snap_coord(
                 out.max_x(),
-                &grid_xs,
-                &mag_xs,
+                &grid_cols,
+                &magnet_cols,
                 tools.grid_enabled,
                 tools.magnet_enabled,
                 mag_thresh,
@@ -296,16 +303,16 @@ fn snap_bounds(
 
             let top_cand = snap_coord(
                 out.y,
-                &grid_ys,
-                &mag_ys,
+                &grid_rows,
+                &magnet_rows,
                 tools.grid_enabled,
                 tools.magnet_enabled,
                 mag_thresh,
             );
             let bot_cand = snap_coord(
                 out.max_y(),
-                &grid_ys,
-                &mag_ys,
+                &grid_rows,
+                &magnet_rows,
                 tools.grid_enabled,
                 tools.magnet_enabled,
                 mag_thresh,
@@ -363,8 +370,8 @@ fn snap_bounds(
             if edges.left
                 && let Some((lx, lg)) = snap_coord(
                     out.x,
-                    &grid_xs,
-                    &mag_xs,
+                    &grid_cols,
+                    &magnet_cols,
                     tools.grid_enabled,
                     tools.magnet_enabled,
                     mag_thresh,
@@ -387,8 +394,8 @@ fn snap_bounds(
             if edges.right
                 && let Some((rx, rg)) = snap_coord(
                     out.max_x(),
-                    &grid_xs,
-                    &mag_xs,
+                    &grid_cols,
+                    &magnet_cols,
                     tools.grid_enabled,
                     tools.magnet_enabled,
                     mag_thresh,
@@ -408,8 +415,8 @@ fn snap_bounds(
             if edges.top
                 && let Some((ty, tg)) = snap_coord(
                     out.y,
-                    &grid_ys,
-                    &mag_ys,
+                    &grid_rows,
+                    &magnet_rows,
                     tools.grid_enabled,
                     tools.magnet_enabled,
                     mag_thresh,
@@ -432,8 +439,8 @@ fn snap_bounds(
             if edges.bottom
                 && let Some((by, bg)) = snap_coord(
                     out.max_y(),
-                    &grid_ys,
-                    &mag_ys,
+                    &grid_rows,
+                    &magnet_rows,
                     tools.grid_enabled,
                     tools.magnet_enabled,
                     mag_thresh,
@@ -566,9 +573,7 @@ fn apply_linked_neighbors(
                 })
                 .fold(f64::INFINITY, f64::min);
             let min_edge = orig.rect.y + self_min_h;
-            let new_edge = target_rect
-                .max_y()
-                .clamp(min_edge, max_edge.max(min_edge));
+            let new_edge = target_rect.max_y().clamp(min_edge, max_edge.max(min_edge));
             target_rect.height = new_edge - target_rect.y;
             for n in neighbors {
                 let nr = Rect::new(
@@ -664,7 +669,8 @@ fn prevent_overlap(
                 rect = best.unwrap_or(orig);
             }
             EditKind::Resize(edges) => {
-                if edges.right && orig.max_x() <= other.rect.x + 0.5 && rect.max_x() > other.rect.x {
+                if edges.right && orig.max_x() <= other.rect.x + 0.5 && rect.max_x() > other.rect.x
+                {
                     rect.width = (other.rect.x - rect.x).max(MIN_TILE_WIDTH);
                 }
                 if edges.left && orig.x >= other.rect.max_x() - 0.5 && rect.x < other.rect.max_x() {
@@ -672,9 +678,7 @@ fn prevent_overlap(
                     rect.x = other.rect.max_x().min(right - MIN_TILE_WIDTH);
                     rect.width = right - rect.x;
                 }
-                if edges.bottom
-                    && orig.max_y() <= other.rect.y + 0.5
-                    && rect.max_y() > other.rect.y
+                if edges.bottom && orig.max_y() <= other.rect.y + 0.5 && rect.max_y() > other.rect.y
                 {
                     rect.height = (other.rect.y - rect.y).max(MIN_TILE_HEIGHT);
                 }
@@ -696,8 +700,12 @@ fn clamp_inside_display(mut rect: Rect, display: Rect, kind: EditKind) -> Rect {
         EditKind::Move => {
             rect.width = w;
             rect.height = h;
-            rect.x = rect.x.clamp(display.x, (display.max_x() - w).max(display.x));
-            rect.y = rect.y.clamp(display.y, (display.max_y() - h).max(display.y));
+            rect.x = rect
+                .x
+                .clamp(display.x, (display.max_x() - w).max(display.x));
+            rect.y = rect
+                .y
+                .clamp(display.y, (display.max_y() - h).max(display.y));
         }
         EditKind::Resize(_) => {
             let x = rect.x.max(display.x);
@@ -865,10 +873,12 @@ mod tests {
         );
         let (_, r) = res.changed[0];
         assert!((r.max_x() - 430.0).abs() < 0.01);
-        assert!(res
-            .guides
-            .iter()
-            .any(|g| g.orientation == GuideOrientation::Vertical && (g.position - 430.0).abs() < 0.01));
+        assert!(
+            res.guides
+                .iter()
+                .any(|g| g.orientation == GuideOrientation::Vertical
+                    && (g.position - 430.0).abs() < 0.01)
+        );
     }
 
     #[test]

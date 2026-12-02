@@ -164,8 +164,8 @@ mod tests {
                 fresh(&"x".repeat(24), &"y".repeat(40), None),
             ),
             (
-                String::from_utf8_lossy(b"caf\xff\xfe ok\n").into_owned(),
-                fresh("caf\u{fffd}\u{fffd} ok", "", None),
+                String::from_utf8_lossy(b"cafe\xff\xfe ok\n").into_owned(),
+                fresh("cafe\u{fffd}\u{fffd} ok", "", None),
             ),
         ];
         for (output, expected) in table {

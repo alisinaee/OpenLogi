@@ -400,7 +400,7 @@ pub(super) fn render_toolbar(
 pub(super) fn render_edit_subheader(
     view: &WorkspacesView,
     pal: &Palette,
-    _cx: &mut Context<WorkspacesView>,
+    cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
     let is_dirty = view.draft.as_ref().is_some_and(DraftSession::is_dirty);
     h_flex()
@@ -448,6 +448,6 @@ pub(super) fn render_edit_subheader(
                 .when(view.show_app_library, Button::primary)
                 .when(!view.show_app_library, Button::outline)
                 .label(tr!("workspaces.toolbar.app_library"))
-                .on_click(_cx.listener(|v, _, _, cx| v.toggle_app_library(cx))),
+                .on_click(cx.listener(|v, _, _, cx| v.toggle_app_library(cx))),
         )
 }

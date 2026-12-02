@@ -10,11 +10,15 @@ use uuid::Uuid;
 use crate::display_map::{DisplayMapping, match_displays, remap_frame};
 use crate::model::{AppRef, DisplayIdentity, DisplaySpaces, Rect, Size, SpaceKind, SpacePlacement};
 use crate::profile::{
-    OtherAppsPolicy, SavedStage, StageManagerMode, TitleMatch, WindowResizeLimits,
-    WindowSnapshot, WorkspaceProfile,
+    OtherAppsPolicy, SavedStage, StageManagerMode, TitleMatch, WindowResizeLimits, WindowSnapshot,
+    WorkspaceProfile,
 };
 
 /// A currently open window observed on the desktop.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire type mirroring independent OS window facts (minimized, full screen, on screen, app hidden, Stage Manager strip)"
+)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LiveWindow {
     /// Window server `CGWindowID`.
@@ -575,9 +579,8 @@ fn plan_window_placements(
     // When Stage Manager is active with AllStages, activate and place strip groups first
     // so the active stage restored afterward stays in the foreground.
     if sm_on && profile.options.stage_manager == StageManagerMode::AllStages {
-        strip_pairs.sort_by_key(|(_, snap, _)| {
-            (snap.stage.map_or(u32::MAX, |s| s.group), snap.z_index)
-        });
+        strip_pairs
+            .sort_by_key(|(_, snap, _)| (snap.stage.map_or(u32::MAX, |s| s.group), snap.z_index));
         for (_, snap, live_w) in &strip_pairs {
             emit_space_move(plan, snap, live_w);
             if let Some(target_frame) = compute_target_frame(snap) {
@@ -1027,6 +1030,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+    )]
     fn stage_manager_plan_orders_strip_groups_first_and_never_raises_strip_windows() {
         use crate::profile::{SavedStage, StageManagerMode};
         let mut profile = WorkspaceProfile::new(Uuid::from_u128(10), "Stage", "D1", 0);
@@ -1108,8 +1115,14 @@ mod tests {
         ];
 
         // AllStages puts ActivateStageWindow before PlaceWindow and only raises active window 10.
-        let plan_all =
-            build_restore_plan(&profile, &profile.displays, &[], &live, &RestoreScope::whole(), Some(true));
+        let plan_all = build_restore_plan(
+            &profile,
+            &profile.displays,
+            &[],
+            &live,
+            &RestoreScope::whole(),
+            Some(true),
+        );
         let act_pos = plan_all
             .steps
             .iter()
@@ -1121,22 +1134,34 @@ mod tests {
             .position(|s| matches!(s, RestoreStep::PlaceWindow { window_id: 10, .. }))
             .expect("PlaceWindow missing");
         assert!(act_pos < place_pos);
-        assert!(!plan_all.steps.iter().any(|s| matches!(
-            s,
-            RestoreStep::RaiseWindow { window_id: 20, .. }
-        )));
+        assert!(
+            !plan_all
+                .steps
+                .iter()
+                .any(|s| matches!(s, RestoreStep::RaiseWindow { window_id: 20, .. }))
+        );
 
         // ActiveStageOnly skips strip window 20 and warns.
         profile.options.stage_manager = StageManagerMode::ActiveStageOnly;
-        let plan_active =
-            build_restore_plan(&profile, &profile.displays, &[], &live, &RestoreScope::whole(), Some(true));
-        assert!(!plan_active
-            .steps
-            .iter()
-            .any(|s| matches!(s, RestoreStep::ActivateStageWindow { .. })));
-        assert!(plan_active
-            .warnings
-            .iter()
-            .any(|w| w.contains("ActiveStageOnly")));
+        let plan_active = build_restore_plan(
+            &profile,
+            &profile.displays,
+            &[],
+            &live,
+            &RestoreScope::whole(),
+            Some(true),
+        );
+        assert!(
+            !plan_active
+                .steps
+                .iter()
+                .any(|s| matches!(s, RestoreStep::ActivateStageWindow { .. }))
+        );
+        assert!(
+            plan_active
+                .warnings
+                .iter()
+                .any(|w| w.contains("ActiveStageOnly"))
+        );
     }
 }

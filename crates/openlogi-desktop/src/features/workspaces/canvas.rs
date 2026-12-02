@@ -167,12 +167,7 @@ pub(super) fn render_canvas(
         };
 
         // Display viewport with optional grid lines, proportional window tiles, and monitor menu.
-        let vp_ctx = view.menu_context_for(
-            Some(&disp.uuid),
-            None,
-            view.selected_profile_id,
-            cx,
-        );
+        let vp_ctx = view.menu_context_for(Some(&disp.uuid), None, view.selected_profile_id, cx);
         let vp_entries = menu::build(
             MenuTarget::Monitor {
                 display_uuid: disp.uuid.clone(),
@@ -251,10 +246,8 @@ pub(super) fn render_canvas(
                                     .label(tr!("workspaces.apps.add_app"))
                                     .on_click(cx.listener(move |v, _, _, cx| {
                                         v.active_monitor_uuid = Some(empty_disp_uuid.clone());
-                                        v.active_space_by_display.insert(
-                                            empty_disp_uuid.clone(),
-                                            active_sel,
-                                        );
+                                        v.active_space_by_display
+                                            .insert(empty_disp_uuid.clone(), active_sel);
                                         if v.mode != StudioMode::Edit {
                                             v.enter_edit_mode(cx);
                                         }
@@ -375,8 +368,8 @@ pub(super) fn render_canvas(
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .when(is_left, |d| d.left_0())
-                    .when(!is_left, |d| d.right_0())
+                    .when(is_left, gpui::Styled::left_0)
+                    .when(!is_left, gpui::Styled::right_0)
                     .child(super::stage_strip::StageStripCard::new(
                         strip_groups,
                         strip_edge,
@@ -426,12 +419,8 @@ pub(super) fn render_canvas(
                 }),
             )
             .child({
-                let hdr_ctx = view.menu_context_for(
-                    Some(&disp.uuid),
-                    None,
-                    view.selected_profile_id,
-                    cx,
-                );
+                let hdr_ctx =
+                    view.menu_context_for(Some(&disp.uuid), None, view.selected_profile_id, cx);
                 let hdr_entries = menu::build(
                     MenuTarget::Monitor {
                         display_uuid: disp.uuid.clone(),
@@ -563,11 +552,11 @@ pub(super) fn render_canvas(
                         )
                     })
                     .context_menu(move |menu, window, cx| {
-                        populate_popup_menu(menu, &hdr_entries, hdr_weak.clone(), window, cx)
+                        populate_popup_menu(menu, &hdr_entries, &hdr_weak, window, cx)
                     })
             })
             .child(viewport.context_menu(move |menu, window, cx| {
-                populate_popup_menu(menu, &vp_entries, vp_weak.clone(), window, cx)
+                populate_popup_menu(menu, &vp_entries, &vp_weak, window, cx)
             }))
             .child(space_strip);
 
@@ -649,10 +638,10 @@ pub(super) fn render_canvas(
                 })
                 .when_some(
                     super::grid_popover::render_grid_popover(view, &displays, pal, cx),
-                    |surface, pop| surface.child(pop),
+                    gpui::ParentElement::child,
                 )
                 .context_menu(move |menu, window, cx| {
-                    populate_popup_menu(menu, &bg_entries, bg_weak.clone(), window, cx)
+                    populate_popup_menu(menu, &bg_entries, &bg_weak, window, cx)
                 }),
         )
         .child(bottom_bar)
@@ -970,7 +959,7 @@ fn render_window_tile(
     }
 
     let _ = pal;
-    view.attach_tile_menu(tile, win_id, disp_uuid.to_owned(), cx)
+    view.attach_tile_menu(tile, win_id, disp_uuid, cx)
         .into_any_element()
 }
 
@@ -1182,7 +1171,7 @@ fn render_floating_edit_pill(
                 .xsmall()
                 .label("•••")
                 .dropdown_menu(move |menu, window, cx| {
-                    populate_popup_menu(menu, &more_entries, more_weak.clone(), window, cx)
+                    populate_popup_menu(menu, &more_entries, &more_weak, window, cx)
                 }),
         )
         // Add app button (+)
@@ -1459,22 +1448,22 @@ pub(super) fn compute_physical_desk_layout(
             if i == j {
                 continue;
             }
-            let ol = other.x;
-            let ot = other.y;
-            let or = other.x + other.w;
-            let ob = other.y + other.h;
-            let y_overlap = (b.min(ob) - t.max(ot)) > 10.0;
-            let x_overlap = (r.min(or) - l.max(ol)) > 10.0;
-            if y_overlap && (r - ol).abs() <= TOUCH_TOL {
+            let o_l = other.x;
+            let o_t = other.y;
+            let o_r = other.x + other.w;
+            let o_b = other.y + other.h;
+            let y_overlap = (b.min(o_b) - t.max(o_t)) > 10.0;
+            let x_overlap = (r.min(o_r) - l.max(o_l)) > 10.0;
+            if y_overlap && (r - o_l).abs() <= TOUCH_TOL {
                 r -= HALF_GAP;
             }
-            if y_overlap && (l - or).abs() <= TOUCH_TOL {
+            if y_overlap && (l - o_r).abs() <= TOUCH_TOL {
                 l += HALF_GAP;
             }
-            if x_overlap && (b - ot).abs() <= TOUCH_TOL {
+            if x_overlap && (b - o_t).abs() <= TOUCH_TOL {
                 b -= HALF_GAP;
             }
-            if x_overlap && (t - ob).abs() <= TOUCH_TOL {
+            if x_overlap && (t - o_b).abs() <= TOUCH_TOL {
                 t += HALF_GAP;
             }
         }

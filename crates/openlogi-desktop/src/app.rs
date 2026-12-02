@@ -278,7 +278,10 @@ pub struct AppView {
     active_section: MainSection,
     route: Route,
     workspaces_view: Entity<WorkspacesView>,
-    #[expect(dead_code, reason = "held to keep the WorkspacesView event subscription alive")]
+    #[expect(
+        dead_code,
+        reason = "held to keep the WorkspacesView event subscription alive"
+    )]
     workspaces_obs: Subscription,
     switcher_view: Option<Entity<SwitcherDesignerView>>,
     clipboard_tab: Entity<ClipboardTabView>,
@@ -373,7 +376,7 @@ impl AppView {
                 this.active_section = MainSection::Devices;
                 let record_key = AppState::try_read(cx)
                     .and_then(|s| s.current_record().or_else(|| s.devices().first()))
-                    .map(|r| r.record_key().to_owned());
+                    .map(|r| r.record_key().clone());
                 if let Some(key) = record_key {
                     this.open_device(key, cx);
                 } else {

@@ -28,15 +28,20 @@ pub fn read_settings() -> Option<StageManagerSettings> {
     let wm = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&wm_suite))?;
     let enabled = wm.boolForKey(&NSString::from_str("GloballyEnabled"));
     let auto_hide = wm.boolForKey(&NSString::from_str("AutoHide"));
-    let grouping_one_app_at_a_time = wm.boolForKey(&NSString::from_str("AppWindowGroupingBehavior"));
+    let grouping_one_app_at_a_time =
+        wm.boolForKey(&NSString::from_str("AppWindowGroupingBehavior"));
 
     let dock_suite = NSString::from_str("com.apple.dock");
-    let strip_edge = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&dock_suite))
-        .and_then(|dock| dock.stringForKey(&NSString::from_str("orientation")))
-        .map(|s| s.to_string())
-        .is_some_and(|o| o.eq_ignore_ascii_case("left"))
-        .then_some(StripEdge::Right)
-        .unwrap_or(StripEdge::Left);
+    let strip_edge =
+        if NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&dock_suite))
+            .and_then(|dock| dock.stringForKey(&NSString::from_str("orientation")))
+            .map(|s| s.to_string())
+            .is_some_and(|o| o.eq_ignore_ascii_case("left"))
+        {
+            StripEdge::Right
+        } else {
+            StripEdge::Left
+        };
 
     Some(StageManagerSettings {
         enabled,

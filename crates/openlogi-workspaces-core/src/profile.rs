@@ -116,6 +116,10 @@ pub struct WindowResizeLimits {
 }
 
 /// One window saved inside a [`WorkspaceProfile`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "persisted profile format: independent captured window facts plus the user's restore and lock choices"
+)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowSnapshot {
     /// Stable ID inside this profile.
@@ -265,7 +269,7 @@ impl ProfileEditorSettings {
     /// Apply the same canvas tool settings across every UUID in `display_uuids`.
     pub fn set_all(&mut self, display_uuids: &[String], tools: CanvasTools) {
         for uuid in display_uuids {
-            self.set_for(uuid.clone(), tools.clone());
+            self.set_for(uuid.clone(), tools);
         }
     }
 
@@ -288,7 +292,11 @@ impl ProfileEditorSettings {
     }
 
     /// Set or clear the selected saved zone layout ID for `display_uuid`.
-    pub fn set_zone_layout_for(&mut self, display_uuid: impl Into<String>, layout_id: Option<Uuid>) {
+    pub fn set_zone_layout_for(
+        &mut self,
+        display_uuid: impl Into<String>,
+        layout_id: Option<Uuid>,
+    ) {
         let uuid = display_uuid.into();
         if let Some(id) = layout_id {
             if let Some(existing) = self

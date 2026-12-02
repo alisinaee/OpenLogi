@@ -189,14 +189,14 @@ impl WorkspacesView {
 
     pub(super) fn create_shortcut_from_live_display(
         &mut self,
-        display_uuid: String,
+        display_uuid: &str,
         cx: &mut Context<Self>,
     ) {
         let now = unix_now_ms();
         let disp = self
             .live_displays
             .iter()
-            .find(|d| d.uuid.eq_ignore_ascii_case(&display_uuid))
+            .find(|d| d.uuid.eq_ignore_ascii_case(display_uuid))
             .or_else(|| self.live_displays.first())
             .cloned();
         let current_space = disp.as_ref().and_then(|d| {
@@ -401,6 +401,10 @@ impl WorkspacesView {
         .detach();
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "a view action called through cx.listener like its siblings that use the view"
+    )]
     pub(super) fn duplicate_shortcut_by_id(&mut self, id: Uuid, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -526,6 +530,10 @@ impl WorkspacesView {
         .detach();
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "a view action called through cx.listener like its siblings that use the view"
+    )]
     pub(super) fn pick_shortcut_app(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -581,6 +589,10 @@ impl WorkspacesView {
         .detach();
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "a view action called through cx.listener like its siblings that use the view"
+    )]
     pub(super) fn pick_shortcut_folders(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -680,6 +692,10 @@ impl WorkspacesView {
     clippy::too_many_lines,
     reason = "composes the inline Shortcut editor header, template chips, item rows and live mini canvas"
 )]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "on-screen points and preview sizes, far inside f32 range"
+)]
 pub(super) fn render_shortcut_editor(
     view: &WorkspacesView,
     pal: &Palette,
@@ -687,10 +703,10 @@ pub(super) fn render_shortcut_editor(
     _canvas_h: f64,
     cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
-    let presets: Vec<WindowSizePreset> = AppState::try_global(cx).map_or_else(
-        default_window_size_presets,
-        |st| st.read(cx).workspace_settings().size_presets.clone(),
-    );
+    let presets: Vec<WindowSizePreset> = AppState::try_global(cx)
+        .map_or_else(default_window_size_presets, |st| {
+            st.read(cx).workspace_settings().size_presets.clone()
+        });
     let gaps = AppState::try_global(cx).map_or_else(WindowGaps::default, |st| {
         st.read(cx).workspace_settings().gaps
     });
@@ -801,14 +817,21 @@ pub(super) fn render_shortcut_editor(
                 .w(px(220.0))
                 .child(Input::new(&view.shortcut_name_input).xsmall()),
         )
-        .child(h_flex().gap_1().children(SHORTCUT_ICONS.into_iter().enumerate().map(|(idx, ico)| {
-            let active = sc.icon == ico;
-            chip(("sc-icon", idx), SharedString::from(icon_glyph(ico)), active).on_click(
-                cx.listener(move |v, _, _, cx| {
-                    v.mutate_editing_shortcut(|s| s.icon = ico, cx);
-                }),
-            )
-        })))
+        .child(
+            h_flex()
+                .gap_1()
+                .children(SHORTCUT_ICONS.into_iter().enumerate().map(|(idx, ico)| {
+                    let active = sc.icon == ico;
+                    chip(
+                        ("sc-icon", idx),
+                        SharedString::from(icon_glyph(ico)),
+                        active,
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.mutate_editing_shortcut(|s| s.icon = ico, cx);
+                    }))
+                })),
+        )
         .child(div().flex_1())
         .child(
             Button::new("sc-test-run")
@@ -849,11 +872,17 @@ pub(super) fn render_shortcut_editor(
         DisplayRole::Nth(1),
     ];
     let desktop_choices = [
-        (DesktopTarget::Current, tr!("workspaces.shortcuts.desk_current")),
+        (
+            DesktopTarget::Current,
+            tr!("workspaces.shortcuts.desk_current"),
+        ),
         (DesktopTarget::Number(1), SharedString::from("D1")),
         (DesktopTarget::Number(2), SharedString::from("D2")),
         (DesktopTarget::Number(3), SharedString::from("D3")),
-        (DesktopTarget::AllDesktops, tr!("workspaces.shortcuts.desk_all")),
+        (
+            DesktopTarget::AllDesktops,
+            tr!("workspaces.shortcuts.desk_all"),
+        ),
     ];
     let layout_choices = [
         ShortcutLayoutMode::Auto(AutoLayoutPreset::Columns),
@@ -934,9 +963,17 @@ pub(super) fn render_shortcut_editor(
                         v.mutate_editing_shortcut(|s| s.show_in_switcher = !s.show_in_switcher, cx);
                     })),
                 )
-                .when_some(os_error.or_else(|| view.hotkey_conflict.clone()), |row, err| {
-                    row.child(div().text_caption().text_color(rgba(0xf871_71ff)).child(err))
-                }),
+                .when_some(
+                    os_error.or_else(|| view.hotkey_conflict.clone()),
+                    |row, err| {
+                        row.child(
+                            div()
+                                .text_caption()
+                                .text_color(rgba(0xf871_71ff))
+                                .child(err),
+                        )
+                    },
+                ),
         )
         .child(
             h_flex()
@@ -966,14 +1003,19 @@ pub(super) fn render_shortcut_editor(
                         .ml_2()
                         .child(tr!("workspaces.shortcuts.desktop_label")),
                 )
-                .children(desktop_choices.into_iter().enumerate().map(|(idx, (desk, label))| {
-                    let active = sc.desktop == desk;
-                    chip(("sc-desk-target", idx), label, active).on_click(cx.listener(
-                        move |v, _, _, cx| {
-                            v.mutate_editing_shortcut(|s| s.desktop = desk, cx);
-                        },
-                    ))
-                })),
+                .children(
+                    desktop_choices
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (desk, label))| {
+                            let active = sc.desktop == desk;
+                            chip(("sc-desk-target", idx), label, active).on_click(cx.listener(
+                                move |v, _, _, cx| {
+                                    v.mutate_editing_shortcut(|s| s.desktop = desk, cx);
+                                },
+                            ))
+                        }),
+                ),
         )
         .child(
             h_flex()
@@ -1100,12 +1142,7 @@ pub(super) fn render_shortcut_editor(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(
-                            div()
-                                .text_body()
-                                .truncate()
-                                .child(item_title(item)),
-                        )
+                        .child(div().text_body().truncate().child(item_title(item)))
                         .child(
                             div()
                                 .text_caption()
@@ -1114,9 +1151,7 @@ pub(super) fn render_shortcut_editor(
                                     "{} · {}",
                                     current_preset_title,
                                     display_role_label(
-                                        item.placement
-                                            .as_ref()
-                                            .map_or(&sc.display, |p| &p.display)
+                                        item.placement.as_ref().map_or(&sc.display, |p| &p.display)
                                     )
                                 )),
                         ),
@@ -1132,10 +1167,11 @@ pub(super) fn render_shortcut_editor(
                             v.mutate_editing_shortcut(
                                 move |s| {
                                     if let Some(it) = s.items.get_mut(idx) {
-                                        let cur_pid = it.placement.as_ref().and_then(|p| match p.size {
-                                            SizeTarget::Preset(id) => Some(id),
-                                            _ => None,
-                                        });
+                                        let cur_pid =
+                                            it.placement.as_ref().and_then(|p| match p.size {
+                                                SizeTarget::Preset(id) => Some(id),
+                                                _ => None,
+                                            });
                                         let next_pid = cur_pid
                                             .and_then(|cur| {
                                                 list.iter()
@@ -1145,10 +1181,10 @@ pub(super) fn render_shortcut_editor(
                                             })
                                             .or_else(|| list.first().map(|p| p.id));
                                         it.placement = next_pid.map(|pid| WindowPlacement {
-                                            display: it
-                                                .placement
-                                                .as_ref()
-                                                .map_or_else(|| d_role.clone(), |p| p.display.clone()),
+                                            display: it.placement.as_ref().map_or_else(
+                                                || d_role.clone(),
+                                                |p| p.display.clone(),
+                                            ),
                                             desktop: it
                                                 .placement
                                                 .as_ref()
@@ -1302,25 +1338,18 @@ pub(super) fn render_shortcut_editor(
         .border_1()
         .border_color(pal.border)
         .bg(rgba(0x1314_1cff))
-        .child(
-            div()
-                .text_caption()
-                .text_color(pal.text_muted)
-                .child(tr!(
-                    "workspaces.shortcuts.preview_title",
-                    display => preview_disp.name.clone()
-                )),
-        )
+        .child(div().text_caption().text_color(pal.text_muted).child(tr!(
+            "workspaces.shortcuts.preview_title",
+            display => preview_disp.name.clone()
+        )))
         .child(mini_canvas)
         .when(!plan.fallbacks.is_empty(), |col| {
-            col.child(
-                v_flex().gap_0p5().children(plan.fallbacks.iter().map(|fb| {
-                    div()
-                        .text_caption()
-                        .text_color(rgba(0xf59e_0bff))
-                        .child(fb.clone())
-                })),
-            )
+            col.child(v_flex().gap_0p5().children(plan.fallbacks.iter().map(|fb| {
+                div()
+                    .text_caption()
+                    .text_color(rgba(0xf59e_0bff))
+                    .child(fb.clone())
+            })))
         });
 
     v_flex()
@@ -1359,6 +1388,8 @@ pub(super) fn render_shortcut_editor(
 fn item_title_for_color(p: &openlogi_workspaces_core::shortcut::ShortcutPlannedItem) -> String {
     match &p.target {
         LaunchTarget::App { app } => app.name.clone(),
-        LaunchTarget::Open { location, .. } => location.last_path_component().unwrap_or("Open").to_owned(),
+        LaunchTarget::Open { location, .. } => {
+            location.last_path_component().unwrap_or("Open").to_owned()
+        }
     }
 }

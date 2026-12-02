@@ -22,9 +22,7 @@ use openlogi_workspaces_core::profile::{
 use openlogi_workspaces_core::studio_map::validate_profile_draft;
 use openlogi_workspaces_core::wire::WorkspaceHotkeyTarget;
 
-use super::{
-    InspectorTab, StudioMode, WorkspacesView, canvas, layout_editor, tools,
-};
+use super::{InspectorTab, StudioMode, WorkspacesView, canvas, layout_editor, tools};
 use crate::ui::theme::{Palette, Typography as _};
 
 pub(super) fn render_inspector(
@@ -570,6 +568,10 @@ fn section_card(title: SharedString, pal: &Palette) -> gpui::Div {
         )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a render helper fed by its caller's already-split view state"
+)]
 fn inspector_stepper(
     id: &'static str,
     label: SharedString,
@@ -585,7 +587,12 @@ fn inspector_stepper(
         .w_full()
         .justify_between()
         .items_center()
-        .child(div().text_caption().text_color(pal.text_primary).child(label))
+        .child(
+            div()
+                .text_caption()
+                .text_color(pal.text_primary)
+                .child(label),
+        )
         .child(
             h_flex()
                 .gap_1()
@@ -625,23 +632,31 @@ fn workspace_general_section(
     cx: &mut Context<WorkspacesView>,
 ) -> impl IntoElement {
     let opts = &profile.options;
-    let icon_grid = h_flex().flex_wrap().gap_1().children(
-        ActionRingIcon::ALL
-            .into_iter()
-            .enumerate()
-            .map(|(index, icon)| {
-                let selected = profile.icon == icon;
-                Button::new(("ws-prof-icon", index))
-                    .size(px(26.0))
-                    .rounded(px(6.0))
-                    .selected(selected)
-                    .icon(Icon::empty().path(icon.asset_path()).text_color(pal.text_muted))
-                    .tooltip(rust_i18n::t!(icon.translation_key()))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.mutate_draft(|p| p.icon = icon, cx);
-                    }))
-            }),
-    );
+    let icon_grid =
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(
+                ActionRingIcon::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, icon)| {
+                        let selected = profile.icon == icon;
+                        Button::new(("ws-prof-icon", index))
+                            .size(px(26.0))
+                            .rounded(px(6.0))
+                            .selected(selected)
+                            .icon(
+                                Icon::empty()
+                                    .path(icon.asset_path())
+                                    .text_color(pal.text_muted),
+                            )
+                            .tooltip(rust_i18n::t!(icon.translation_key()))
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.mutate_draft(|p| p.icon = icon, cx);
+                            }))
+                    }),
+            );
 
     section_card(tr!("workspaces.inspector.section_general"), pal)
         .child(
@@ -650,11 +665,7 @@ fn workspace_general_section(
                 .text_color(pal.text_muted)
                 .child(tr!("workspaces.inspector.name_label")),
         )
-        .child(
-            Input::new(&view.name_input)
-                .xsmall()
-                .disabled(!is_edit),
-        )
+        .child(Input::new(&view.name_input).xsmall().disabled(!is_edit))
         .child(
             div()
                 .pt_1()
@@ -670,18 +681,17 @@ fn workspace_general_section(
                 .text_color(pal.text_muted)
                 .child(tr!("workspaces.inspector.notes_label")),
         )
-        .child(
-            Input::new(&view.notes_input)
-                .xsmall()
-                .disabled(!is_edit),
-        )
+        .child(Input::new(&view.notes_input).xsmall().disabled(!is_edit))
         .child(option_row(
             tr!("workspaces.inspector.show_in_switcher"),
             opts.show_in_switcher,
             is_edit,
             "ws-opt-switcher",
             cx.listener(|v, _, _, cx| {
-                v.mutate_draft(|p| p.options.show_in_switcher = !p.options.show_in_switcher, cx);
+                v.mutate_draft(
+                    |p| p.options.show_in_switcher = !p.options.show_in_switcher,
+                    cx,
+                );
             }),
         ))
         .child(option_row(
@@ -690,7 +700,10 @@ fn workspace_general_section(
             is_edit,
             "ws-opt-menubar",
             cx.listener(|v, _, _, cx| {
-                v.mutate_draft(|p| p.options.show_in_menu_bar = !p.options.show_in_menu_bar, cx);
+                v.mutate_draft(
+                    |p| p.options.show_in_menu_bar = !p.options.show_in_menu_bar,
+                    cx,
+                );
             }),
         ))
 }
@@ -879,7 +892,10 @@ fn workspace_run_section(
             is_edit,
             "opt-minimized",
             cx.listener(|v, _, _, cx| {
-                v.mutate_draft(|p| p.options.restore_minimized = !p.options.restore_minimized, cx);
+                v.mutate_draft(
+                    |p| p.options.restore_minimized = !p.options.restore_minimized,
+                    cx,
+                );
             }),
         ))
         .child(
@@ -1048,22 +1064,29 @@ fn workspace_layout_section(
                 .text_color(pal.text_muted)
                 .child(tr!("workspaces.inspector.zone_layout_per_display")),
         )
-        .child(h_flex().gap_1().flex_wrap().children(
-            presets.into_iter().enumerate().map(|(pi, preset)| {
-                Button::new(("ws-insp-zone", pi))
-                    .outline()
-                    .xsmall()
-                    .label(layout_editor::preset_label(preset))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.apply_layout_preset_to_active_monitor(preset, cx);
-                    }))
-            }),
-        ))
+        .child(
+            h_flex()
+                .gap_1()
+                .flex_wrap()
+                .children(presets.into_iter().enumerate().map(|(pi, preset)| {
+                    Button::new(("ws-insp-zone", pi))
+                        .outline()
+                        .xsmall()
+                        .label(layout_editor::preset_label(preset))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.apply_layout_preset_to_active_monitor(preset, cx);
+                        }))
+                })),
+        )
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "renders per-monitor grid, magnet, link, overlap, guides, and persistence controls in one inspector card"
+)]
+#[expect(
+    clippy::similar_names,
+    reason = "paired x/y (or one-per-control) bindings named for the axis or control they belong to"
 )]
 fn workspace_tools_section(
     view: &WorkspacesView,
@@ -1100,26 +1123,29 @@ fn workspace_tools_section(
     let du_zones = target_uuid.clone();
     let du_guides = target_uuid.clone();
     let du_save = target_uuid.clone();
-    let tools_all = tools.clone();
-    let tools_save = tools.clone();
+    let tools_all = tools;
+    let tools_save = tools;
 
     section_card(tr!("workspaces.inspector.section_canvas_tools"), pal)
         .when(displays.len() > 1, |card| {
-            card.child(h_flex().gap_1().flex_wrap().children(
-                displays.iter().enumerate().map(|(di, d)| {
-                    let selected = d.uuid.eq_ignore_ascii_case(&target_uuid);
-                    let du = d.uuid.clone();
-                    Button::new(("ws-tools-mon", di))
-                        .xsmall()
-                        .when(selected, Button::primary)
-                        .when(!selected, Button::outline)
-                        .label(d.name.clone())
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.active_monitor_uuid = Some(du.clone());
-                            cx.notify();
-                        }))
-                }),
-            ))
+            card.child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .children(displays.iter().enumerate().map(|(di, d)| {
+                        let selected = d.uuid.eq_ignore_ascii_case(&target_uuid);
+                        let du = d.uuid.clone();
+                        Button::new(("ws-tools-mon", di))
+                            .xsmall()
+                            .when(selected, Button::primary)
+                            .when(!selected, Button::outline)
+                            .label(d.name.clone())
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.active_monitor_uuid = Some(du.clone());
+                                cx.notify();
+                            }))
+                    })),
+            )
         })
         .child(
             h_flex()
@@ -1286,7 +1312,8 @@ fn workspace_tools_section(
         .child(inspector_stepper(
             "ws-tools-mag-pt",
             tr!("workspaces.tools.magnet_threshold"),
-            tr!("workspaces.common.points", value => tools.magnet_threshold_pt.to_string()).to_string(),
+            tr!("workspaces.common.points", value => tools.magnet_threshold_pt.to_string())
+                .to_string(),
             tools.magnet_threshold_pt > 2,
             tools.magnet_threshold_pt < 24,
             move |v, cx| {
@@ -1358,7 +1385,7 @@ fn workspace_tools_section(
                 .w_full()
                 .label(tr!("workspaces.tools.save_monitor_default"))
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    v.save_tools_as_monitor_default(&du_save, tools_save.clone(), cx);
+                    v.save_tools_as_monitor_default(&du_save, tools_save, cx);
                 })),
         )
         .child(
@@ -1368,7 +1395,7 @@ fn workspace_tools_section(
                 .w_full()
                 .label(tr!("workspaces.tools.apply_to_all_monitors"))
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    v.apply_tools_to_all_monitors(tools_all.clone(), cx);
+                    v.apply_tools_to_all_monitors(tools_all, cx);
                 })),
         )
 }

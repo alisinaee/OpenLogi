@@ -393,7 +393,7 @@ pub(crate) fn render_workspaces_page(
         .gap(px(10.0 * scale))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(top_bar)
-        .when_some(shortcuts_strip, |col, strip| col.child(strip))
+        .when_some(shortcuts_strip, gpui::ParentElement::child)
         .child(main_split)
         .child(bottom_dock)
         .into_any_element()
@@ -1366,19 +1366,19 @@ fn layout_preview_displays(
             if i == j {
                 continue;
             }
-            let (ol, ot, or, ob) = (o.x, o.y, o.x + o.w, o.y + o.h);
-            let y_ov = (b.min(ob) - t.max(ot)) > 4.0;
-            let x_ov = (r.min(or) - l.max(ol)) > 4.0;
-            if y_ov && (r - ol).abs() <= tol {
+            let (o_l, o_t, o_r, o_b) = (o.x, o.y, o.x + o.w, o.y + o.h);
+            let y_ov = (b.min(o_b) - t.max(o_t)) > 4.0;
+            let x_ov = (r.min(o_r) - l.max(o_l)) > 4.0;
+            if y_ov && (r - o_l).abs() <= tol {
                 r -= half;
             }
-            if y_ov && (l - or).abs() <= tol {
+            if y_ov && (l - o_r).abs() <= tol {
                 l += half;
             }
-            if x_ov && (b - ot).abs() <= tol {
+            if x_ov && (b - o_t).abs() <= tol {
                 b -= half;
             }
-            if x_ov && (t - ob).abs() <= tol {
+            if x_ov && (t - o_b).abs() <= tol {
                 t += half;
             }
         }
@@ -1792,9 +1792,10 @@ fn render_bottom_control_dock(
         .flex_col()
         .gap(px(6.0 * scale))
         .child(tiling_row)
-        .when(!ws.size_presets.is_empty() || !ws.auto_layouts.is_empty(), |col| {
-            col.child(presets_row)
-        })
+        .when(
+            !ws.size_presets.is_empty() || !ws.auto_layouts.is_empty(),
+            |col| col.child(presets_row),
+        )
         .when(!displays.is_empty(), |col| col.child(monitors_row))
         .into_any_element()
 }

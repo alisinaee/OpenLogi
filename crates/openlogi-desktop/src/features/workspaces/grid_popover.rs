@@ -59,7 +59,9 @@ pub(super) fn render_grid_popover(
             .justify_between()
             .items_center()
             .cursor_pointer()
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            })
             .hover(|el| el.bg(rgba(0x5c6b_f022)))
             .child(
                 div()
@@ -107,8 +109,8 @@ pub(super) fn render_grid_popover(
     let du_guides = disp_uuid.clone();
     let du_save = disp_uuid.clone();
 
-    let tools_all = tools.clone();
-    let tools_save = tools.clone();
+    let tools_all = tools;
+    let tools_save = tools;
 
     let popover = v_flex()
         .id("ws-grid-popover")
@@ -156,25 +158,21 @@ pub(super) fn render_grid_popover(
                     ),
                 )
                 .child(
-                    preset_btn(
-                        "ws-gp-small",
-                        tr!("workspaces.tools.grid_small"),
-                        is_small,
-                    )
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.mutate_display_tools(
-                            &du_s,
-                            |t| {
-                                t.grid_enabled = true;
-                                t.grid = GridSpec {
-                                    columns: 24,
-                                    rows: 12,
-                                    gap: t.grid.gap,
-                                };
-                            },
-                            cx,
-                        );
-                    })),
+                    preset_btn("ws-gp-small", tr!("workspaces.tools.grid_small"), is_small)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.mutate_display_tools(
+                                &du_s,
+                                |t| {
+                                    t.grid_enabled = true;
+                                    t.grid = GridSpec {
+                                        columns: 24,
+                                        rows: 12,
+                                        gap: t.grid.gap,
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
                 )
                 .child(
                     preset_btn(
@@ -198,25 +196,21 @@ pub(super) fn render_grid_popover(
                     })),
                 )
                 .child(
-                    preset_btn(
-                        "ws-gp-large",
-                        tr!("workspaces.tools.grid_large"),
-                        is_large,
-                    )
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.mutate_display_tools(
-                            &du_l,
-                            |t| {
-                                t.grid_enabled = true;
-                                t.grid = GridSpec {
-                                    columns: 6,
-                                    rows: 3,
-                                    gap: t.grid.gap,
-                                };
-                            },
-                            cx,
-                        );
-                    })),
+                    preset_btn("ws-gp-large", tr!("workspaces.tools.grid_large"), is_large)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.mutate_display_tools(
+                                &du_l,
+                                |t| {
+                                    t.grid_enabled = true;
+                                    t.grid = GridSpec {
+                                        columns: 6,
+                                        rows: 3,
+                                        gap: t.grid.gap,
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
                 )
                 .when(is_custom, |row| {
                     row.child(preset_btn(
@@ -252,7 +246,8 @@ pub(super) fn render_grid_popover(
                                         &du_col_dec,
                                         |t| {
                                             t.grid_enabled = true;
-                                            t.grid.columns = t.grid.columns.saturating_sub(1).max(1);
+                                            t.grid.columns =
+                                                t.grid.columns.saturating_sub(1).max(1);
                                         },
                                         cx,
                                     );
@@ -497,7 +492,7 @@ pub(super) fn render_grid_popover(
                         .w_full()
                         .label(tr!("workspaces.tools.apply_to_all_monitors"))
                         .on_click(cx.listener(move |v, _, _, cx| {
-                            v.apply_tools_to_all_monitors(tools_all.clone(), cx);
+                            v.apply_tools_to_all_monitors(tools_all, cx);
                         })),
                 )
                 .child(
@@ -507,7 +502,7 @@ pub(super) fn render_grid_popover(
                         .w_full()
                         .label(tr!("workspaces.tools.save_monitor_default"))
                         .on_click(cx.listener(move |v, _, _, cx| {
-                            v.save_tools_as_monitor_default(&du_save, tools_save.clone(), cx);
+                            v.save_tools_as_monitor_default(&du_save, tools_save, cx);
                         })),
                 ),
         );

@@ -63,7 +63,7 @@ pub async fn run(args: ContributeArgs) -> Result<()> {
         .try_exists()
         .context("could not inspect output directory")?
     {
-        return start(args, &state_path).await;
+        return Box::pin(start(args, &state_path)).await;
     }
     require_directory(&args.output, "contribution output")?;
     if !state_path

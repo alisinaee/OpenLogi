@@ -33,7 +33,7 @@ pub async fn run() -> Result<ExitCode> {
     let command = cli
         .cmd
         .unwrap_or(cmd::Command::List(cmd::list::ListArgs {}));
-    command.run().await
+    Box::pin(command.run()).await
 }
 
 #[cfg(test)]

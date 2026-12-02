@@ -81,8 +81,7 @@ pub(super) fn desktop_count_for_display(profile: &WorkspaceProfile, display_uuid
         .spaces
         .iter()
         .filter(|s| {
-            s.display_uuid.eq_ignore_ascii_case(display_uuid)
-                && s.kind == SavedSpaceKind::Desktop
+            s.display_uuid.eq_ignore_ascii_case(display_uuid) && s.kind == SavedSpaceKind::Desktop
         })
         .filter_map(|s| s.desktop_number)
         .max()
@@ -105,8 +104,7 @@ fn ensure_desktops_materialized(profile: &mut WorkspaceProfile, display_uuid: &s
         .spaces
         .iter()
         .filter(|s| {
-            s.display_uuid.eq_ignore_ascii_case(display_uuid)
-                && s.kind == SavedSpaceKind::Desktop
+            s.display_uuid.eq_ignore_ascii_case(display_uuid) && s.kind == SavedSpaceKind::Desktop
         })
         .filter_map(|s| s.desktop_number)
         .collect();
@@ -169,12 +167,10 @@ pub(super) fn draft_move_desktop(
     delta: i8,
 ) -> bool {
     let count = desktop_count_for_display(profile, display_uuid);
-    let target = if delta < 0 {
-        number.saturating_sub(1)
-    } else if delta > 0 {
-        number.saturating_add(1)
-    } else {
-        number
+    let target = match delta.cmp(&0) {
+        std::cmp::Ordering::Less => number.saturating_sub(1),
+        std::cmp::Ordering::Greater => number.saturating_add(1),
+        std::cmp::Ordering::Equal => number,
     };
     if number < 1 || target < 1 || target > count || target == number {
         return false;
@@ -256,7 +252,7 @@ pub(super) fn assign_window_to_desktop(
     let Some(win) = profile.windows.iter_mut().find(|w| w.id == window_id) else {
         return false;
     };
-    win.display_uuid = display_uuid.to_owned();
+    display_uuid.clone_into(&mut win.display_uuid);
     win.is_full_screen = false;
     win.placement = SpacePlacement::Desktop { number };
     true
@@ -445,6 +441,10 @@ impl WorkspacesView {
     clippy::too_many_arguments,
     reason = "composes Space chips, drag-drop handlers, context menus, and capped + Desktop trigger"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+)]
 pub(super) fn render_desktop_strip(
     view: &WorkspacesView,
     profile: &WorkspaceProfile,
@@ -573,7 +573,7 @@ pub(super) fn render_desktop_strip(
                             ),
                     )
                     .context_menu(move |menu, window, cx| {
-                        populate_popup_menu(menu, &chip_entries, chip_weak.clone(), window, cx)
+                        populate_popup_menu(menu, &chip_entries, &chip_weak, window, cx)
                     })
                     .into_any_element()
             }

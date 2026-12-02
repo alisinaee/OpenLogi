@@ -188,8 +188,14 @@ impl ZoneLayout {
         if picked.len() < 2 {
             return Err(MergeError::TooFew);
         }
-        let x0 = picked.iter().map(|z| z.rect.x).fold(f64::INFINITY, f64::min);
-        let y0 = picked.iter().map(|z| z.rect.y).fold(f64::INFINITY, f64::min);
+        let x0 = picked
+            .iter()
+            .map(|z| z.rect.x)
+            .fold(f64::INFINITY, f64::min);
+        let y0 = picked
+            .iter()
+            .map(|z| z.rect.y)
+            .fold(f64::INFINITY, f64::min);
         let x1 = picked
             .iter()
             .map(|z| z.rect.x + z.rect.width)
@@ -207,8 +213,8 @@ impl ZoneLayout {
             for b in &picked[i + 1..] {
                 let overlap_w =
                     (a.rect.x + a.rect.width).min(b.rect.x + b.rect.width) - a.rect.x.max(b.rect.x);
-                let overlap_h =
-                    (a.rect.y + a.rect.height).min(b.rect.y + b.rect.height) - a.rect.y.max(b.rect.y);
+                let overlap_h = (a.rect.y + a.rect.height).min(b.rect.y + b.rect.height)
+                    - a.rect.y.max(b.rect.y);
                 if overlap_w > AREA_EPS && overlap_h > AREA_EPS {
                     return Err(MergeError::NotRectangle);
                 }

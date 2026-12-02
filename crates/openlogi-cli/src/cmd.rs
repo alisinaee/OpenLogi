@@ -76,7 +76,7 @@ impl Command {
             // `assets sync` is blocking HTTP — no need for the async runtime.
             Self::Assets(cmd) => cmd.run()?,
             Self::Diag(cmd) => cmd.run().await?,
-            Self::Fixture(cmd) => cmd.run().await?,
+            Self::Fixture(cmd) => Box::pin(cmd.run()).await?,
             Self::Light(cmd) => cmd.run().await?,
             Self::Clipboard(cmd) => cmd.run().await?,
             Self::Workspace(args) => return workspace::run(args).await,

@@ -45,11 +45,7 @@ pub(super) struct WorkspacesSettingsPanel {
 impl WorkspacesSettingsPanel {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         let state_entity = AppState::global(cx);
-        let mut last_hotkeys = state_entity
-            .read(cx)
-            .workspace_settings()
-            .hotkeys
-            .clone();
+        let mut last_hotkeys = state_entity.read(cx).workspace_settings().hotkeys.clone();
         cx.observe(&state_entity, move |_, app_state, cx| {
             let current = &app_state.read(cx).workspace_settings().hotkeys;
             if current != &last_hotkeys {
@@ -190,7 +186,7 @@ pub(super) fn workspaces_page(panel: &Entity<WorkspacesSettingsPanel>) -> Settin
         .icon(IconName::LayoutDashboard)
         .description(tr!("settings.workspaces.page_description"))
         .group(snap_group())
-        .group(editor_defaults_group(panel.clone()))
+        .group(editor_defaults_group(&panel))
         .group(window_gaps_group())
         .group(size_presets::window_sizes_group(panel.clone()))
         .group(restore_group())
@@ -203,16 +199,16 @@ pub(super) fn workspaces_page(panel: &Entity<WorkspacesSettingsPanel>) -> Settin
         .group(diagnostics_group())
 }
 
-fn read_editor_target(selected_monitor: &Option<String>, ws: &WorkspaceSettings) -> CanvasTools {
-    if let Some(uuid) = selected_monitor.as_deref()
+fn read_editor_target(selected_monitor: Option<&str>, ws: &WorkspaceSettings) -> CanvasTools {
+    if let Some(uuid) = selected_monitor
         && let Some((_, tools)) = ws
             .monitor_tools
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(uuid))
     {
-        return tools.clone();
+        return *tools;
     }
-    ws.canvas_defaults.clone()
+    ws.canvas_defaults
 }
 
 fn mutate_editor_target(
@@ -234,8 +230,8 @@ fn mutate_editor_target(
         let mut next = ws
             .monitor_tools
             .get(&key)
-            .cloned()
-            .unwrap_or_else(|| ws.canvas_defaults.clone());
+            .copied()
+            .unwrap_or(ws.canvas_defaults);
         edit(&mut next);
         normalize(&mut next);
         ws.monitor_tools.insert(key, next);
@@ -276,7 +272,7 @@ fn editor_toggle_row(
     clippy::too_many_lines,
     reason = "declares global and per-monitor Studio editor tool defaults in one cohesive SettingGroup"
 )]
-fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup {
+fn editor_defaults_group(panel: &Entity<WorkspacesSettingsPanel>) -> SettingGroup {
     let p_mon = panel.clone();
     let p_grid_on = panel.clone();
     let p_cols = panel.clone();
@@ -306,10 +302,7 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
                         .map(|d| (d.uuid.clone(), d.name.clone()))
                         .collect();
                     for k in ws.monitor_tools.keys() {
-                        if !mon_entries
-                            .iter()
-                            .any(|(u, _)| u.eq_ignore_ascii_case(k))
-                        {
+                        if !mon_entries.iter().any(|(u, _)| u.eq_ignore_ascii_case(k)) {
                             mon_entries.push((k.clone(), k.clone()));
                         }
                     }
@@ -362,8 +355,9 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
                                     AppState::global(cx).update(cx, |state, cx| {
                                         state
                                             .commit_workspace_settings(|ws| {
-                                                ws.monitor_tools
-                                                    .retain(|k, _| !k.eq_ignore_ascii_case(&sel_uuid));
+                                                ws.monitor_tools.retain(|k, _| {
+                                                    !k.eq_ignore_ascii_case(&sel_uuid)
+                                                });
                                             })
                                             .emit(cx);
                                     });
@@ -380,8 +374,10 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
                 tr!("workspaces.tools.grid"),
                 SettingField::render(move |_, _, cx| {
                     let sel = p_grid_on.read(cx).selected_editor_monitor.clone();
-                    let tools =
-                        read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings());
+                    let tools = read_editor_target(
+                        sel.as_deref(),
+                        AppState::global(cx).read(cx).workspace_settings(),
+                    );
                     let s_toggle = sel.clone();
                     let s_24 = sel.clone();
                     let s_12 = sel.clone();
@@ -515,10 +511,12 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.columns"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_cols.read(cx).selected_editor_monitor.clone();
-                let current =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .grid
-                        .columns;
+                let current = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .grid
+                .columns;
                 let s_dec = sel.clone();
                 let s_inc = sel;
                 stepper_control(
@@ -558,10 +556,12 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.rows"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_rows.read(cx).selected_editor_monitor.clone();
-                let current =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .grid
-                        .rows;
+                let current = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .grid
+                .rows;
                 let s_dec = sel.clone();
                 let s_inc = sel;
                 stepper_control(
@@ -601,9 +601,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.show_grid_lines"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_lines.read(cx).selected_editor_monitor.clone();
-                let on =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .show_grid_lines;
+                let on = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .show_grid_lines;
                 editor_toggle_row("ed-grid-lines", on, move |cx| {
                     let target = sel.as_deref().map(str::to_owned);
                     AppState::global(cx).update(cx, |state, cx| {
@@ -622,9 +624,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.magnet"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_mag.read(cx).selected_editor_monitor.clone();
-                let on =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .magnet_enabled;
+                let on = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .magnet_enabled;
                 editor_toggle_row("ed-magnet", on, move |cx| {
                     let target = sel.as_deref().map(str::to_owned);
                     AppState::global(cx).update(cx, |state, cx| {
@@ -643,9 +647,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.magnet_threshold"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_mag_pt.read(cx).selected_editor_monitor.clone();
-                let current =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .magnet_threshold_pt;
+                let current = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .magnet_threshold_pt;
                 let s_dec = sel.clone();
                 let s_inc = sel;
                 stepper_control(
@@ -672,8 +678,7 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
                             state
                                 .commit_workspace_settings(|ws| {
                                     mutate_editor_target(target.as_deref(), ws, |t| {
-                                        t.magnet_threshold_pt =
-                                            (t.magnet_threshold_pt + 2).min(24);
+                                        t.magnet_threshold_pt = (t.magnet_threshold_pt + 2).min(24);
                                     });
                                 })
                                 .emit(cx);
@@ -687,9 +692,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.link"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_link.read(cx).selected_editor_monitor.clone();
-                let on =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .link_enabled;
+                let on = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .link_enabled;
                 editor_toggle_row("ed-link", on, move |cx| {
                     let target = sel.as_deref().map(str::to_owned);
                     AppState::global(cx).update(cx, |state, cx| {
@@ -708,9 +715,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.overlap_lock"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_ovl.read(cx).selected_editor_monitor.clone();
-                let on =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .overlap_lock;
+                let on = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .overlap_lock;
                 editor_toggle_row("ed-overlap", on, move |cx| {
                     let target = sel.as_deref().map(str::to_owned);
                     AppState::global(cx).update(cx, |state, cx| {
@@ -729,9 +738,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.keep_inside"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_inside.read(cx).selected_editor_monitor.clone();
-                let on =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .keep_inside;
+                let on = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .keep_inside;
                 editor_toggle_row("ed-keep-inside", on, move |cx| {
                     let target = sel.as_deref().map(str::to_owned);
                     AppState::global(cx).update(cx, |state, cx| {
@@ -750,9 +761,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.snap_to_zones"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_zones.read(cx).selected_editor_monitor.clone();
-                let on =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .snap_to_zones;
+                let on = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .snap_to_zones;
                 editor_toggle_row("ed-snap-zones", on, move |cx| {
                     let target = sel.as_deref().map(str::to_owned);
                     AppState::global(cx).update(cx, |state, cx| {
@@ -771,9 +784,11 @@ fn editor_defaults_group(panel: Entity<WorkspacesSettingsPanel>) -> SettingGroup
             tr!("workspaces.tools.show_guides"),
             SettingField::render(move |_, _, cx| {
                 let sel = p_guides.read(cx).selected_editor_monitor.clone();
-                let on =
-                    read_editor_target(&sel, AppState::global(cx).read(cx).workspace_settings())
-                        .show_guides;
+                let on = read_editor_target(
+                    sel.as_deref(),
+                    AppState::global(cx).read(cx).workspace_settings(),
+                )
+                .show_guides;
                 editor_toggle_row("ed-show-guides", on, move |cx| {
                     let target = sel.as_deref().map(str::to_owned);
                     AppState::global(cx).update(cx, |state, cx| {

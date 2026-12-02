@@ -565,10 +565,9 @@ async fn send_command(client: &AgentClient, command: OverlayCommand) -> bool {
             .await
             .is_ok(),
         OverlayCommand::LiveUndo => client.workspace_live_undo(ctx).await.is_ok(),
-        OverlayCommand::LiveDismissOverlays => client
-            .workspace_live_dismiss_overlays(ctx)
-            .await
-            .is_ok(),
+        OverlayCommand::LiveDismissOverlays => {
+            client.workspace_live_dismiss_overlays(ctx).await.is_ok()
+        }
     }
 }
 

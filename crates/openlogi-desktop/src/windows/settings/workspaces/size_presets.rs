@@ -23,8 +23,11 @@ use openlogi_workspaces_core::model::Rect;
 use openlogi_workspaces_core::placement::resolve_preset_kind;
 use uuid::Uuid;
 
+use super::super::{
+    AppState, Axis, Button, ButtonVariants as _, SettingField, SettingGroup, SettingItem,
+    Sizable as _,
+};
 use super::WorkspacesSettingsPanel;
-use super::super::{AppState, Axis, Button, ButtonVariants as _, SettingField, SettingGroup, SettingItem, Sizable as _};
 use crate::ui::theme::{self, Palette, Typography as _};
 
 /// Compact visual preview showing a [`WindowSizePreset`] inside a miniature 44×28 screen card.
@@ -115,7 +118,8 @@ pub(super) struct NewPresetDraft {
 impl NewPresetDraft {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("settings.workspaces.size_title_placeholder"))
+            InputState::new(window, cx)
+                .placeholder(tr!("settings.workspaces.size_title_placeholder"))
         });
         Self {
             title,
@@ -172,9 +176,7 @@ fn built_in_preset_ids() -> BTreeSet<Uuid> {
 fn recipe_summary(kind: &WindowSizeKind) -> String {
     match kind {
         WindowSizeKind::Maximize => tr!("settings.workspaces.size_mode_maximize").to_string(),
-        WindowSizeKind::CenterKeepSize => {
-            tr!("settings.workspaces.size_mode_center").to_string()
-        }
+        WindowSizeKind::CenterKeepSize => tr!("settings.workspaces.size_mode_center").to_string(),
         WindowSizeKind::NativeFullScreen => tr!("workspaces.canvas.full_screen").to_string(),
         WindowSizeKind::Anchored { anchor, .. } => {
             let box_rect = resolve_preset_kind(
@@ -184,7 +186,11 @@ fn recipe_summary(kind: &WindowSizeKind) -> String {
                 Rect::new(25.0, 25.0, 50.0, 50.0),
                 None,
             );
-            format!("{box_w:.0}% × {box_h:.0}% ({anchor:?})", box_w = box_rect.width, box_h = box_rect.height)
+            format!(
+                "{box_w:.0}% × {box_h:.0}% ({anchor:?})",
+                box_w = box_rect.width,
+                box_h = box_rect.height
+            )
         }
         WindowSizeKind::RelativeRect { .. } => {
             let box_rect = resolve_preset_kind(
@@ -287,7 +293,7 @@ fn window_sizes_panel(
                     .min_w_0()
                     .gap_2p5()
                     .items_center()
-                    .child(SizePresetMiniPreview::new(preset.kind.clone()))
+                    .child(SizePresetMiniPreview::new(preset.kind))
                     .child(
                         v_flex()
                             .min_w_0()
@@ -424,50 +430,47 @@ fn window_sizes_panel(
     let y_pct = draft_state.y_pct;
     let anchor = draft_state.anchor;
 
-    let pct_stepper = |id: &'static str,
-                       val: u16,
-                       min: u16,
-                       max: u16,
-                       on_step: fn(&mut NewPresetDraft, i16)| {
-        let d_minus = draft.clone();
-        let d_plus = draft.clone();
-        h_flex()
-            .gap_0p5()
-            .items_center()
-            .child(
-                Button::new((id, 0_usize))
-                    .outline()
-                    .xsmall()
-                    .label("−")
-                    .on_click(move |_, _, cx| {
-                        d_minus.update(cx, |d, cx| {
-                            on_step(d, -10);
-                            cx.notify();
-                        });
-                    }),
-            )
-            .child(
-                div()
-                    .px_1p5()
-                    .text_caption()
-                    .text_color(pal.text_primary)
-                    .child(format!("{val}%")),
-            )
-            .child(
-                Button::new((id, 1_usize))
-                    .outline()
-                    .xsmall()
-                    .label("+")
-                    .on_click(move |_, _, cx| {
-                        d_plus.update(cx, |d, cx| {
-                            if val < max || val > min {
-                                on_step(d, 10);
-                            }
-                            cx.notify();
-                        });
-                    }),
-            )
-    };
+    let pct_stepper =
+        |id: &'static str, val: u16, min: u16, max: u16, on_step: fn(&mut NewPresetDraft, i16)| {
+            let d_minus = draft.clone();
+            let d_plus = draft.clone();
+            h_flex()
+                .gap_0p5()
+                .items_center()
+                .child(
+                    Button::new((id, 0_usize))
+                        .outline()
+                        .xsmall()
+                        .label("−")
+                        .on_click(move |_, _, cx| {
+                            d_minus.update(cx, |d, cx| {
+                                on_step(d, -10);
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    div()
+                        .px_1p5()
+                        .text_caption()
+                        .text_color(pal.text_primary)
+                        .child(format!("{val}%")),
+                )
+                .child(
+                    Button::new((id, 1_usize))
+                        .outline()
+                        .xsmall()
+                        .label("+")
+                        .on_click(move |_, _, cx| {
+                            d_plus.update(cx, |d, cx| {
+                                if val < max || val > min {
+                                    on_step(d, 10);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                )
+        };
 
     let d_add = draft.clone();
     let add_card = v_flex()
@@ -517,14 +520,24 @@ fn window_sizes_panel(
                 ),
         )
         .child(
-            h_flex()
-                .gap_1()
-                .flex_wrap()
-                .children([
-                    (NewPresetMode::Relative, tr!("settings.workspaces.size_mode_relative")),
-                    (NewPresetMode::Anchored, tr!("settings.workspaces.size_mode_anchored")),
-                    (NewPresetMode::Maximize, tr!("settings.workspaces.size_mode_maximize")),
-                    (NewPresetMode::CenterKeepSize, tr!("settings.workspaces.size_mode_center")),
+            h_flex().gap_1().flex_wrap().children(
+                [
+                    (
+                        NewPresetMode::Relative,
+                        tr!("settings.workspaces.size_mode_relative"),
+                    ),
+                    (
+                        NewPresetMode::Anchored,
+                        tr!("settings.workspaces.size_mode_anchored"),
+                    ),
+                    (
+                        NewPresetMode::Maximize,
+                        tr!("settings.workspaces.size_mode_maximize"),
+                    ),
+                    (
+                        NewPresetMode::CenterKeepSize,
+                        tr!("settings.workspaces.size_mode_center"),
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
@@ -541,65 +554,69 @@ fn window_sizes_panel(
                                 cx.notify();
                             });
                         })
-                })),
+                }),
+            ),
         )
-        .when(matches!(mode, NewPresetMode::Relative | NewPresetMode::Anchored), |c| {
-            c.child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .items_center()
-                    .child(div().text_caption().text_color(pal.text_muted).child("W"))
-                    .child(pct_stepper("sp-w", w_pct, 10, 100, |d, delta| {
-                        let next = i32::from(d.w_pct) + i32::from(delta);
-                        d.w_pct = u16::try_from(next.clamp(10, 100)).unwrap_or(50);
-                    }))
-                    .child(div().text_caption().text_color(pal.text_muted).child("H"))
-                    .child(pct_stepper("sp-h", h_pct, 10, 100, |d, delta| {
-                        let next = i32::from(d.h_pct) + i32::from(delta);
-                        d.h_pct = u16::try_from(next.clamp(10, 100)).unwrap_or(100);
-                    }))
-                    .when(mode == NewPresetMode::Relative, |r| {
-                        r.child(div().text_caption().text_color(pal.text_muted).child("X"))
-                            .child(pct_stepper("sp-x", x_pct, 0, 90, |d, delta| {
-                                let next = i32::from(d.x_pct) + i32::from(delta);
-                                d.x_pct = u16::try_from(next.clamp(0, 90)).unwrap_or(0);
-                            }))
-                            .child(div().text_caption().text_color(pal.text_muted).child("Y"))
-                            .child(pct_stepper("sp-y", y_pct, 0, 90, |d, delta| {
-                                let next = i32::from(d.y_pct) + i32::from(delta);
-                                d.y_pct = u16::try_from(next.clamp(0, 90)).unwrap_or(0);
-                            }))
-                    })
-                    .when(mode == NewPresetMode::Anchored, |r| {
-                        let anchors = [
-                            (Anchor9::TopLeft, "↖"),
-                            (Anchor9::Top, "↑"),
-                            (Anchor9::TopRight, "↗"),
-                            (Anchor9::Left, "←"),
-                            (Anchor9::Center, "•"),
-                            (Anchor9::Right, "→"),
-                            (Anchor9::BottomLeft, "↙"),
-                            (Anchor9::Bottom, "↓"),
-                            (Anchor9::BottomRight, "↘"),
-                        ];
-                        r.children(anchors.into_iter().enumerate().map(|(ai, (a, sym))| {
-                            let d = draft.clone();
-                            Button::new(("sp-anc", ai))
-                                .xsmall()
-                                .when(anchor == a, Button::primary)
-                                .when(anchor != a, Button::outline)
-                                .label(sym)
-                                .on_click(move |_, _, cx| {
-                                    d.update(cx, |this, cx| {
-                                        this.anchor = a;
-                                        cx.notify();
-                                    });
-                                })
+        .when(
+            matches!(mode, NewPresetMode::Relative | NewPresetMode::Anchored),
+            |c| {
+                c.child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .items_center()
+                        .child(div().text_caption().text_color(pal.text_muted).child("W"))
+                        .child(pct_stepper("sp-w", w_pct, 10, 100, |d, delta| {
+                            let next = i32::from(d.w_pct) + i32::from(delta);
+                            d.w_pct = u16::try_from(next.clamp(10, 100)).unwrap_or(50);
                         }))
-                    }),
-            )
-        });
+                        .child(div().text_caption().text_color(pal.text_muted).child("H"))
+                        .child(pct_stepper("sp-h", h_pct, 10, 100, |d, delta| {
+                            let next = i32::from(d.h_pct) + i32::from(delta);
+                            d.h_pct = u16::try_from(next.clamp(10, 100)).unwrap_or(100);
+                        }))
+                        .when(mode == NewPresetMode::Relative, |r| {
+                            r.child(div().text_caption().text_color(pal.text_muted).child("X"))
+                                .child(pct_stepper("sp-x", x_pct, 0, 90, |d, delta| {
+                                    let next = i32::from(d.x_pct) + i32::from(delta);
+                                    d.x_pct = u16::try_from(next.clamp(0, 90)).unwrap_or(0);
+                                }))
+                                .child(div().text_caption().text_color(pal.text_muted).child("Y"))
+                                .child(pct_stepper("sp-y", y_pct, 0, 90, |d, delta| {
+                                    let next = i32::from(d.y_pct) + i32::from(delta);
+                                    d.y_pct = u16::try_from(next.clamp(0, 90)).unwrap_or(0);
+                                }))
+                        })
+                        .when(mode == NewPresetMode::Anchored, |r| {
+                            let anchors = [
+                                (Anchor9::TopLeft, "↖"),
+                                (Anchor9::Top, "↑"),
+                                (Anchor9::TopRight, "↗"),
+                                (Anchor9::Left, "←"),
+                                (Anchor9::Center, "•"),
+                                (Anchor9::Right, "→"),
+                                (Anchor9::BottomLeft, "↙"),
+                                (Anchor9::Bottom, "↓"),
+                                (Anchor9::BottomRight, "↘"),
+                            ];
+                            r.children(anchors.into_iter().enumerate().map(|(ai, (a, sym))| {
+                                let d = draft.clone();
+                                Button::new(("sp-anchor", ai))
+                                    .xsmall()
+                                    .when(anchor == a, Button::primary)
+                                    .when(anchor != a, Button::outline)
+                                    .label(sym)
+                                    .on_click(move |_, _, cx| {
+                                        d.update(cx, |this, cx| {
+                                            this.anchor = a;
+                                            cx.notify();
+                                        });
+                                    })
+                            }))
+                        }),
+                )
+            },
+        );
 
     col.child(add_card).child(
         h_flex().w_full().justify_end().child(

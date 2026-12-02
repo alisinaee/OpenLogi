@@ -30,8 +30,8 @@ pub enum FixtureCmd {
 impl FixtureCmd {
     pub async fn run(self) -> Result<()> {
         match self {
-            Self::Contribute(args) => contribute::run(args).await,
-            Self::Record(command) => command.run().await,
+            Self::Contribute(args) => Box::pin(contribute::run(args)).await,
+            Self::Record(command) => Box::pin(command.run()).await,
             Self::Verify(args) => verify::run(&args),
         }
     }
@@ -54,7 +54,7 @@ impl FixtureRecordCmd {
     async fn run(self) -> Result<()> {
         match self {
             Self::Case(args) => record_case::run(args).await,
-            Self::Profile(args) => record_profile::run(args).await,
+            Self::Profile(args) => Box::pin(record_profile::run(args)).await,
         }
     }
 }

@@ -123,6 +123,10 @@ impl Render for ArrangeHudView {
         clippy::cast_possible_truncation,
         reason = "display-local UI pixel geometry fits safely in f32"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+    )]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active: Option<&ArrangeSuggestion> = self.state.suggestions.get(self.selected_idx);
         let cmd_esc = self.commands.clone();

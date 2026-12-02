@@ -893,7 +893,7 @@ fn shift_into_gap(row: &mut Row, moved: &Tile, vacated: (u8, u8)) {
 /// Make room for the tile at `anchor`, which has just changed size. The anchor
 /// stays put. Tiles that now overlap it, and tiles after it in reading order,
 /// slide to the next free spot in reading order and may wrap to a new line. The
-/// row grows to hold them, up to [`MAX_ROW_HEIGHT`](super::MAX_ROW_HEIGHT).
+/// row grows to hold them, up to [`super::MAX_ROW_HEIGHT`].
 /// Locked tiles, and every tile of a locked row, never slide: landing on one
 /// fails with [`LayoutError::Locked`].
 /// Only positions change; `row.tiles` keeps its order, so indices stay valid.

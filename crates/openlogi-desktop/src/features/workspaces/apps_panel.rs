@@ -81,10 +81,7 @@ fn matches_app_query(win: &WindowSnapshot, query: &str) -> bool {
 
 /// Group profile windows by application name for `By app` mode.
 #[must_use]
-pub(super) fn group_windows_by_app(
-    windows: &[WindowSnapshot],
-    query: &str,
-) -> Vec<AppWindowGroup> {
+pub(super) fn group_windows_by_app(windows: &[WindowSnapshot], query: &str) -> Vec<AppWindowGroup> {
     let mut map: BTreeMap<String, AppWindowGroup> = BTreeMap::new();
     for w in windows {
         if !matches_app_query(w, query) {
@@ -150,8 +147,13 @@ fn bucket_by_space(wins: &[&WindowSnapshot]) -> Vec<(String, Vec<WindowSnapshot>
         let (order, label) = match w.placement {
             SpacePlacement::Desktop { number } => ((0, number), format!("D{number}")),
             SpacePlacement::FullScreen { position } => ((1, position), format!("FS#{position}")),
-            SpacePlacement::AllDesktops => ((2, 0), tr!("workspaces.common.all_desktops").to_string()),
-            SpacePlacement::Unknown => ((3, 0), tr!("workspaces.inspector.unknown_space").to_string()),
+            SpacePlacement::AllDesktops => {
+                ((2, 0), tr!("workspaces.common.all_desktops").to_string())
+            }
+            SpacePlacement::Unknown => (
+                (3, 0),
+                tr!("workspaces.inspector.unknown_space").to_string(),
+            ),
         };
         map.entry(order)
             .or_insert_with(|| (label, Vec::new()))
@@ -232,10 +234,9 @@ pub(super) fn render_apps_panel(
             .child(tr!("workspaces.common.select_profile_first"))
             .into_any_element();
     };
-    let presets = AppState::try_global(cx).map_or_else(
-        default_window_size_presets,
-        |s| s.read(cx).workspace_settings().size_presets.clone(),
-    );
+    let presets = AppState::try_global(cx).map_or_else(default_window_size_presets, |s| {
+        s.read(cx).workspace_settings().size_presets.clone()
+    });
     let displays = super::canvas::effective_displays(profile, &view.live_displays);
     let query = view.apps_search.read(cx).value().to_string();
 
@@ -304,8 +305,14 @@ pub(super) fn render_apps_panel(
                     Button::new("apps-grp-app")
                         .xsmall()
                         .flex_1()
-                        .when(view.apps_group_mode == AppsGroupMode::ByApp, Button::primary)
-                        .when(view.apps_group_mode != AppsGroupMode::ByApp, Button::outline)
+                        .when(
+                            view.apps_group_mode == AppsGroupMode::ByApp,
+                            Button::primary,
+                        )
+                        .when(
+                            view.apps_group_mode != AppsGroupMode::ByApp,
+                            Button::outline,
+                        )
                         .label(tr!("workspaces.apps.group_by_app"))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.apps_group_mode = AppsGroupMode::ByApp;
@@ -316,8 +323,14 @@ pub(super) fn render_apps_panel(
                     Button::new("apps-grp-disp")
                         .xsmall()
                         .flex_1()
-                        .when(view.apps_group_mode == AppsGroupMode::ByDisplay, Button::primary)
-                        .when(view.apps_group_mode != AppsGroupMode::ByDisplay, Button::outline)
+                        .when(
+                            view.apps_group_mode == AppsGroupMode::ByDisplay,
+                            Button::primary,
+                        )
+                        .when(
+                            view.apps_group_mode != AppsGroupMode::ByDisplay,
+                            Button::outline,
+                        )
                         .label(tr!("workspaces.apps.group_by_display"))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.apps_group_mode = AppsGroupMode::ByDisplay;
@@ -345,7 +358,9 @@ pub(super) fn render_apps_panel(
                 div()
                     .text_size(px(10.5))
                     .text_color(pal.text_primary)
-                    .child(tr!("workspaces.apps.selected_count", count => sel_ids.len().to_string())),
+                    .child(
+                        tr!("workspaces.apps.selected_count", count => sel_ids.len().to_string()),
+                    ),
             )
             .child(
                 Button::new("apps-bulk-restore")
@@ -374,10 +389,7 @@ pub(super) fn render_apps_panel(
                     .on_click(cx.listener(move |v, _, _, cx| {
                         let ids = ids_rm.clone();
                         v.apps_selected_ids.clear();
-                        v.mutate_draft(
-                            move |p| p.windows.retain(|w| !ids.contains(&w.id)),
-                            cx,
-                        );
+                        v.mutate_draft(move |p| p.windows.retain(|w| !ids.contains(&w.id)), cx);
                     })),
             );
         if displays.len() > 1 {
@@ -442,15 +454,12 @@ pub(super) fn render_apps_panel(
                                             .child(grp.app_name.clone()),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(pal.text_muted)
-                                    .child(tr!(
-                                        "workspaces.inspector.win_count",
-                                        count => grp.windows.len().to_string()
-                                    )),
-                            ),
+                            .child(div().text_size(px(10.0)).text_color(pal.text_muted).child(
+                                tr!(
+                                    "workspaces.inspector.win_count",
+                                    count => grp.windows.len().to_string()
+                                ),
+                            )),
                     );
                 for (wi, win) in grp.windows.iter().enumerate() {
                     card = card.child(render_app_window_row(
@@ -560,6 +569,10 @@ pub(super) fn render_apps_panel(
         .into_any_element()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+)]
 fn render_app_window_row(
     view: &WorkspacesView,
     win: &WindowSnapshot,
@@ -695,14 +708,16 @@ fn render_app_window_row(
                     r.child(badge(tr!("workspaces.apps.badge_not_restored").to_string()))
                 })
                 .when(win.stage.is_some_and(|s| !s.is_active), |r| {
-                    r.child(badge(tr!("workspaces.canvas.strip_stage_short").to_string()))
+                    r.child(badge(
+                        tr!("workspaces.canvas.strip_stage_short").to_string(),
+                    ))
                 })
                 .when(win.locked, |r| {
                     r.child(badge(tr!("workspaces.tools.locked_short").to_string()))
                 }),
         )
         .context_menu(move |menu, window, cx| {
-            populate_popup_menu(menu, &row_entries, row_weak.clone(), window, cx)
+            populate_popup_menu(menu, &row_entries, &row_weak, window, cx)
         })
         .into_any_element()
 }
@@ -710,18 +725,14 @@ fn render_app_window_row(
 #[cfg(test)]
 mod tests {
     use openlogi_workspaces_core::model::{AppRef, DisplayIdentity, Rect, SpacePlacement};
-    use openlogi_workspaces_core::profile::{
-        TitleMatch, WindowOrigin, WindowSnapshot,
-    };
+    use openlogi_workspaces_core::profile::{TitleMatch, WindowOrigin, WindowSnapshot};
     use openlogi_workspaces_core::restore::LiveWindow;
     use openlogi_workspaces_core::wire::{
         WindowCompareEntry, WindowCompareStatus, WorkspaceCompareReport,
     };
     use uuid::Uuid;
 
-    use super::{
-        AppsVerifyDot, group_windows_by_app, group_windows_by_display, map_verify_status,
-    };
+    use super::{AppsVerifyDot, group_windows_by_app, group_windows_by_display, map_verify_status};
 
     fn win(id: u128, app: &str, display: &str, desktop: u32) -> WindowSnapshot {
         WindowSnapshot {

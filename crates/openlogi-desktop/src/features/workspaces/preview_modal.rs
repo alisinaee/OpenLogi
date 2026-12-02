@@ -170,6 +170,10 @@ pub(super) fn render_preview_modal(
 }
 
 /// A one-line, human-readable description of a restore step.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+)]
 fn describe_step(step: &RestoreStep, profile: Option<&WorkspaceProfile>) -> String {
     match step {
         RestoreStep::AddDesktops {
