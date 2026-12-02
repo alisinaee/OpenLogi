@@ -768,6 +768,11 @@ Each rule ships with a positive and a negative fixture and runs through `cargo x
 - **Section 2.1 re-check on `7d2ed433`:** All facts in 2.1–2.2 match (`PROTOCOL_VERSION`: released `v0.8.21-beta.58` = 44, head = 45 → join v45; `canvas.rs:1126-1155` confirmed Installed rows render without icons; `canvas.rs:1059` confirmed Running ignores `query`; `hotkey_macos.rs:59-75,222` confirmed `dead_code`).
 - **Phase 0 screenshots skipped:** `agent-desktop screenshot` returned `PERM_DENIED` ("Screen Recording permission not granted"); user asked to proceed directly with updating the dev app.
 - **Host toolchain note:** `/Users/ali/.local/bin/cargo` (1.99.1) does not have `clippy` or `rustfmt` components installed; verified with `RUSTFLAGS="-D warnings" cargo check --all-targets`. The `wasm32-unknown-unknown` rustup target is also not installed (`error[E0463]: can't find crate for core`). `ast-grep` / `sg` is not installed on PATH on this host.
+- **Review correction (2026-12-02):** the "clippy PASS" and wasm ticks in Phases 5–10 were
+  `cargo check` results, not clippy: the real gate found 150 clippy warnings, failing
+  `cargo fmt --check`, 9 typos and a gallery menu literal, all fixed in the review follow-up.
+  The Phase 0 "before" screenshots and the Phase 11 manual pass (Stage Manager on and off)
+  are still not done.
 - **Phase 3 type refinement (`GridSpec::gap: u16`):** `AppSettings` derives `Eq` (`crates/openlogi-core/src/config/settings.rs:163`), and `WorkspaceSettings` inside it now holds `CanvasTools { grid: GridSpec }`. Used `GridSpec::gap: u16` (default `8`, clamped `0..=64`) so `GridSpec`, `CanvasTools`, `WorkspaceSettings`, and `AppSettings` keep `PartialEq, Eq` cleanly. Also excluded `crates/openlogi-overlay/src/workspace_overlay_page.rs` (pre-existing `WorkspacePreviewWindow` renderer) from `workspaces-placement-owner`.
 
 ## 19. Research answers (filled in by Phases 0 and 2)

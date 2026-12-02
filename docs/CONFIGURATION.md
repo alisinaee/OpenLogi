@@ -667,8 +667,8 @@ rows = 6
 gap = 8
 
 [app_settings.workspaces.hotkeys]
-arrange_hud = "Ctrl+Opt+A"
-undo_live_change = "Ctrl+Opt+Z"
+arrange_hud = "Ctrl+Option+A"
+undo_live_change = "Ctrl+Option+Z"
 ```
 
 App Switcher page scroll resistance and animation live under `[app_settings.app_switcher_layout.page_scroll]`:
@@ -677,7 +677,6 @@ App Switcher page scroll resistance and animation live under `[app_settings.app_
 [app_settings.app_switcher_layout.page_scroll]
 enabled = true
 threshold_px = 120          # 20..=400; Light 60, Medium 120, Firm 200, Very firm 300
-wheel_line_px = 40
 natural_direction = true
 one_page_per_gesture = true
 animation = "slide"         # "slide" | "fade" | "none"

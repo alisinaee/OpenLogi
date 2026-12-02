@@ -29,6 +29,24 @@ fn canonical_configuration_example_parses() {
 }
 
 #[test]
+fn documented_app_settings_examples_parse() {
+    let doc = include_str!("../../../../../docs/CONFIGURATION.md");
+    let mut checked = 0;
+    for block in doc.split("```toml\n").skip(1) {
+        let body = block.split("```").next().unwrap_or_default();
+        if !body.trim_start().starts_with("[app_settings") {
+            continue;
+        }
+        let file = format!("schema_version = {SCHEMA_VERSION}\n{body}");
+        if let Err(e) = toml::from_str::<Config>(&file) {
+            panic!("a documented example in docs/CONFIGURATION.md must parse:\n{body}\n{e}");
+        }
+        checked += 1;
+    }
+    assert!(checked > 0, "found no [app_settings] examples to check");
+}
+
+#[test]
 fn first_save_preserves_the_previous_config_for_recovery() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("config.toml");
