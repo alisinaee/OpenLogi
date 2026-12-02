@@ -102,6 +102,9 @@ jobs:
       # and release scripts run on `.github` by name.
       - name: Scan .github
         run: ast-grep scan .github
+      # The guard fixtures registered under `testConfigs` in sgconfig.yml.
+      - name: Test guard fixtures
+        run: ast-grep test --skip-snapshot-tests
 
   publish-closure:
     name: publish closure

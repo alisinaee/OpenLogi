@@ -730,53 +730,50 @@ impl ComponentGallery {
         gallery_panel(
             "StageStripCard",
             IconName::LayoutDashboard,
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(card)
-                .child(
-                    div()
-                        .flex_1()
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child("Stage Manager strip groups rendered alongside monitor cards."),
-                ),
+            h_flex().gap_3().items_center().child(card).child(
+                div()
+                    .flex_1()
+                    .text_caption()
+                    .text_color(pal.text_muted)
+                    .child("Stage Manager strip groups rendered alongside monitor cards."),
+            ),
             pal,
         )
     }
 
     fn size_preset_preview_panel(pal: Palette) -> gpui::Div {
-        use openlogi_core::workspaces::{Anchor9, WindowSizeKind};
+        use openlogi_core::workspaces::{WindowSizeKind, default_window_size_presets};
 
-        let samples = [
-            (
-                "Left ½",
-                WindowSizeKind::RelativeRect {
-                    x_milli: 0,
-                    y_milli: 0,
-                    w_milli: 500,
-                    h_milli: 1000,
-                },
-            ),
-            (
-                "Top-Right ¼",
-                WindowSizeKind::Anchored {
-                    w_milli: 500,
-                    h_milli: 500,
-                    anchor: Anchor9::TopRight,
-                },
-            ),
-            ("Full", WindowSizeKind::NativeFullScreen),
-        ];
-        let previews = samples.into_iter().fold(h_flex().gap_3().items_center(), |row, (lbl, kind)| {
-            row.child(
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(crate::windows::settings::workspaces::size_presets::SizePresetMiniPreview::new(kind))
-                    .child(div().text_caption().text_color(pal.text_muted).child(lbl)),
+        // One sample of each drawn shape, titled as the preset owner names it.
+        let samples = default_window_size_presets().into_iter().filter(|p| {
+            matches!(
+                p.kind,
+                WindowSizeKind::RelativeRect { .. }
+                    | WindowSizeKind::Anchored { .. }
+                    | WindowSizeKind::NativeFullScreen
             )
         });
+        let mut seen = Vec::new();
+        let previews = samples
+            .filter(|p| {
+                let shape = std::mem::discriminant(&p.kind);
+                let fresh = !seen.contains(&shape);
+                seen.push(shape);
+                fresh
+            })
+            .fold(h_flex().gap_3().items_center(), |row, preset| {
+                row.child(
+                    v_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            crate::windows::settings::workspaces::size_presets::SizePresetMiniPreview::new(
+                                preset.kind,
+                            ),
+                        )
+                        .child(div().text_caption().text_color(pal.text_muted).child(preset.title)),
+                )
+            });
         gallery_panel(
             "SizePresetMiniPreview",
             IconName::LayoutDashboard,
@@ -790,17 +787,13 @@ impl ComponentGallery {
         gallery_panel(
             "StudioContextMenu",
             IconName::Menu,
-            h_flex()
-                .gap_3()
-                .items_start()
-                .child(menu)
-                .child(
-                    div()
-                        .flex_1()
-                        .text_caption()
-                        .text_color(pal.text_muted)
-                        .child("Context menu built from openlogi_workspaces_core::menu."),
-                ),
+            h_flex().gap_3().items_start().child(menu).child(
+                div()
+                    .flex_1()
+                    .text_caption()
+                    .text_color(pal.text_muted)
+                    .child("Context menu built from openlogi_workspaces_core::menu."),
+            ),
             pal,
         )
     }

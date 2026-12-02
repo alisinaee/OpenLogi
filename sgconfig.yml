@@ -17,3 +17,6 @@ ruleDirs:
   - crates/openlogi-workspaces-core/.ast-grep/rules
   - crates/openlogi-workspaces/.ast-grep/rules
   - xtask/.ast-grep/rules
+# Guard fixtures (`valid` / `invalid` snippets) run with `ast-grep test`.
+testConfigs:
+  - testDir: crates/openlogi-workspaces-core/.ast-grep/tests

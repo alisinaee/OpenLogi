@@ -184,8 +184,8 @@ fn typos(job: Job) -> Plan {
     )
 }
 
-/// Scan the whole tree with the single-source-of-truth guards stored with their owners.
-/// Root `sgconfig.yml` registers the rule directories. `ast-grep scan` skips
+/// Scan the whole tree with the single-source-of-truth guards stored with their owners,
+/// then run the guard fixtures. Root `sgconfig.yml` registers the rule and test directories. `ast-grep scan` skips
 /// hidden directories, so `.github` is scanned by name.
 fn ast_grep(job: Job) -> Plan {
     if !command_exists("ast-grep") {
@@ -196,6 +196,7 @@ fn ast_grep(job: Job) -> Plan {
         [
             Step::new("ast-grep").args(["scan"]),
             Step::new("ast-grep").args(["scan", ".github"]),
+            Step::new("ast-grep").args(["test", "--skip-snapshot-tests"]),
         ],
     )
 }
