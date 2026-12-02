@@ -3,7 +3,7 @@
 id: cli-agent-access-owner
 language: rust
 severity: error
-message: CLI subcommands reach the agent through crate::agent (connect, snapshot, call); do not connect here, and wrap every RPC in agent::call so it shares the one budget.
+message: CLI subcommands reach the agent through crate::agent (connect, snapshot, call, restore); do not connect here, and wrap every RPC in agent::call (agent::restore for a workspace restore) so it shares the one budget.
 note: |
   Two subcommands once carried their own client kind and snapshot budget, and
   the fixture recorder a second copy of the same five seconds for its reads.

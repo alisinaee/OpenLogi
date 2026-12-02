@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
-use openlogi_ipc::{AgentClient, ClientKind};
+use openlogi_ipc::AgentClient;
 use openlogi_workspaces::engine::WorkspaceManager;
 use openlogi_workspaces::host_platform;
 use openlogi_workspaces::store::WorkspaceStore;
@@ -18,6 +18,8 @@ use openlogi_workspaces_core::wire::{CaptureSelector, WorkspaceError};
 use serde::Serialize;
 use tarpc::context;
 use uuid::Uuid;
+
+use crate::agent::{self, CallFailure};
 
 use edit::{
     LaunchEdit, apply_launch_edit, copy_profile, ensure_unique_name, parse_launch_edit,
@@ -373,12 +375,23 @@ fn report<T: Serialize>(
     }
 }
 
+impl From<CallFailure> for WorkspaceError {
+    fn from(failure: CallFailure) -> Self {
+        Self::Runtime(
+            match failure {
+                CallFailure::TimedOut => "the running Agent did not answer in time",
+                CallFailure::Disconnected => "the running Agent disconnected before answering",
+            }
+            .into(),
+        )
+    }
+}
+
 async fn fetch_profile(backend: &Backend, id: Uuid) -> Result<WorkspaceProfile, WorkspaceError> {
     match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_get(context::current(), id)
+        Backend::Agent(c) => agent::call(c.workspace_profile_get(context::current(), id))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r.map(|b| *b)),
         Backend::Direct(m) => m
             .store()
@@ -389,11 +402,12 @@ async fn fetch_profile(backend: &Backend, id: Uuid) -> Result<WorkspaceProfile, 
 
 async fn save_profile(backend: &Backend, profile: &WorkspaceProfile) -> Result<(), WorkspaceError> {
     match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_save(context::current(), Box::new(profile.clone()))
-            .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
-            .and_then(|r| r),
+        Backend::Agent(c) => {
+            agent::call(c.workspace_profile_save(context::current(), Box::new(profile.clone())))
+                .await
+                .map_err(WorkspaceError::from)
+                .and_then(|r| r)
+        }
         Backend::Direct(m) => m
             .store()
             .save_profile(profile)
@@ -491,7 +505,7 @@ fn print_launch_plan(plan: Option<&LaunchPlan>) {
 
 async fn open_backend(via: ViaMode) -> Result<Backend, (u8, String)> {
     match via {
-        ViaMode::App => match openlogi_ipc::client::connect_as(ClientKind::Cli).await {
+        ViaMode::App => match agent::connect().await {
             Ok(client) => Ok(Backend::Agent(client)),
             Err(e) => Err((
                 EXIT_AGENT_NOT_RUNNING,
@@ -500,7 +514,7 @@ async fn open_backend(via: ViaMode) -> Result<Backend, (u8, String)> {
         },
         ViaMode::Direct => direct_backend(),
         ViaMode::Auto => {
-            if let Ok(client) = openlogi_ipc::client::connect_as(ClientKind::Cli).await {
+            if let Ok(client) = agent::connect().await {
                 Ok(Backend::Agent(client))
             } else {
                 direct_backend()
@@ -532,10 +546,9 @@ async fn resolve_profile_id(backend: &Backend, query: &str) -> Result<Uuid, Work
 
 async fn list_profiles(backend: &Backend) -> Result<Vec<WorkspaceProfileSummary>, WorkspaceError> {
     match backend {
-        Backend::Agent(c) => c
-            .workspace_profiles_list(context::current())
+        Backend::Agent(c) => agent::call(c.workspace_profiles_list(context::current()))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?,
+            .map_err(WorkspaceError::from)?,
         Backend::Direct(m) => m
             .store()
             .list_profile_summaries()
@@ -545,12 +558,9 @@ async fn list_profiles(backend: &Backend) -> Result<Vec<WorkspaceProfileSummary>
 
 async fn cmd_status(backend: &Backend, json: bool) -> u8 {
     let snap = match backend {
-        Backend::Agent(c) => match c.workspace_status(context::current()).await {
+        Backend::Agent(c) => match agent::call(c.workspace_status(context::current())).await {
             Ok(s) => *s,
-            Err(e) => {
-                emit_error(json, EXIT_RUNTIME, &e.to_string());
-                return EXIT_RUNTIME;
-            }
+            Err(failure) => return report_ws_error(json, &failure.into()),
         },
         Backend::Direct(m) => openlogi_workspaces_core::wire::WorkspaceSnapshot {
             accessibility_granted: m.platform().accessibility_granted(),
@@ -586,10 +596,9 @@ async fn cmd_status(backend: &Backend, json: bool) -> u8 {
 
 async fn cmd_spaces(backend: &Backend, json: bool) -> u8 {
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_spaces(context::current())
+        Backend::Agent(c) => agent::call(c.workspace_spaces(context::current()))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r),
         Backend::Direct(m) => m
             .platform()
@@ -622,10 +631,9 @@ async fn cmd_spaces(backend: &Backend, json: bool) -> u8 {
 
 async fn cmd_windows(backend: &Backend, json: bool) -> u8 {
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_windows_list(context::current())
+        Backend::Agent(c) => agent::call(c.workspace_windows_list(context::current()))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r),
         Backend::Direct(m) => m
             .platform()
@@ -717,10 +725,9 @@ async fn cmd_profile_show(backend: &Backend, profile: &str, json: bool) -> u8 {
         Err(e) => return report_ws_error(json, &e),
     };
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_get(context::current(), id)
+        Backend::Agent(c) => agent::call(c.workspace_profile_get(context::current(), id))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r.map(|b| *b)),
         Backend::Direct(m) => m
             .store()
@@ -750,10 +757,9 @@ async fn cmd_profile_delete(backend: &Backend, profile: &str, yes: bool, json: b
         Err(e) => return report_ws_error(json, &e),
     };
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_delete(context::current(), id)
+        Backend::Agent(c) => agent::call(c.workspace_profile_delete(context::current(), id))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r),
         Backend::Direct(m) => m
             .store()
@@ -775,11 +781,12 @@ async fn cmd_profile_delete(backend: &Backend, profile: &str, yes: bool, json: b
 
 async fn cmd_profile_restore(backend: &Backend, id: Uuid, json: bool) -> u8 {
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_restore_deleted(context::current(), id)
-            .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
-            .and_then(|r| r.map(|b| *b)),
+        Backend::Agent(c) => {
+            agent::call(c.workspace_profile_restore_deleted(context::current(), id))
+                .await
+                .map_err(WorkspaceError::from)
+                .and_then(|r| r.map(|b| *b))
+        }
         Backend::Direct(m) => m
             .store()
             .restore_deleted_profile(id)
@@ -811,10 +818,9 @@ async fn cmd_profile_import(backend: &Backend, file: &PathBuf, json: bool) -> u8
         }
     };
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_import(context::current(), raw)
+        Backend::Agent(c) => agent::call(c.workspace_profile_import(context::current(), raw))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r.map(|b| *b)),
         Backend::Direct(m) => {
             let parsed: Result<WorkspaceProfile, WorkspaceError> = serde_json::from_str::<
@@ -853,11 +859,12 @@ async fn cmd_capture(
     json: bool,
 ) -> u8 {
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_capture(context::current(), name, selectors)
-            .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
-            .and_then(|r| r.map(|b| *b)),
+        Backend::Agent(c) => {
+            agent::call(c.workspace_profile_capture(context::current(), name, selectors))
+                .await
+                .map_err(WorkspaceError::from)
+                .and_then(|r| r.map(|b| *b))
+        }
         Backend::Direct(m) => m.capture_profile(name, &selectors, now_millis()),
     };
     match res {
@@ -884,10 +891,9 @@ async fn cmd_plan(backend: &Backend, query: &str, scope: RestoreScope, json: boo
         Err(e) => return report_ws_error(json, &e),
     };
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_plan(context::current(), id, scope)
+        Backend::Agent(c) => agent::call(c.workspace_profile_plan(context::current(), id, scope))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r.map(|b| *b)),
         Backend::Direct(m) => m.plan_restore(id, &scope),
     };
@@ -921,10 +927,9 @@ async fn cmd_run(
         Err(e) => return report_ws_error(json, &e),
     };
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_run(context::current(), id, scope, dry_run)
+        Backend::Agent(c) => agent::restore(|ctx| c.workspace_profile_run(ctx, id, scope, dry_run))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r.map(|b| *b)),
         Backend::Direct(m) => m.run_profile(id, scope, dry_run, |_| {}).await,
     };
@@ -979,10 +984,9 @@ async fn cmd_verify(backend: &Backend, query: &str, json: bool) -> u8 {
         Err(e) => return report_ws_error(json, &e),
     };
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_profile_verify(context::current(), id)
+        Backend::Agent(c) => agent::call(c.workspace_profile_verify(context::current(), id))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r.map(|b| *b)),
         Backend::Direct(m) => m.verify_profile(id),
     };
@@ -1023,10 +1027,9 @@ async fn cmd_verify(backend: &Backend, query: &str, json: bool) -> u8 {
 
 async fn cmd_import_legacy(backend: &Backend, dir: Option<PathBuf>, json: bool) -> u8 {
     let res = match backend {
-        Backend::Agent(c) => c
-            .workspace_import_legacy(context::current(), dir)
+        Backend::Agent(c) => agent::call(c.workspace_import_legacy(context::current(), dir))
             .await
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))
+            .map_err(WorkspaceError::from)
             .and_then(|r| r),
         Backend::Direct(m) => {
             let source = dir.or_else(|| {

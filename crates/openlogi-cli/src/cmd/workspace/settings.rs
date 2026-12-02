@@ -306,11 +306,10 @@ async fn live_display_identities(
     backend: &Backend,
 ) -> Result<Vec<openlogi_workspaces_core::model::DisplayIdentity>, WorkspaceError> {
     match backend {
-        Backend::Agent(client) => client
-            .workspace_status(context::current())
+        Backend::Agent(client) => agent::call(client.workspace_status(context::current()))
             .await
             .map(|snapshot| snapshot.live_displays)
-            .map_err(|e| WorkspaceError::Runtime(e.to_string())),
+            .map_err(WorkspaceError::from),
         Backend::Direct(manager) => manager
             .platform()
             .live_displays()
