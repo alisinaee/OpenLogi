@@ -1,3 +1,5 @@
+# Owner: the agent (openlogi-agent-core over openlogi_workspaces) — the only
+# process that touches AX, SkyLight and window placement.
 id: workspaces-no-direct-os-in-ui
 language: Rust
 severity: error
@@ -6,4 +8,7 @@ files:
   - "crates/openlogi-desktop/**/*.rs"
   - "crates/openlogi-overlay/**/*.rs"
 rule:
-  regex: "openlogi_workspaces\\b"
+  # A rule needs a kind: a bare `regex` is rejected and aborts the whole scan.
+  # `openlogi_workspaces_core` is a different identifier and stays allowed.
+  kind: identifier
+  regex: "^openlogi_workspaces$"
