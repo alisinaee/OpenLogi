@@ -16,7 +16,7 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::workspaces::default_window_size_presets;
-use openlogi_workspaces_core::model::DisplayIdentity;
+use openlogi_workspaces_core::model::{AppRef, DisplayIdentity};
 use uuid::Uuid;
 
 use super::desktop_strip::{DragBadge, DragPickerApp, desktop_count_for_display};
@@ -44,10 +44,10 @@ pub(super) struct PickerAppEntry {
     pub(super) in_workspace: bool,
 }
 
+/// Dedup key of an app row: the owner's [`AppRef::identity_key`], so a picker
+/// row and a live or saved window of the same app always agree.
 fn identity_key(bundle_id: Option<&str>, name: &str) -> String {
-    bundle_id
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| name.to_ascii_lowercase())
+    AppRef::new(bundle_id, name).identity_key()
 }
 
 fn matches_query(entry: &PickerAppEntry, query: &str) -> bool {
@@ -86,7 +86,11 @@ pub(super) fn filter_picker_entries(
                     }
                 }
             }
-            merged.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+            merged.sort_by(|a, b| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            });
             merged
         }
     };
@@ -98,7 +102,11 @@ pub(super) fn filter_picker_entries(
 
 fn build_picker_sources(
     view: &WorkspacesView,
-) -> (Vec<PickerAppEntry>, Vec<PickerAppEntry>, Vec<PickerAppEntry>) {
+) -> (
+    Vec<PickerAppEntry>,
+    Vec<PickerAppEntry>,
+    Vec<PickerAppEntry>,
+) {
     let profile = view.active_profile();
     let mut in_ws_keys = BTreeSet::new();
     let mut in_workspace = Vec::new();
@@ -171,10 +179,9 @@ impl WorkspacesView {
         if !keep_open {
             self.close_popovers();
         }
-        let presets = AppState::try_global(cx).map_or_else(
-            default_window_size_presets,
-            |s| s.read(cx).workspace_settings().size_presets.clone(),
-        );
+        let presets = AppState::try_global(cx).map_or_else(default_window_size_presets, |s| {
+            s.read(cx).workspace_settings().size_presets.clone()
+        });
         let gaps = self.effective_gaps(cx);
         let fallback_displays = self.live_displays.clone();
         if self.draft.is_none()
@@ -201,10 +208,8 @@ impl WorkspacesView {
         );
         self.selected_window_id = Some(new_id);
         self.active_monitor_uuid = Some(display_uuid.clone());
-        self.active_space_by_display.insert(
-            display_uuid,
-            super::SpaceSelection::Desktop(desktop_number),
-        );
+        self.active_space_by_display
+            .insert(display_uuid, super::SpaceSelection::Desktop(desktop_number));
         if let Some(bid) = bundle_id {
             self.fetch_app_icons(vec![bid], cx);
         }
@@ -248,10 +253,9 @@ pub(super) fn render_app_picker(
         .unwrap_or(1)
         .clamp(1, desktop_count);
 
-    let presets = AppState::try_global(cx).map_or_else(
-        default_window_size_presets,
-        |s| s.read(cx).workspace_settings().size_presets.clone(),
-    );
+    let presets = AppState::try_global(cx).map_or_else(default_window_size_presets, |s| {
+        s.read(cx).workspace_settings().size_presets.clone()
+    });
     let active_preset_id = view.picker_size_preset_id;
     let active_preset_label = active_preset_id
         .and_then(|pid| presets.iter().find(|p| p.id == pid))
@@ -262,13 +266,8 @@ pub(super) fn render_app_picker(
 
     let (running, installed, in_workspace) = build_picker_sources(view);
     let query = view.add_app_search.read(cx).value().to_string();
-    let entries = filter_picker_entries(
-        view.picker_tab,
-        &query,
-        &running,
-        &installed,
-        &in_workspace,
-    );
+    let entries =
+        filter_picker_entries(view.picker_tab, &query, &running, &installed, &in_workspace);
 
     let tab_btn = |id: &'static str, label: gpui::SharedString, tab: AppPickerTab| {
         let active = view.picker_tab == tab;
@@ -451,12 +450,8 @@ pub(super) fn render_app_picker(
                 size_preset_id: active_preset_id,
             };
             let initial = canvas::app_initial(&entry.name);
-            let (_, tint) = canvas::app_tint_colors(
-                entry.bundle_id.as_deref(),
-                &entry.name,
-                None,
-                false,
-            );
+            let (_, tint) =
+                canvas::app_tint_colors(entry.bundle_id.as_deref(), &entry.name, None, false);
 
             list = list.child(
                 h_flex()
@@ -581,7 +576,9 @@ pub(super) fn render_app_picker(
                         .xsmall()
                         .flex_1()
                         .label(tr!("workspaces.menu.add_folder_or_file"))
-                        .on_click(cx.listener(|_, _, _, cx| WorkspacesView::pick_folder_or_file(cx))),
+                        .on_click(
+                            cx.listener(|_, _, _, cx| WorkspacesView::pick_folder_or_file(cx)),
+                        ),
                 )
                 .child(
                     Button::new("ws-pk-disk")
@@ -589,7 +586,9 @@ pub(super) fn render_app_picker(
                         .xsmall()
                         .flex_1()
                         .label(tr!("workspaces.canvas.add_from_disk"))
-                        .on_click(cx.listener(|_, _, _, cx| WorkspacesView::pick_app_from_disk(cx))),
+                        .on_click(
+                            cx.listener(|_, _, _, cx| WorkspacesView::pick_app_from_disk(cx)),
+                        ),
                 ),
         );
 
@@ -629,7 +628,12 @@ pub(super) fn render_app_picker(
 mod tests {
     use super::{AppPickerTab, PickerAppEntry, filter_picker_entries};
 
-    fn entry(name: &str, bundle_id: Option<&str>, is_running: bool, in_workspace: bool) -> PickerAppEntry {
+    fn entry(
+        name: &str,
+        bundle_id: Option<&str>,
+        is_running: bool,
+        in_workspace: bool,
+    ) -> PickerAppEntry {
         PickerAppEntry {
             name: name.to_owned(),
             bundle_id: bundle_id.map(str::to_owned),
@@ -648,17 +652,28 @@ mod tests {
         let installed = vec![
             entry("Notes", Some("com.apple.Notes"), false, false),
             entry("Safari", Some("com.apple.Safari"), true, false),
-            entry("Visual Studio Code", Some("com.microsoft.VSCode"), false, false),
+            entry(
+                "Visual Studio Code",
+                Some("com.microsoft.VSCode"),
+                false,
+                false,
+            ),
         ];
 
         // Running tab MUST honor query (fixes old canvas.rs:1059 bug).
-        let run_match = filter_picker_entries(AppPickerTab::Running, "saf", &running, &installed, &[]);
+        let run_match =
+            filter_picker_entries(AppPickerTab::Running, "saf", &running, &installed, &[]);
         assert_eq!(run_match.len(), 1);
         assert_eq!(run_match[0].name, "Safari");
 
         // Bundle ID search also matches across Installed.
-        let code_match =
-            filter_picker_entries(AppPickerTab::Installed, "microsoft", &running, &installed, &[]);
+        let code_match = filter_picker_entries(
+            AppPickerTab::Installed,
+            "microsoft",
+            &running,
+            &installed,
+            &[],
+        );
         assert_eq!(code_match.len(), 1);
         assert_eq!(code_match[0].name, "Visual Studio Code");
 

@@ -198,7 +198,7 @@ pub use succession::Identity;
 ///      [`DesktopSwitcherSize`]. Its `ExtraLarge` and `Maximum` variants are
 ///      appended after the original three.
 ///      `NoticeKind::AppCanvas` appended after `AppSwitcher` — the sectioned
-///      canvas view, [`CanvasView`](openlogi_core::switcher_layout::CanvasView).
+///      canvas view, [`openlogi_core::switcher_layout::CanvasView`].
 ///      The canvas becomes rows of tiles on a pixel-cell grid, and
 ///      `switcher_sources` is appended as the last method for the designer's
 ///      live preview.
@@ -265,6 +265,19 @@ pub use succession::Identity;
 ///      `ProfileOptions::{restore_minimized, stage_manager}`,
 ///      `RestoreStep::ActivateStageWindow`, and
 ///      `WorkspacePreviewWindow::stage_group` appended last.
+///      Live Layout, Shortcuts and switcher sync: `SnapOverlayObservation::
+///      {arrange_hud, window_menu}` (`ArrangeHudState`, `WindowMenuState`),
+///      `SwitcherWorkspaceAction::{RunShortcut, ApplyAppPlacement,
+///      PinAppSetup, UnpinAppSetup, AutoLayoutDisplay, UndoLiveChange,
+///      PinCurrentAppSetup}`, `Agent::{workspace_live_apply,
+///      workspace_live_suggestions, workspace_live_auto_layout,
+///      workspace_live_undo, workspace_live_dismiss_overlays,
+///      workspace_shortcuts_list, workspace_shortcut_get,
+///      workspace_shortcut_save, workspace_shortcut_delete,
+///      workspace_shortcut_run}` (`LivePlacement`), `WorkspaceSnapshot::
+///      shortcuts`, `WorkspaceRowData::{shortcuts, size_presets,
+///      auto_layouts, app_pinned_setups}` (`SwitcherShortcutItem`) and
+///      `CanvasView::{size_presets, app_pinned_setups}` appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1202,6 +1215,13 @@ pub enum SwitcherWorkspaceAction {
     },
     /// Undo the latest live window change from the overlay Workspaces page.
     UndoLiveChange,
+    /// Pin where `app_id`'s window is now — its display and its frame, as the
+    /// matching size preset or a relative rectangle — as a new pinned setup.
+    /// The agent reads the live window, which the overlay cannot see.
+    PinCurrentAppSetup {
+        /// Canonical bundle ID or app name.
+        app_id: String,
+    },
 }
 
 /// Why an Actions Ring interaction command was rejected.

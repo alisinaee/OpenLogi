@@ -14,10 +14,11 @@
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, BoxShadow,
-    Context, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels,
-    Render, ScrollDelta, ScrollWheelEvent, SharedString, Size, SpringAnimation, SpringConfig,
-    StatefulInteractiveElement as _, Styled, TouchPhase, Window, WindowBackgroundAppearance,
-    WindowHandle, div, hsla, point, prelude::FluentBuilder as _, px, svg, white,
+    Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    Pixels, Render, ScrollDelta, ScrollWheelEvent, SharedString, Size, SpringAnimation,
+    SpringConfig, StatefulInteractiveElement as _, Styled, TouchPhase, Window,
+    WindowBackgroundAppearance, WindowHandle, div, hsla, point, prelude::FluentBuilder as _, px,
+    svg, white,
 };
 use openlogi_core::switcher_layout::{
     CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CanvasView, ClipboardSectionMode,
@@ -29,9 +30,6 @@ use openlogi_core::workspaces::{
     default_window_size_presets,
 };
 use openlogi_ipc::{Notice, NoticeKind, SwitcherClipboardAction, SwitcherWorkspaceAction};
-use openlogi_workspaces_core::menu::{
-    self as ws_menu, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuTarget,
-};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
 use openlogi_ui::switcher_card::{
     ClipboardLabels, Selected, TileFrame, canvas_card_rows, canvas_card_shell, card_radius,
@@ -39,6 +37,9 @@ use openlogi_ui::switcher_card::{
     widget_own_title, widget_title_key,
 };
 use openlogi_ui::switcher_palette::Palette;
+use openlogi_workspaces_core::menu::{
+    self as ws_menu, MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuTarget,
+};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -103,6 +104,10 @@ pub(crate) struct Panel {
     /// The window's size: the card's, or the usable area for a full-screen card.
     frame: Size<Pixels>,
     commands: UnboundedSender<OverlayCommand>,
+    /// Keyboard focus of a click-mode card, so number keys 1–6 reach
+    /// [`Panel::trigger_hovered_pin_digit`]. GPUI sends key events only along
+    /// the focused element's path.
+    focus: FocusHandle,
     /// The tile under the pointer, by row id and slot, on a click-mode card.
     hovered: Option<(u16, u16)>,
     /// The tile most recently unhovered, kept above resting siblings while its
@@ -155,6 +160,7 @@ impl Panel {
         scale: f32,
         frame: Size<Pixels>,
         commands: UnboundedSender<OverlayCommand>,
+        focus: FocusHandle,
     ) -> Self {
         let page_scroll = PageScrollState::new(view.page_scroll);
         Self {
@@ -162,6 +168,7 @@ impl Panel {
             scale,
             frame,
             commands,
+            focus,
             hovered: None,
             settling: None,
             hovered_tab: None,
@@ -216,13 +223,7 @@ impl Panel {
             ViewEntry::Window(win) => &win.app.id,
             _ => return false,
         };
-        let Some(pins) = self
-            .view
-            .app_pinned_setups
-            .get(&app_id.to_ascii_lowercase())
-        else {
-            return false;
-        };
+        let pins = openlogi_core::workspaces::pinned_setups(&self.view.app_pinned_setups, app_id);
         let Some(pin) = pins.get(digit_1_based.saturating_sub(1)) else {
             return false;
         };
@@ -382,7 +383,8 @@ impl Render for Panel {
                 PageAnimation::Slide => {
                     let stride = card_w + SLIDE_GAP_PT * scale;
                     let dir = f32::from(self.slide_dir);
-                    let out_x = self.slide_from_offset_px + (-dir * stride - self.slide_from_offset_px) * eased;
+                    let out_x = self.slide_from_offset_px
+                        + (-dir * stride - self.slide_from_offset_px) * eased;
                     let in_x = out_x + dir * stride;
                     viewport = viewport
                         .child(
@@ -494,7 +496,7 @@ impl Render for Panel {
         div()
             .size_full()
             .when(interactive, |root| {
-                root.on_scroll_wheel(wheel).on_key_down(cx.listener(
+                root.track_focus(&self.focus).on_scroll_wheel(wheel).on_key_down(cx.listener(
                     |this, event: &gpui::KeyDownEvent, _, _| {
                         if let Some(idx) = match event.keystroke.key.as_str() {
                             "1" => Some(1),
@@ -633,15 +635,15 @@ impl Panel {
                     "switcher page turnaround"
                 );
             }
-            if next.page_scroll.animation != PageAnimation::None {
+            if next.page_scroll.animation == PageAnimation::None {
+                self.outgoing_view = None;
+                self.slide_started = None;
+            } else {
                 let dir = if next.page > self.view.page { 1 } else { -1 };
                 self.outgoing_view = Some(self.view.clone());
                 self.slide_dir = dir;
                 self.slide_from_offset_px = self.pull_frac * MAX_PULL_PX * scale;
                 self.slide_started = Some(Instant::now());
-            } else {
-                self.outgoing_view = None;
-                self.slide_started = None;
             }
             self.pull_frac = 0.0;
             self.edge_bounce_px = 0.0;
@@ -706,7 +708,9 @@ impl Panel {
                     phase,
                 )
             }
-            ScrollDelta::Lines(delta) => (delta.x, delta.y, ScrollUnit::Lines, ScrollPhase::Discrete),
+            ScrollDelta::Lines(delta) => {
+                (delta.x, delta.y, ScrollUnit::Lines, ScrollPhase::Discrete)
+            }
         };
         let prev_offset = self.pull_frac * MAX_PULL_PX + self.edge_bounce_px;
         let step = self.page_scroll.feed(
@@ -1055,13 +1059,10 @@ impl Panel {
         } else {
             self.view.size_presets.clone()
         };
-        let app_key = menu.app_id.to_ascii_lowercase();
-        let pinned_setups = self
-            .view
-            .app_pinned_setups
-            .get(&app_key)
-            .cloned()
-            .unwrap_or_default();
+        let app_key = openlogi_core::workspaces::pinned_setup_key(&menu.app_id);
+        let pinned_setups =
+            openlogi_core::workspaces::pinned_setups(&self.view.app_pinned_setups, &app_key)
+                .to_vec();
         let ctx = MenuContext {
             displays: displays
                 .iter()
@@ -1143,29 +1144,23 @@ impl Panel {
                             &menu.app_id,
                             &pinned_setups,
                         );
-                        let pin_opt = menu_cmd_to_pin_setup(
-                            &child.command,
-                            &label,
-                            &header,
-                        );
+                        let pin_opt = menu_cmd_to_pin_setup(&child.command, &label, &header);
                         let preview_txt = format!("{header}: {label}");
-                        list = list.child(
-                            render_app_menu_row(
-                                row_idx,
-                                &format!("{header}: {label}"),
-                                label,
-                                child.key_hint.clone(),
-                                None,
-                                action_opt,
-                                pin_opt,
-                                preview_txt,
-                                menu.app_id.clone(),
-                                palette,
-                                item_h,
-                                scale,
-                                cx,
-                            ),
-                        );
+                        list = list.child(render_app_menu_row(
+                            row_idx,
+                            &format!("{header}: {label}"),
+                            label,
+                            child.key_hint.clone(),
+                            None,
+                            action_opt,
+                            pin_opt,
+                            preview_txt,
+                            &menu.app_id,
+                            palette,
+                            item_h,
+                            scale,
+                            cx,
+                        ));
                         row_idx += 1;
                     }
                 }
@@ -1186,7 +1181,7 @@ impl Panel {
                         action_opt,
                         None,
                         label.clone(),
-                        menu.app_id.clone(),
+                        &menu.app_id,
                         palette,
                         item_h,
                         scale,
@@ -1407,18 +1402,11 @@ fn menu_cmd_to_switcher_action(
                 placement: pin.placement.clone(),
             })
         }
-        MenuCommand::SwitcherPinCurrent { .. } => Some(SwitcherWorkspaceAction::PinAppSetup {
-            app_id: app_id.to_owned(),
-            setup: TilePinnedSetup {
-                id: uuid::Uuid::new_v4(),
-                title: None,
-                placement: WindowPlacement {
-                    display: DisplayRole::Current,
-                    desktop: DesktopTarget::Current,
-                    size: SizeTarget::Preset(openlogi_core::workspaces::PRESET_MAXIMIZE_ID),
-                },
-            },
-        }),
+        MenuCommand::SwitcherPinCurrent { .. } => {
+            Some(SwitcherWorkspaceAction::PinCurrentAppSetup {
+                app_id: app_id.to_owned(),
+            })
+        }
         MenuCommand::SwitcherApplySize { preset_id, .. } => {
             Some(SwitcherWorkspaceAction::ApplyAppPlacement {
                 app_id: app_id.to_owned(),
@@ -1507,7 +1495,7 @@ fn render_app_menu_row(
     action_opt: Option<SwitcherWorkspaceAction>,
     pin_opt: Option<TilePinnedSetup>,
     preview_txt: String,
-    app_id: String,
+    app_id: &str,
     palette: &Palette,
     item_h: Pixels,
     scale: f32,
@@ -1538,7 +1526,9 @@ fn render_app_menu_row(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.app_menu = None;
                     this.hovered_menu_preview = None;
-                    let _ = this.commands.send(OverlayCommand::SwitcherWorkspace(act.clone()));
+                    let _ = this
+                        .commands
+                        .send(OverlayCommand::SwitcherWorkspace(act.clone()));
                     cx.notify();
                 }))
         })
@@ -1555,7 +1545,7 @@ fn render_app_menu_row(
             )
         })
         .when_some(pin_opt, |row, setup| {
-            let app_for_pin = app_id.clone();
+            let app_for_pin = app_id.to_owned();
             row.child(
                 div()
                     .id(("switcher-app-menu-pin", row_idx))
@@ -1578,7 +1568,7 @@ fn render_app_menu_row(
             )
         })
         .when_some(unpin_id, |row, pid| {
-            let app_for_unpin = app_id.clone();
+            let app_for_unpin = app_id.to_owned();
             row.child(
                 div()
                     .id(("switcher-app-menu-unpin", row_idx))
@@ -1749,6 +1739,22 @@ fn widget_title(widget: &Widget) -> SharedString {
     }
 }
 
+/// Give a click-mode card the keyboard, so number keys 1–6 reach the hovered
+/// tile's pinned setups. Like the clipboard panel it becomes key without
+/// activating OpenLogi, and the app in front gets the keyboard back when the
+/// card closes. A hold-mode card never takes it: the agent's hook owns the
+/// keys while the switcher modifier is held.
+fn take_keyboard(handle: WindowHandle<Panel>, cx: &mut App) {
+    let _ = handle.update(cx, |panel, window, cx| window.focus(&panel.focus, cx));
+    cx.spawn(async move |cx| {
+        let taker = handle.update(cx, |_, window, _| crate::platform::keyboard_taker(window));
+        if let Ok(Some(take)) = taker {
+            take();
+        }
+    })
+    .detach();
+}
+
 fn open_windows(cx: &App) -> Vec<WindowHandle<Panel>> {
     cx.windows()
         .iter()
@@ -1839,10 +1845,6 @@ fn apply_glass(window: &gpui::Window, view: &CanvasView, scale: f32, frame: Size
 /// A new view of the same size, background, and display updates the open window
 /// in place, so moving the pointer does not close and reopen it; otherwise the
 /// window is replaced.
-#[expect(
-    clippy::too_many_lines,
-    reason = "handles in-place panel refresh vs window recreation on size/display/glass changes"
-)]
 pub(crate) fn present(
     cx: &mut App,
     shown: Option<CanvasView>,
@@ -1882,6 +1884,9 @@ pub(crate) fn present(
                 .unwrap_or(false);
             if did_reuse {
                 reused = true;
+                if view.interactive {
+                    take_keyboard(handle, cx);
+                }
                 continue;
             }
         }
@@ -1911,12 +1916,23 @@ pub(crate) fn present(
         .collect();
     let opened = crate::platform::open_first(alternatives, |options| {
         cx.open_window(options, |_, cx| {
-            cx.new(|_| Panel::new_panel(view.clone(), scale, wanted, commands.clone()))
+            cx.new(|cx| {
+                Panel::new_panel(
+                    view.clone(),
+                    scale,
+                    wanted,
+                    commands.clone(),
+                    cx.focus_handle(),
+                )
+            })
         })
     });
     let Some(handle) = opened else {
         return;
     };
+    if view.interactive {
+        take_keyboard(handle, cx);
+    }
     let placed = handle
         .update(cx, |_, window, cx| {
             apply_glass(window, &view, scale, wanted);
@@ -2019,7 +2035,11 @@ mod tests {
         assert_eq!(size, usable);
     }
 
-    fn panel(view: CanvasView, commands: UnboundedSender<OverlayCommand>) -> Panel {
+    fn panel(
+        view: CanvasView,
+        commands: UnboundedSender<OverlayCommand>,
+        focus: FocusHandle,
+    ) -> Panel {
         Panel::new_panel(
             view,
             1.0,
@@ -2028,6 +2048,7 @@ mod tests {
                 height: px(0.0),
             },
             commands,
+            focus,
         )
     }
 
@@ -2040,8 +2061,8 @@ mod tests {
     ) -> (WindowHandle<Panel>, UnboundedReceiver<OverlayCommand>) {
         let (commands, received) = mpsc::unbounded_channel();
         let size = window_size(&view, scale);
-        let handle = cx.add_window(move |_, _| {
-            let mut panel = panel(view, commands);
+        let handle = cx.add_window(move |_, cx| {
+            let mut panel = panel(view, commands, cx.focus_handle());
             panel.scale = scale;
             panel.frame = size;
             panel
@@ -2099,6 +2120,10 @@ mod tests {
     }
 
     #[gpui::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+    )]
     fn right_clicking_an_app_tile_orders_pins_first_and_emits_placement_and_pin(
         cx: &mut TestAppContext,
     ) {
@@ -2134,7 +2159,7 @@ mod tests {
             })
             .expect("sample view has an app/window tile");
         view.app_pinned_setups.insert(
-            app_id.to_ascii_lowercase(),
+            openlogi_core::workspaces::pinned_setup_key(&app_id),
             vec![TilePinnedSetup {
                 id: pin_id,
                 title: Some("Pinned Reading".to_owned()),
@@ -2160,7 +2185,7 @@ mod tests {
         let ordered_cmds: Vec<MenuCommand> = window
             .read_with(&vcx, |panel, _| {
                 let menu = panel.app_menu.as_ref().expect("app menu opened");
-                let app_key = menu.app_id.to_ascii_lowercase();
+                let app_key = openlogi_core::workspaces::pinned_setup_key(&menu.app_id);
                 let ctx = MenuContext {
                     displays: panel
                         .view
@@ -2173,12 +2198,11 @@ mod tests {
                         })
                         .collect(),
                     size_presets: panel.view.size_presets.clone(),
-                    pinned_setups: panel
-                        .view
-                        .app_pinned_setups
-                        .get(&app_key)
-                        .cloned()
-                        .unwrap_or_default(),
+                    pinned_setups: openlogi_core::workspaces::pinned_setups(
+                        &panel.view.app_pinned_setups,
+                        &app_key,
+                    )
+                    .to_vec(),
                     ..MenuContext::default()
                 };
                 ws_menu::build(MenuTarget::SwitcherAppTile { app_key }, &ctx)
@@ -2192,18 +2216,23 @@ mod tests {
             Some(MenuCommand::SwitcherApplyPin { pin_id: id, .. }) if *id == pin_id
         ));
 
-        // Hovering hovered tile and pressing digit 1 emits ApplyAppPlacement directly.
+        // With a tile hovered, a real "1" key press on the focused card applies
+        // its first pin: the key event must reach the panel's handler.
         window
-            .update(&mut vcx, |panel, _, _| {
+            .update(&mut vcx, |panel, window, cx| {
+                panel.app_menu = None;
                 panel.hovered = panel.view.rows.iter().find_map(|r| {
                     r.tiles
                         .iter()
                         .position(|t| matches!(t.entry, ViewEntry::App(_) | ViewEntry::Window(_)))
                         .map(|idx| (r.id, u16::try_from(idx).unwrap_or(0)))
                 });
-                assert!(panel.trigger_hovered_pin_digit(1));
+                window.focus(&panel.focus, cx);
             })
-            .expect("trigger pin digit 1");
+            .expect("hover a tile and focus the card");
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("1");
+        vcx.run_until_parked();
         assert!(matches!(
             sent.try_recv(),
             Ok(OverlayCommand::SwitcherWorkspace(
@@ -2264,11 +2293,14 @@ mod tests {
         // One line notch (40 px) is below the 120 px threshold: no page change yet.
         cx.simulate_event(turn.clone());
         cx.run_until_parked();
-        assert!(sent.try_recv().is_err(), "sub-threshold scroll must not turn page");
+        assert!(
+            sent.try_recv().is_err(),
+            "sub-threshold scroll must not turn page"
+        );
         // Two more notches (120 px total) cross the threshold once.
         cx.simulate_event(turn.clone());
         cx.run_until_parked();
-        assert!(sent.try_recv().is_err());
+        sent.try_recv().unwrap_err();
         cx.simulate_event(turn.clone());
         cx.run_until_parked();
         assert!(matches!(
@@ -2278,7 +2310,10 @@ mod tests {
         // Further ticks inside the same gesture are absorbed.
         cx.simulate_event(turn);
         cx.run_until_parked();
-        assert!(sent.try_recv().is_err(), "one gesture turns at most one page");
+        assert!(
+            sent.try_recv().is_err(),
+            "one gesture turns at most one page"
+        );
     }
 
     #[gpui::test]
@@ -2296,7 +2331,10 @@ mod tests {
         };
         cx.simulate_event(big_turn);
         cx.run_until_parked();
-        assert!(sent.try_recv().is_err(), "disabled page scroll must not turn page");
+        assert!(
+            sent.try_recv().is_err(),
+            "disabled page scroll must not turn page"
+        );
     }
 
     #[gpui::test]
@@ -2328,8 +2366,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn hover_is_cleared_when_switching_pages_or_losing_a_clickable_tile() {
+    #[gpui::test]
+    fn hover_is_cleared_when_switching_pages_or_losing_a_clickable_tile(cx: &mut TestAppContext) {
         let (commands, _sent) = mpsc::unbounded_channel();
         let view = sample_view(Presentation::Card);
         let row_id = view
@@ -2339,7 +2377,7 @@ mod tests {
             .expect("sample view has a tile")
             .id;
         let frame = window_size(&view, 1.0);
-        let mut panel = panel(view.clone(), commands);
+        let mut panel = panel(view.clone(), commands, cx.update(|cx| cx.focus_handle()));
         panel.frame = frame;
         panel.hovered = Some((row_id, 0));
 
@@ -2566,21 +2604,24 @@ mod tests {
         assert!(matches!(sent.try_recv(), Ok(OverlayCommand::CloseSwitcher)));
     }
 
-    #[test]
-    fn apply_view_starts_slide_on_page_change_and_honors_none() {
+    #[gpui::test]
+    fn apply_view_starts_slide_on_page_change_and_honors_none(cx: &mut TestAppContext) {
         let (commands, _sent) = mpsc::unbounded_channel();
         let mut layout = SwitcherLayout::default_layout();
         let names = vec![String::new(), "Work".to_owned()];
         let page0 = layout.view_page(&SwitcherSources::sample(), &names, 0);
         let page1 = layout.view_page(&SwitcherSources::sample(), &names, 1);
 
-        let mut p = panel(page0.clone(), commands);
+        let mut p = panel(page0.clone(), commands, cx.update(|cx| cx.focus_handle()));
         let scale = p.scale;
         let frame = p.frame;
         assert!(p.outgoing_view.is_none());
 
         p.apply_view(page1, scale, frame);
-        assert!(p.outgoing_view.is_some(), "page change retains outgoing view");
+        assert!(
+            p.outgoing_view.is_some(),
+            "page change retains outgoing view"
+        );
         assert_eq!(p.slide_dir, 1);
         assert!(p.slide_started.is_some());
 

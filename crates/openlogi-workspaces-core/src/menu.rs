@@ -57,7 +57,7 @@ pub enum MenuTarget {
     },
     /// An app tile in the App Switcher overlay.
     SwitcherAppTile {
-        /// Canonical `AppRef::identity_key`.
+        /// `openlogi_core::workspaces::pinned_setup_key` of the switcher app id.
         app_key: String,
     },
     /// A Workspace card inside the App Switcher Workspaces page.
@@ -442,7 +442,7 @@ pub enum MenuCommand {
         /// Whether to place in native full screen.
         full_screen: bool,
     },
-    /// Pin an "Open on / Full screen on <display>" setup for one-click reuse.
+    /// Pin an "Open on / Full screen on `<display>`" setup for one-click reuse.
     SwitcherPinDisplaySetup {
         /// App identity key.
         app_key: String,
@@ -519,6 +519,10 @@ pub struct MenuDisplayInfo {
 }
 
 /// Window metadata needed to populate window-target menus in [`build`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one window read by different menu items; is_front and is_back are both true for a lone window"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuWindowInfo {
     /// Window snapshot UUID (or `Uuid::nil()` for live-only windows).
@@ -582,6 +586,10 @@ pub struct MenuShortcutInfo {
 }
 
 /// Live context passed into [`build`] to assemble a context menu cleanly.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent enable flags, one per menu item the caller can or cannot offer"
+)]
 #[derive(Clone, Debug, Default)]
 pub struct MenuContext {
     /// Available displays in spatial order.
@@ -735,7 +743,7 @@ fn build_window_tile(window_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
     let win = ctx.window.as_ref();
     let is_fs = win.is_some_and(|w| w.is_full_screen);
     let is_min = win.is_some_and(|w| w.is_minimized);
-    let restore_on = win.map_or(true, |w| w.restore);
+    let restore_on = win.is_none_or(|w| w.restore);
     let locked = win.is_some_and(|w| w.locked);
     let disp_uuid = win.map_or("", |w| w.display_uuid.as_str());
     let desktop_count = ctx
@@ -745,7 +753,10 @@ fn build_window_tile(window_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
         .map_or(1, |d| d.desktop_count.max(1));
 
     let mut out = vec![
-        item(MenuCommand::SelectWindow(window_id), "workspaces.menu.select"),
+        item(
+            MenuCommand::SelectWindow(window_id),
+            "workspaces.menu.select",
+        ),
         item(
             MenuCommand::ZoomToWindow(window_id),
             "workspaces.menu.zoom_to_window",
@@ -767,7 +778,7 @@ fn build_window_tile(window_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
                     "",
                     p.title.clone(),
                 );
-                e.shortcut = p.hotkey.clone();
+                e.shortcut.clone_from(&p.hotkey);
                 if let Some(w) = win
                     && w.matched_preset_id == Some(p.id)
                 {
@@ -1007,16 +1018,22 @@ fn build_window_tile(window_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
     out
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 fn build_monitor(display_uuid: &str, ctx: &MenuContext) -> Vec<MenuEntry> {
     let tools = tools_for(ctx, display_uuid);
     let du = display_uuid.to_owned();
 
     let is_grid = |cols: u16, rows: u16| {
-        tools.grid_enabled && tools.grid == GridSpec {
-            columns: cols,
-            rows,
-            gap: tools.grid.gap,
-        }
+        tools.grid_enabled
+            && tools.grid
+                == GridSpec {
+                    columns: cols,
+                    rows,
+                    gap: tools.grid.gap,
+                }
     };
     let mut grid_off = item(
         MenuCommand::SetMonitorGrid {
@@ -1308,7 +1325,7 @@ fn build_workspace_row(profile_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
         MenuCommand::ToggleProfileShowInSwitcher(profile_id),
         "workspaces.inspector.show_in_switcher",
     );
-    switcher.checked = Some(profile.map_or(true, |p| p.show_in_switcher));
+    switcher.checked = Some(profile.is_none_or(|p| p.show_in_switcher));
 
     let mut delete = item(
         MenuCommand::DeleteProfile(profile_id),
@@ -1372,7 +1389,10 @@ fn build_workspace_row(profile_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
 
 fn build_shortcut_row(shortcut_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
     let sc = ctx.shortcut.as_ref();
-    let mut run = item(MenuCommand::RunShortcut(shortcut_id), "workspaces.common.run");
+    let mut run = item(
+        MenuCommand::RunShortcut(shortcut_id),
+        "workspaces.common.run",
+    );
     if let Some(s) = sc {
         run.shortcut.clone_from(&s.hotkey);
     }
@@ -1380,7 +1400,7 @@ fn build_shortcut_row(shortcut_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
         MenuCommand::ToggleShortcutShowInSwitcher(shortcut_id),
         "workspaces.inspector.show_in_switcher",
     );
-    switcher.checked = Some(sc.map_or(true, |s| s.show_in_switcher));
+    switcher.checked = Some(sc.is_none_or(|s| s.show_in_switcher));
 
     let mut delete = item(
         MenuCommand::DeleteShortcut(shortcut_id),
@@ -1425,6 +1445,10 @@ fn build_shortcut_row(shortcut_id: Uuid, ctx: &MenuContext) -> Vec<MenuEntry> {
     ]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 fn build_live_window(pid: i32, window_id: u32, ctx: &MenuContext) -> Vec<MenuEntry> {
     let win = ctx.window.as_ref();
     let disp_uuid = win.map_or("", |w| w.display_uuid.as_str());
@@ -1697,11 +1721,7 @@ fn build_switcher_workspace_card(profile_id: Uuid, ctx: &MenuContext) -> Vec<Men
 /// Returns `None` if `query` characters do not appear in order in `haystack`.
 #[must_use]
 pub fn fuzzy_score(query: &str, haystack: &str) -> Option<u32> {
-    let q_chars: Vec<char> = query
-        .trim()
-        .chars()
-        .flat_map(char::to_lowercase)
-        .collect();
+    let q_chars: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
     if q_chars.is_empty() {
         return Some(1);
     }
@@ -1770,8 +1790,8 @@ fn flatten_into(entries: &[MenuEntry], category_key: &'static str, out: &mut Vec
 #[cfg(test)]
 mod tests {
     use openlogi_core::workspaces::{
-        CanvasTools, DesktopTarget, DisplayRole, SizeTarget, TilePinnedSetup, WindowPlacement,
-        PRESET_MAXIMIZE_ID, default_window_size_presets,
+        CanvasTools, DesktopTarget, DisplayRole, PRESET_MAXIMIZE_ID, SizeTarget, TilePinnedSetup,
+        WindowPlacement, default_window_size_presets,
     };
     use uuid::Uuid;
 
@@ -1866,9 +1886,21 @@ mod tests {
             },
             &ctx_single,
         );
-        assert!(!find_by_key(&single, "workspaces.menu.move_left").unwrap().enabled);
-        assert!(!find_by_key(&single, "workspaces.menu.move_right").unwrap().enabled);
-        assert!(!find_by_key(&single, "workspaces.menu.delete_desktop").unwrap().enabled);
+        assert!(
+            !find_by_key(&single, "workspaces.menu.move_left")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !find_by_key(&single, "workspaces.menu.move_right")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !find_by_key(&single, "workspaces.menu.delete_desktop")
+                .unwrap()
+                .enabled
+        );
 
         let ctx_multi = MenuContext {
             displays: vec![display("DISP-1", "Main", 3)],
@@ -1881,9 +1913,21 @@ mod tests {
             },
             &ctx_multi,
         );
-        assert!(find_by_key(&middle, "workspaces.menu.move_left").unwrap().enabled);
-        assert!(find_by_key(&middle, "workspaces.menu.move_right").unwrap().enabled);
-        assert!(find_by_key(&middle, "workspaces.menu.delete_desktop").unwrap().enabled);
+        assert!(
+            find_by_key(&middle, "workspaces.menu.move_left")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            find_by_key(&middle, "workspaces.menu.move_right")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            find_by_key(&middle, "workspaces.menu.delete_desktop")
+                .unwrap()
+                .enabled
+        );
 
         let last = build(
             MenuTarget::DesktopChip {
@@ -1892,8 +1936,16 @@ mod tests {
             },
             &ctx_multi,
         );
-        assert!(find_by_key(&last, "workspaces.menu.move_left").unwrap().enabled);
-        assert!(!find_by_key(&last, "workspaces.menu.move_right").unwrap().enabled);
+        assert!(
+            find_by_key(&last, "workspaces.menu.move_left")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !find_by_key(&last, "workspaces.menu.move_right")
+                .unwrap()
+                .enabled
+        );
     }
 
     #[test]
@@ -1926,33 +1978,47 @@ mod tests {
             &ctx,
         );
         assert_eq!(
-            find_by_key(&mon_entries, "workspaces.menu.magnet").unwrap().checked,
+            find_by_key(&mon_entries, "workspaces.menu.magnet")
+                .unwrap()
+                .checked,
             Some(false)
         );
         assert_eq!(
-            find_by_key(&mon_entries, "workspaces.menu.link").unwrap().checked,
+            find_by_key(&mon_entries, "workspaces.menu.link")
+                .unwrap()
+                .checked,
             Some(true)
         );
         assert_eq!(
-            find_by_key(&mon_entries, "workspaces.menu.overlap_lock").unwrap().checked,
+            find_by_key(&mon_entries, "workspaces.menu.overlap_lock")
+                .unwrap()
+                .checked,
             Some(true)
         );
         assert_eq!(
-            find_by_key(&mon_entries, "workspaces.menu.snap").unwrap().checked,
+            find_by_key(&mon_entries, "workspaces.menu.snap")
+                .unwrap()
+                .checked,
             Some(false)
         );
 
         let win_entries = build(MenuTarget::WindowTile { window_id: win_id }, &ctx);
         assert_eq!(
-            find_by_key(&win_entries, "workspaces.menu.start_minimized").unwrap().checked,
+            find_by_key(&win_entries, "workspaces.menu.start_minimized")
+                .unwrap()
+                .checked,
             Some(true)
         );
         assert_eq!(
-            find_by_key(&win_entries, "workspaces.menu.restore_window").unwrap().checked,
+            find_by_key(&win_entries, "workspaces.menu.restore_window")
+                .unwrap()
+                .checked,
             Some(false)
         );
         assert_eq!(
-            find_by_key(&win_entries, "workspaces.menu.lock_position").unwrap().checked,
+            find_by_key(&win_entries, "workspaces.menu.lock_position")
+                .unwrap()
+                .checked,
             Some(true)
         );
     }
@@ -1968,13 +2034,25 @@ mod tests {
         };
         let tile_off = build(MenuTarget::WindowTile { window_id: win_id }, &ctx);
         assert!(find_by_key(&tile_off, "workspaces.menu.stage").is_none());
-        let live_off = build(MenuTarget::LiveWindow { pid: 1, window_id: 2 }, &ctx);
+        let live_off = build(
+            MenuTarget::LiveWindow {
+                pid: 1,
+                window_id: 2,
+            },
+            &ctx,
+        );
         assert!(find_by_key(&live_off, "workspaces.menu.bring_to_active_stage").is_none());
 
         ctx.stage_manager_on = true;
         let tile_on = build(MenuTarget::WindowTile { window_id: win_id }, &ctx);
         assert!(find_by_key(&tile_on, "workspaces.menu.stage").is_some());
-        let live_on = build(MenuTarget::LiveWindow { pid: 1, window_id: 2 }, &ctx);
+        let live_on = build(
+            MenuTarget::LiveWindow {
+                pid: 1,
+                window_id: 2,
+            },
+            &ctx,
+        );
         assert!(find_by_key(&live_on, "workspaces.menu.bring_to_active_stage").is_some());
     }
 

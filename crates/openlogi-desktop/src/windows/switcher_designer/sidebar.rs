@@ -396,9 +396,9 @@ fn workspaces_actions_section(
     for sc in &view.sources.workspaces.shortcuts {
         specs.push((Action::RunLaunchShortcut(sc.id), sc.name.clone()));
     }
-    let presets = AppState::try_read(cx)
-        .map(|s| s.workspace_settings().size_presets.clone())
-        .unwrap_or_else(default_window_size_presets);
+    let presets = AppState::try_read(cx).map_or_else(default_window_size_presets, |s| {
+        s.workspace_settings().size_presets.clone()
+    });
     for preset in presets.into_iter().filter(|p| p.show_in_menus).take(6) {
         specs.push((Action::ApplyWindowSizePreset(preset.id), preset.title));
     }
@@ -416,7 +416,10 @@ fn workspaces_actions_section(
                 "workspaces.live.preset_center_focus"
             }
         };
-        specs.push((Action::AutoLayoutActiveDisplay(layout), tr!(key).to_string()));
+        specs.push((
+            Action::AutoLayoutActiveDisplay(layout),
+            tr!(key).to_string(),
+        ));
     }
     specs.push((
         Action::ShowArrangeHud,
@@ -434,7 +437,14 @@ fn workspaces_actions_section(
             let icon_path = ActionRingIcon::for_action(&action).asset_path();
             let ring = RingAction::new(action).ok()?;
             let entry = ActionRingEntry::new(ring).with_label(name.clone());
-            Some(action_tile_button(pal, 1000 + offset, entry, icon_path, name, cx))
+            Some(action_tile_button(
+                pal,
+                1000 + offset,
+                entry,
+                icon_path,
+                name,
+                cx,
+            ))
         })
         .collect();
     let mut grid = v_flex().gap_1p5();
@@ -456,7 +466,9 @@ fn workspaces_actions_section(
         .border_color(pal.border)
         .child(heading(
             pal,
-            tr!("switcher_designer.workspaces_section").to_string().into(),
+            tr!("switcher_designer.workspaces_section")
+                .to_string()
+                .into(),
         ))
         .child(grid)
         .into_any_element()
@@ -2008,18 +2020,22 @@ fn tile_inspector(
         .into_any_element()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+)]
 fn pinned_setups_inspector(
     pal: Palette,
     app_id: &str,
     cx: &mut gpui::Context<SwitcherDesignerView>,
 ) -> AnyElement {
-    let app_key = app_id.to_ascii_lowercase();
+    let app_key = app_id.to_owned();
     let (pins, presets) = AppState::try_read(cx).map_or_else(
         || (Vec::new(), default_window_size_presets()),
         |state| {
             let ws = state.workspace_settings();
             (
-                ws.app_pinned_setups.get(&app_key).cloned().unwrap_or_default(),
+                openlogi_core::workspaces::pinned_setups(&ws.app_pinned_setups, &app_key).to_vec(),
                 ws.size_presets.clone(),
             )
         },
@@ -2070,12 +2086,7 @@ fn pinned_setups_inspector(
                                 let k = key_rm.clone();
                                 AppState::apply(cx, move |state| {
                                     state.commit_workspace_settings(|ws| {
-                                        if let Some(entries) = ws.app_pinned_setups.get_mut(&k) {
-                                            entries.retain(|s| s.id != pin_id);
-                                            if entries.is_empty() {
-                                                ws.app_pinned_setups.remove(&k);
-                                            }
-                                        }
+                                        ws.unpin_setup(&k, pin_id);
                                     })
                                 });
                             })),
@@ -2102,27 +2113,27 @@ fn pinned_setups_inspector(
         for (qi, (title, role, size)) in quick_choices.into_iter().enumerate() {
             let k_add = app_key.clone();
             quick_adds = quick_adds.child(
-                Pill::new(ElementId::Name(format!("pin-add-{qi}").into()), format!("+ {title}"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let k = k_add.clone();
-                        let setup = TilePinnedSetup {
-                            id: Uuid::new_v4(),
-                            title: Some(title.clone()),
-                            placement: WindowPlacement {
-                                display: role.clone(),
-                                desktop: DesktopTarget::Current,
-                                size: size.clone(),
-                            },
-                        };
-                        AppState::apply(cx, move |state| {
-                            state.commit_workspace_settings(|ws| {
-                                let list = ws.app_pinned_setups.entry(k).or_default();
-                                if list.len() < 6 {
-                                    list.push(setup);
-                                }
-                            })
-                        });
-                    })),
+                Pill::new(
+                    ElementId::Name(format!("pin-add-{qi}").into()),
+                    format!("+ {title}"),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let k = k_add.clone();
+                    let setup = TilePinnedSetup {
+                        id: Uuid::new_v4(),
+                        title: Some(title.clone()),
+                        placement: WindowPlacement {
+                            display: role.clone(),
+                            desktop: DesktopTarget::Current,
+                            size,
+                        },
+                    };
+                    AppState::apply(cx, move |state| {
+                        state.commit_workspace_settings(|ws| {
+                            ws.pin_setup(&k, setup);
+                        })
+                    });
+                })),
             );
         }
     }
@@ -2974,10 +2985,22 @@ fn page_scroll_try_strip(
                 .rounded(pal.control_radius)
                 .border_1()
                 .border_color(if active { theme::accent() } else { pal.border })
-                .bg(if active { theme::accent_tint() } else { pal.control })
+                .bg(if active {
+                    theme::accent_tint()
+                } else {
+                    pal.control
+                })
                 .text_caption()
-                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .text_color(if active { theme::accent() } else { pal.text_primary })
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(if active {
+                    theme::accent()
+                } else {
+                    pal.text_primary
+                })
                 .child(tr!(*key)),
         );
     }
@@ -3039,6 +3062,10 @@ fn page_scroll_try_strip(
 }
 
 /// Page-scroll threshold, direction, animation, and "Try it" sandbox in `overlay_inspector`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one GPUI render or dispatch unit whose builder chain reads top to bottom; splitting it would scatter shared captures"
+)]
 fn page_scroll_section(
     view: &SwitcherDesignerView,
     pal: Palette,
@@ -3067,19 +3094,21 @@ fn page_scroll_section(
     for (threshold, key) in PRESETS {
         let selected = ps.clamped_threshold_px() == threshold;
         presets = presets.child(
-            control_button(ElementId::Name(format!("page-scroll-preset-{threshold}").into()))
-                .flex_1()
-                .label(tr!(key))
-                .selected(selected)
-                .selected_segment(selected, cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.page_scroll_preview = None;
-                    let _ = this.edit(cx, |layout| {
-                        let mut next = layout.page_scroll;
-                        next.threshold_px = threshold;
-                        layout.set_page_scroll(next)
-                    });
-                })),
+            control_button(ElementId::Name(
+                format!("page-scroll-preset-{threshold}").into(),
+            ))
+            .flex_1()
+            .label(tr!(key))
+            .selected(selected)
+            .selected_segment(selected, cx)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.page_scroll_preview = None;
+                let _ = this.edit(cx, |layout| {
+                    let mut next = layout.page_scroll;
+                    next.threshold_px = threshold;
+                    layout.set_page_scroll(next)
+                });
+            })),
         );
     }
 

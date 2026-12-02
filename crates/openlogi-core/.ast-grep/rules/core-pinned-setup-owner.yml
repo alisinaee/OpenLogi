@@ -1,0 +1,36 @@
+# Owner: openlogi_core::workspaces — pinned_setup_key, pinned_setups,
+# WorkspaceSettings::{pin_setup, unpin_setup} and MAX_PINNED_SETUPS. They own
+# the app key of a pinned setup, the 1–6 limit, and the append order the
+# number keys follow.
+id: core-pinned-setup-owner
+language: rust
+severity: error
+message: Pinned setups are openlogi_core::workspaces's (pinned_setups, pinned_setup_key, WorkspaceSettings::pin_setup / unpin_setup); call them instead of reading or changing `app_pinned_setups` here.
+note: |
+  The agent, the overlay and the Designer each lowercased the app id and
+  edited the map by hand, and disagreed: the agent inserted new pins first and
+  dropped the seventh, the Designer appended and refused it, so a number key
+  pointed at a different pin depending on who saved last. See "Single source
+  of truth" in AGENTS.md.
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/openlogi-core/src/workspaces.rs
+  - "**/tests.rs"
+  - "**/tests/**"
+rule:
+  all:
+    - pattern: $A.app_pinned_setups.$M($$$)
+    # Lookups and edits; a `.clone()` that mirrors the whole map is fine.
+    - has:
+        field: function
+        has:
+          field: field
+          regex: '^(get|get_mut|entry|insert|remove|retain|contains_key)$'
+    - not:
+        inside:
+          kind: mod_item
+          has:
+            field: name
+            regex: '^tests$'
+          stopBy: end

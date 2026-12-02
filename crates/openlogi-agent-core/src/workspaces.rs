@@ -25,7 +25,8 @@ use openlogi_workspaces_core::arrange::{ArrangeSuggestion, ArrangeWindow, layout
 use openlogi_workspaces_core::legacy_import::parse_legacy_profile_json;
 use openlogi_workspaces_core::model::{AppRef, DisplaySpaces, Rect, SpacePlacement};
 use openlogi_workspaces_core::placement::{
-    apply_resize_limits, resolve_display, resolve_preset_kind, resolve_size, usable_frame,
+    apply_resize_limits, resolve_display, resolve_preset_kind, resolve_size, size_target_for_frame,
+    usable_frame,
 };
 use openlogi_workspaces_core::profile::{WorkspaceProfile, WorkspaceProfileSummary};
 use openlogi_workspaces_core::restore::{
@@ -284,10 +285,15 @@ impl WorkspaceRuntime {
                 item_count: u16::try_from(s.item_count).unwrap_or(u16::MAX),
             })
             .collect();
-        let ws_cfg = openlogi_core::config::Config::load_or_default()
-            .unwrap_or_default()
-            .app_settings
-            .workspaces;
+        // A snapshot cannot fail, but a broken config must not pass silently
+        // for defaults: log it, and show the defaults until the file is fixed.
+        let ws_cfg = match openlogi_core::config::ConfigFile::load_or_default() {
+            Ok((config, _)) => config.app_settings.workspaces,
+            Err(e) => {
+                tracing::warn!(error = %e, "workspace row: config unreadable, showing defaults");
+                openlogi_core::workspaces::WorkspaceSettings::default()
+            }
+        };
         WorkspaceRowData {
             profiles,
             active_run_label,
@@ -387,7 +393,7 @@ impl WorkspaceRuntime {
     pub fn window_apply(
         &self,
         target: WindowTarget,
-        placement: WindowPlacement,
+        placement: &WindowPlacement,
         presets: &[WindowSizePreset],
         gaps: WindowGaps,
     ) -> Result<Rect, WorkspaceError> {
@@ -447,7 +453,8 @@ impl WorkspaceRuntime {
             && num >= 1
             && let Ok(spaces) = platform.display_spaces()
             && let Some(ds) = spaces.iter().find(|s| {
-                s.display_identifier.eq_ignore_ascii_case(&pick.display.uuid)
+                s.display_identifier
+                    .eq_ignore_ascii_case(&pick.display.uuid)
                     || (pick.display.is_main && s.display_identifier.eq_ignore_ascii_case("Main"))
             })
             && let Some(space) = ds
@@ -511,7 +518,7 @@ impl WorkspaceRuntime {
             });
         self.window_apply(
             WindowTarget::Frontmost,
-            WindowPlacement {
+            &WindowPlacement {
                 display,
                 desktop: DesktopTarget::Current,
                 size: SizeTarget::Preset(preset_id),
@@ -558,13 +565,7 @@ impl WorkspaceRuntime {
         let windows = self.windows_list()?;
         windows
             .into_iter()
-            .find(|w| {
-                !w.app
-                    .bundle_id
-                    .as_deref()
-                    .is_some_and(|b| b.starts_with("org.openlogi."))
-                    && !w.app.name.eq_ignore_ascii_case("OpenLogi")
-            })
+            .find(|w| !w.app.is_openlogi())
             .ok_or_else(|| WorkspaceError::NotFound("no active application window found".into()))
     }
 
@@ -621,6 +622,66 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
+    /// The live window `window_id`, or else the first live window of `app_id`
+    /// (matched by bundle id or name, case-insensitively).
+    fn live_app_window(&self, app_id: &str, window_id: Option<u32>) -> Option<LiveWindow> {
+        let wins = self.manager.platform().live_windows().ok()?;
+        wins.into_iter().find(|w| {
+            if let Some(wid) = window_id
+                && w.window_id == wid
+            {
+                return true;
+            }
+            w.app
+                .bundle_id
+                .as_deref()
+                .is_some_and(|b| b.eq_ignore_ascii_case(app_id))
+                || w.app.name.eq_ignore_ascii_case(app_id)
+        })
+    }
+
+    /// Where `app_id`'s window is now, as a placement that puts it back
+    /// there: its display, and its frame as the matching size preset or a
+    /// relative rectangle of that display's usable area.
+    ///
+    /// # Errors
+    /// Returns [`WorkspaceError::NotFound`] if the app has no live window or
+    /// its display is not connected.
+    pub fn current_app_placement(
+        &self,
+        app_id: &str,
+        presets: &[WindowSizePreset],
+    ) -> Result<WindowPlacement, WorkspaceError> {
+        let win = self.live_app_window(app_id, None).ok_or_else(|| {
+            WorkspaceError::NotFound(format!("no live window found for '{app_id}'"))
+        })?;
+        let platform = self.manager.platform();
+        let displays = platform
+            .live_displays()
+            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+        let display = resolve_display(
+            &DisplayRole::Current,
+            &displays,
+            None,
+            win.display_uuid.as_deref(),
+        )
+        .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?
+        .display;
+        let stages = platform.stage_geometry(&displays);
+        let stage = stages
+            .iter()
+            .find(|s| s.display_uuid.eq_ignore_ascii_case(&display.uuid));
+        let usable = usable_frame(&display, stage);
+        Ok(WindowPlacement {
+            display: DisplayRole::Specific {
+                uuid: display.uuid.clone(),
+                name: display.name.clone(),
+            },
+            desktop: DesktopTarget::Current,
+            size: size_target_for_frame(win.frame, usable, presets),
+        })
+    }
+
     /// Focus or launch `app_id`, acquire its matching live window (or `window_id`),
     /// and apply `placement` via the shared [`Self::window_apply`] engine.
     ///
@@ -630,27 +691,12 @@ impl WorkspaceRuntime {
         &self,
         app_id: &str,
         window_id: Option<u32>,
-        placement: WindowPlacement,
+        placement: &WindowPlacement,
         presets: &[WindowSizePreset],
         gaps: WindowGaps,
     ) -> Result<Rect, WorkspaceError> {
         let platform = self.manager.platform();
-        let find_win = || {
-            platform.live_windows().ok().and_then(|wins| {
-                wins.into_iter().find(|w| {
-                    if let Some(wid) = window_id
-                        && w.window_id == wid
-                    {
-                        return true;
-                    }
-                    w.app
-                        .bundle_id
-                        .as_deref()
-                        .is_some_and(|b| b.eq_ignore_ascii_case(app_id))
-                        || w.app.name.eq_ignore_ascii_case(app_id)
-                })
-            })
-        };
+        let find_win = || self.live_app_window(app_id, window_id);
         let win = if app_id.trim().is_empty() && window_id.is_none() {
             self.frontmost_external_window()?
         } else if let Some(existing) = find_win() {
@@ -670,7 +716,9 @@ impl WorkspaceRuntime {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(80));
             }
-            found.ok_or_else(|| WorkspaceError::NotFound(format!("no live window found for '{app_id}'")))?
+            found.ok_or_else(|| {
+                WorkspaceError::NotFound(format!("no live window found for '{app_id}'"))
+            })?
         };
         self.window_apply(
             WindowTarget::Window {
@@ -692,13 +740,7 @@ impl WorkspaceRuntime {
         let windows = self.windows_list()?;
         let front = windows
             .into_iter()
-            .find(|w| {
-                !w.app
-                    .bundle_id
-                    .as_deref()
-                    .is_some_and(|b| b.starts_with("org.openlogi."))
-                    && !w.app.name.eq_ignore_ascii_case("OpenLogi")
-            })
+            .find(|w| !w.app.is_openlogi())
             .ok_or_else(|| WorkspaceError::NotFound("no active application window found".into()))?;
         let selector_key = front
             .app
@@ -807,7 +849,8 @@ impl WorkspaceRuntime {
     /// Returns [`WorkspaceError`] if the store cannot be read.
     pub fn shortcuts_list(
         &self,
-    ) -> Result<Vec<openlogi_workspaces_core::shortcut::LaunchShortcutSummary>, WorkspaceError> {
+    ) -> Result<Vec<openlogi_workspaces_core::shortcut::LaunchShortcutSummary>, WorkspaceError>
+    {
         self.manager.shortcuts_list()
     }
 
@@ -984,7 +1027,9 @@ impl WorkspaceRuntime {
             .iter()
             .find(|d| d.uuid.eq_ignore_ascii_case(display_uuid))
             .cloned()
-            .ok_or_else(|| WorkspaceError::NotFound(format!("display '{display_uuid}' not found")))?;
+            .ok_or_else(|| {
+                WorkspaceError::NotFound(format!("display '{display_uuid}' not found"))
+            })?;
         let stages = platform.stage_geometry(&displays);
         let st = stages
             .iter()
@@ -1263,7 +1308,11 @@ impl WorkspaceRuntime {
             is_full_screen: win.is_full_screen,
             is_minimized: win.is_minimized,
             displays: displays.into_iter().map(|d| (d.uuid, d.name)).collect(),
-            size_presets: presets.iter().filter(|p| p.show_in_menus).cloned().collect(),
+            size_presets: presets
+                .iter()
+                .filter(|p| p.show_in_menus)
+                .cloned()
+                .collect(),
         }));
         Ok(())
     }
@@ -1337,7 +1386,10 @@ fn compose_snapshot(
 ) -> WorkspaceSnapshot {
     let platform = manager.platform();
     let profiles = manager.store().list_profile_summaries().unwrap_or_default();
-    let shortcuts = manager.store().list_shortcut_summaries().unwrap_or_default();
+    let shortcuts = manager
+        .store()
+        .list_shortcut_summaries()
+        .unwrap_or_default();
     let live_displays = platform.live_displays().unwrap_or_default();
     let stage = platform.stage_geometry(&live_displays);
     WorkspaceSnapshot {
@@ -1356,11 +1408,7 @@ fn compose_snapshot(
 }
 
 fn is_own_openlogi_window(w: &LiveWindow) -> bool {
-    w.app
-        .bundle_id
-        .as_deref()
-        .is_some_and(|b| b.starts_with("org.openlogi."))
-        || w.app.name.eq_ignore_ascii_case("OpenLogi")
+    w.app.is_openlogi()
 }
 
 fn unix_now_ms() -> i64 {
@@ -1576,7 +1624,7 @@ mod tests {
             true
         }
         fn skylight_health(&self) -> openlogi_workspaces_core::wire::SkyLightHealth {
-            Default::default()
+            openlogi_workspaces_core::wire::SkyLightHealth::default()
         }
         fn live_stage_manager(&self) -> Option<bool> {
             Some(false)
@@ -1612,9 +1660,15 @@ mod tests {
             target_frame: Rect,
             _unminimize: bool,
         ) -> StepActionOutcome {
-            self.placed.lock().unwrap().push((pid, window_id, target_frame));
+            self.placed
+                .lock()
+                .unwrap()
+                .push((pid, window_id, target_frame));
             let mut wins = self.windows.lock().unwrap();
-            if let Some(w) = wins.iter_mut().find(|w| w.pid == pid && w.window_id == window_id) {
+            if let Some(w) = wins
+                .iter_mut()
+                .find(|w| w.pid == pid && w.window_id == window_id)
+            {
                 w.frame = target_frame;
             }
             StepActionOutcome::ok_frame(target_frame)

@@ -54,6 +54,10 @@ pub fn usable_frame(display: &DisplayIdentity, stage: Option<&StageGeometry>) ->
 /// Resolve a symbolic [`DisplayRole`] against connected `displays`, falling back to
 /// the Main display (or first connected display) when the target is absent.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 pub fn resolve_display(
     role: &DisplayRole,
     displays: &[DisplayIdentity],
@@ -207,11 +211,7 @@ pub fn preset_to_normalized_rect(kind: &WindowSizeKind) -> Option<NormalizedRect
 
 /// Inset `usable` by `outer_pt` and carve out half of `inner_pt` on interior edges of `norm`.
 #[must_use]
-pub fn project_normalized_with_gaps(
-    norm: NormalizedRect,
-    usable: Rect,
-    gaps: WindowGaps,
-) -> Rect {
+pub fn project_normalized_with_gaps(norm: NormalizedRect, usable: Rect, gaps: WindowGaps) -> Rect {
     let outer = f64::from(gaps.outer_pt);
     let inner = f64::from(gaps.inner_pt);
     let work_w = (usable.width - 2.0 * outer).max(MIN_PLACED_DIM_PT);
@@ -242,7 +242,11 @@ pub fn project_normalized_with_gaps(
 
 /// Clamp `rect` against `limits` (`min_size` takes precedence over `max_size`).
 #[must_use]
-pub fn apply_resize_limits(mut rect: Rect, usable: Rect, limits: Option<&WindowResizeLimits>) -> Rect {
+pub fn apply_resize_limits(
+    mut rect: Rect,
+    usable: Rect,
+    limits: Option<&WindowResizeLimits>,
+) -> Rect {
     let Some(limits) = limits else {
         return rect;
     };
@@ -296,8 +300,8 @@ pub fn resolve_preset_kind(
         }
         WindowSizeKind::NativeFullScreen => usable,
         _ => {
-            let norm =
-                preset_to_normalized_rect(kind).unwrap_or_else(|| NormalizedRect::new(0.0, 0.0, 1.0, 1.0));
+            let norm = preset_to_normalized_rect(kind)
+                .unwrap_or_else(|| NormalizedRect::new(0.0, 0.0, 1.0, 1.0));
             project_normalized_with_gaps(norm, usable, gaps)
         }
     };
@@ -310,22 +314,66 @@ pub fn matching_size_preset_title(
     relative_frame: Rect,
     presets: &[WindowSizePreset],
 ) -> Option<&str> {
+    matching_size_preset(relative_frame, presets).map(|preset| preset.title.as_str())
+}
+
+/// The first [`WindowSizePreset`] whose recipe matches `relative_frame` within 3 %.
+fn matching_size_preset(
+    relative_frame: Rect,
+    presets: &[WindowSizePreset],
+) -> Option<&WindowSizePreset> {
     let eps = 0.03;
-    for preset in presets {
-        if let Some(norm) = preset_to_normalized_rect(&preset.kind)
-            && (relative_frame.x - norm.x).abs() <= eps
-            && (relative_frame.y - norm.y).abs() <= eps
-            && (relative_frame.width - norm.width).abs() <= eps
-            && (relative_frame.height - norm.height).abs() <= eps
-        {
-            return Some(preset.title.as_str());
-        }
+    presets.iter().find(|preset| {
+        preset_to_normalized_rect(&preset.kind).is_some_and(|norm| {
+            (relative_frame.x - norm.x).abs() <= eps
+                && (relative_frame.y - norm.y).abs() <= eps
+                && (relative_frame.width - norm.width).abs() <= eps
+                && (relative_frame.height - norm.height).abs() <= eps
+        })
+    })
+}
+
+/// The [`SizeTarget`] that puts a window back at `frame` on `usable`: the
+/// matching size preset when one matches within 3 %, otherwise the frame as a
+/// [`SizeTarget::RelativeRect`] of `usable`, clamped onto it.
+#[must_use]
+pub fn size_target_for_frame(
+    frame: Rect,
+    usable: Rect,
+    presets: &[WindowSizePreset],
+) -> SizeTarget {
+    let (uw, uh) = (usable.width.max(1.0), usable.height.max(1.0));
+    let x = ((frame.x - usable.x) / uw).clamp(0.0, 1.0);
+    let y = ((frame.y - usable.y) / uh).clamp(0.0, 1.0);
+    let w = (frame.width / uw).clamp(0.0, 1.0 - x);
+    let h = (frame.height / uh).clamp(0.0, 1.0 - y);
+    if let Some(preset) = matching_size_preset(Rect::new(x, y, w, h), presets) {
+        return SizeTarget::Preset(preset.id);
     }
-    None
+    SizeTarget::RelativeRect {
+        x_milli: to_milli(x),
+        y_milli: to_milli(y),
+        w_milli: to_milli(w),
+        h_milli: to_milli(h),
+    }
+}
+
+/// A `0.0..=1.0` fraction in `0..=1000` milli-units.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=1000 before the cast"
+)]
+fn to_milli(fraction: f64) -> u16 {
+    (fraction * 1000.0).round().clamp(0.0, 1000.0) as u16
 }
 
 /// Resolve a [`SizeTarget`] onto `usable` using configured `presets` and zone `layouts`.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+)]
 pub fn resolve_size(
     target: &SizeTarget,
     presets: &[WindowSizePreset],
@@ -355,7 +403,11 @@ pub fn resolve_size(
                 f64::from(*w_milli) / 1000.0,
                 f64::from(*h_milli) / 1000.0,
             );
-            apply_resize_limits(project_normalized_with_gaps(norm, usable, gaps), usable, limits)
+            apply_resize_limits(
+                project_normalized_with_gaps(norm, usable, gaps),
+                usable,
+                limits,
+            )
         }
         SizeTarget::Zone { layout, index } => {
             if let Some(zone_layout) = layouts.iter().find(|l| l.id == *layout)
@@ -407,16 +459,28 @@ pub fn resolve_size(
                 f64::from(gw) / f64::from(spec.columns),
                 f64::from(gh) / f64::from(spec.rows),
             );
-            apply_resize_limits(project_normalized_with_gaps(norm, usable, gaps), usable, limits)
+            apply_resize_limits(
+                project_normalized_with_gaps(norm, usable, gaps),
+                usable,
+                limits,
+            )
         }
         SizeTarget::KeepCurrent => {
             let outer = f64::from(gaps.outer_pt);
             let max_x = usable.max_x() - outer;
             let max_y = usable.max_y() - outer;
-            let w = current.width.min((usable.width - 2.0 * outer).max(MIN_PLACED_DIM_PT));
-            let h = current.height.min((usable.height - 2.0 * outer).max(MIN_PLACED_DIM_PT));
-            let x = current.x.clamp(usable.x + outer, (max_x - w).max(usable.x + outer));
-            let y = current.y.clamp(usable.y + outer, (max_y - h).max(usable.y + outer));
+            let w = current
+                .width
+                .min((usable.width - 2.0 * outer).max(MIN_PLACED_DIM_PT));
+            let h = current
+                .height
+                .min((usable.height - 2.0 * outer).max(MIN_PLACED_DIM_PT));
+            let x = current
+                .x
+                .clamp(usable.x + outer, (max_x - w).max(usable.x + outer));
+            let y = current
+                .y
+                .clamp(usable.y + outer, (max_y - h).max(usable.y + outer));
             apply_resize_limits(Rect::new(x, y, w, h), usable, limits)
         }
     }
@@ -563,7 +627,15 @@ mod tests {
     use super::*;
     use crate::model::Size;
 
-    fn disp(uuid: &str, x: f64, y: f64, w: f64, h: f64, is_main: bool, is_built_in: bool) -> DisplayIdentity {
+    fn disp(
+        uuid: &str,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        is_main: bool,
+        is_built_in: bool,
+    ) -> DisplayIdentity {
         DisplayIdentity {
             uuid: uuid.to_owned(),
             name: uuid.to_owned(),
@@ -603,8 +675,16 @@ mod tests {
                     None,
                 );
                 assert!(r.width > 0.0 && r.height > 0.0, "{}", preset.title);
-                assert!(r.x >= u.x - 0.1 && r.max_x() <= u.max_x() + 0.1, "{}", preset.title);
-                assert!(r.y >= u.y - 0.1 && r.max_y() <= u.max_y() + 0.1, "{}", preset.title);
+                assert!(
+                    r.x >= u.x - 0.1 && r.max_x() <= u.max_x() + 0.1,
+                    "{}",
+                    preset.title
+                );
+                assert!(
+                    r.y >= u.y - 0.1 && r.max_y() <= u.max_y() + 0.1,
+                    "{}",
+                    preset.title
+                );
                 if preset.id == PRESET_CENTER_ID {
                     assert!((r.width - cur.width).abs() < 0.01);
                     assert!((r.height - cur.height).abs() < 0.01);
@@ -731,11 +811,12 @@ mod tests {
         assert_eq!(builtin.display.uuid, "MAIN");
         assert!(!builtin.fell_back);
 
-        let _keep_type_linked = WindowPlacement {
+        let keep = WindowPlacement {
             display: DisplayRole::Main,
             desktop: DesktopTarget::Current,
             size: SizeTarget::KeepCurrent,
         };
+        assert_eq!(keep.display, DisplayRole::Main);
     }
 
     #[test]
@@ -769,5 +850,68 @@ mod tests {
         assert_eq!(dst, "RIGHT");
         assert!((rect.x - 1000.0).abs() < 1.0);
         assert!((rect.width - 1000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_frame_matching_a_preset_pins_that_preset() {
+        let usable = Rect::new(0.0, 25.0, 1440.0, 875.0);
+        let presets = openlogi_core::workspaces::default_window_size_presets();
+        // Left half with a 10 pt outer gap still reads as the Left-half preset.
+        let left_half = Rect::new(10.0, 35.0, 710.0, 855.0);
+        let target = size_target_for_frame(left_half, usable, &presets);
+        let SizeTarget::Preset(id) = target else {
+            panic!("expected a preset, got {target:?}");
+        };
+        let preset = presets.iter().find(|p| p.id == id).expect("known preset");
+        let norm = preset_to_normalized_rect(&preset.kind).expect("rect preset");
+        assert!(
+            norm.x.abs() < 1e-9 && (norm.width - 0.5).abs() < 1e-9,
+            "{}",
+            preset.title
+        );
+    }
+
+    #[test]
+    fn an_odd_frame_pins_its_relative_rect_and_round_trips() {
+        let usable = Rect::new(100.0, 0.0, 1000.0, 800.0);
+        let frame = Rect::new(330.0, 120.0, 410.0, 360.0);
+        let target = size_target_for_frame(frame, usable, &[]);
+        assert_eq!(
+            target,
+            SizeTarget::RelativeRect {
+                x_milli: 230,
+                y_milli: 150,
+                w_milli: 410,
+                h_milli: 450,
+            }
+        );
+        let back = resolve_size(
+            &target,
+            &[],
+            &[],
+            usable,
+            WindowGaps::default(),
+            Rect::default(),
+            None,
+        );
+        assert!(
+            (back.x - frame.x).abs() < 1.0 && (back.width - frame.width).abs() < 1.0,
+            "{back:?}"
+        );
+    }
+
+    #[test]
+    fn a_frame_hanging_off_the_display_is_clamped_onto_it() {
+        let usable = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+        let frame = Rect::new(-200.0, 900.0, 600.0, 400.0);
+        assert_eq!(
+            size_target_for_frame(frame, usable, &[]),
+            SizeTarget::RelativeRect {
+                x_milli: 0,
+                y_milli: 900,
+                w_milli: 600,
+                h_milli: 100,
+            }
+        );
     }
 }

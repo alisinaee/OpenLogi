@@ -1997,6 +1997,10 @@ fn clipboard_history_wire() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one round trip per new wire type, kept in one list so the protocol additions are easy to audit"
+)]
 fn workspaces_wire_round_trip() {
     use openlogi_core::switcher_layout::{RowKind, Widget, WorkspaceRowData, WorkspaceRowItem};
     use openlogi_ipc::{SwitcherWorkspaceAction, WorkspaceObservation};
@@ -2084,6 +2088,9 @@ fn workspaces_wire_round_trip() {
         preset: openlogi_core::workspaces::AutoLayoutPreset::Grid,
     });
     assert_round_trip(&SwitcherWorkspaceAction::UndoLiveChange);
+    assert_round_trip(&SwitcherWorkspaceAction::PinCurrentAppSetup {
+        app_id: "com.apple.Safari".to_owned(),
+    });
     assert_round_trip(&Action::RunLaunchShortcut(uuid::Uuid::nil()));
     assert_round_trip(&Action::ApplyWindowSizePreset(uuid::Uuid::nil()));
     assert_round_trip(&Action::AutoLayoutActiveDisplay(
@@ -2091,9 +2098,9 @@ fn workspaces_wire_round_trip() {
     ));
     assert_round_trip(&Action::ShowArrangeHud);
     assert_round_trip(&Action::ShowWindowMenu);
-    assert_round_trip(&openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::SizePreset(
-        uuid::Uuid::nil(),
-    ));
+    assert_round_trip(
+        &openlogi_workspaces_core::wire::WorkspaceHotkeyTarget::SizePreset(uuid::Uuid::nil()),
+    );
     assert_round_trip(&openlogi_workspaces_core::wire::WindowTarget::UnderPointer);
     assert_round_trip(&openlogi_workspaces_core::stage_manager::StageGeometry {
         display_uuid: "MAIN".to_owned(),
@@ -2103,15 +2110,20 @@ fn workspaces_wire_round_trip() {
         inset_pt: 112.0,
     });
     assert_round_trip(&openlogi_workspaces_core::profile::StageManagerMode::AllStages);
-    assert_round_trip(&openlogi_workspaces_core::restore::RestoreStep::ActivateStageWindow {
-        snapshot_id: uuid::Uuid::nil(),
-        window_id: 42,
-        pid: 100,
-        app: openlogi_workspaces_core::model::AppRef::new(Some("com.apple.TextEdit"), "TextEdit"),
-        target_frame: openlogi_workspaces_core::model::Rect::new(150.0, 50.0, 600.0, 500.0),
-        unminimize: false,
-        stage_group: 1,
-    });
+    assert_round_trip(
+        &openlogi_workspaces_core::restore::RestoreStep::ActivateStageWindow {
+            snapshot_id: uuid::Uuid::nil(),
+            window_id: 42,
+            pid: 100,
+            app: openlogi_workspaces_core::model::AppRef::new(
+                Some("com.apple.TextEdit"),
+                "TextEdit",
+            ),
+            target_frame: openlogi_workspaces_core::model::Rect::new(150.0, 50.0, 600.0, 500.0),
+            unminimize: false,
+            stage_group: 1,
+        },
+    );
     let mut wire_profile = openlogi_workspaces_core::profile::WorkspaceProfile::new(
         uuid::Uuid::nil(),
         "Wire Profile",
@@ -2121,27 +2133,29 @@ fn workspaces_wire_round_trip() {
     wire_profile
         .editor
         .set_for("MAIN", openlogi_core::workspaces::CanvasTools::default());
-    wire_profile.windows.push(openlogi_workspaces_core::profile::WindowSnapshot {
-        id: uuid::Uuid::from_u128(1),
-        app: openlogi_workspaces_core::model::AppRef::new(Some("com.apple.Safari"), "Safari"),
-        title: None,
-        title_match: openlogi_workspaces_core::profile::TitleMatch::Any,
-        document_path: None,
-        index_in_app: 0,
-        display_uuid: "MAIN".to_owned(),
-        frame: openlogi_workspaces_core::model::Rect::new(0.0, 25.0, 800.0, 600.0),
-        relative_frame: openlogi_workspaces_core::model::Rect::new(0.0, 0.0, 0.5, 0.5),
-        placement: openlogi_workspaces_core::model::SpacePlacement::Desktop { number: 1 },
-        is_full_screen: false,
-        is_minimized: false,
-        z_index: 0,
-        restore: true,
-        origin: openlogi_workspaces_core::profile::WindowOrigin::Captured,
-        zone_name: None,
-        stage: None,
-        resize_limits: None,
-        locked: true,
-    });
+    wire_profile
+        .windows
+        .push(openlogi_workspaces_core::profile::WindowSnapshot {
+            id: uuid::Uuid::from_u128(1),
+            app: openlogi_workspaces_core::model::AppRef::new(Some("com.apple.Safari"), "Safari"),
+            title: None,
+            title_match: openlogi_workspaces_core::profile::TitleMatch::Any,
+            document_path: None,
+            index_in_app: 0,
+            display_uuid: "MAIN".to_owned(),
+            frame: openlogi_workspaces_core::model::Rect::new(0.0, 25.0, 800.0, 600.0),
+            relative_frame: openlogi_workspaces_core::model::Rect::new(0.0, 0.0, 0.5, 0.5),
+            placement: openlogi_workspaces_core::model::SpacePlacement::Desktop { number: 1 },
+            is_full_screen: false,
+            is_minimized: false,
+            z_index: 0,
+            restore: true,
+            origin: openlogi_workspaces_core::profile::WindowOrigin::Captured,
+            zone_name: None,
+            stage: None,
+            resize_limits: None,
+            locked: true,
+        });
     assert_round_trip(&wire_profile);
     assert_round_trip(&openlogi_core::workspaces::WindowPlacement {
         display: openlogi_core::workspaces::DisplayRole::UnderPointer,

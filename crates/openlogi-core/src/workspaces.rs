@@ -344,7 +344,7 @@ pub enum SizeTarget {
         /// Height (`0..=1000`).
         h_milli: u16,
     },
-    /// Snap into a zone of a saved [`ZoneLayout`].
+    /// Snap into a zone of a saved zone layout (`ZoneLayout` in `openlogi-workspaces-core`).
     Zone {
         /// Saved layout UUID.
         layout: Uuid,
@@ -751,7 +751,9 @@ pub struct WorkspaceSettings {
     /// Global editable list of named window-size presets.
     #[serde(default = "default_window_size_presets")]
     pub size_presets: Vec<WindowSizePreset>,
-    /// Per-app pinned window setups (`AppRef::identity_key` -> pinned setups).
+    /// Per-app pinned window setups, keyed by [`pinned_setup_key`]. Read and
+    /// change them through [`pinned_setups`], [`WorkspaceSettings::pin_setup`]
+    /// and [`WorkspaceSettings::unpin_setup`], which own the key and the limit.
     #[serde(default)]
     pub app_pinned_setups: BTreeMap<String, Vec<TilePinnedSetup>>,
     /// Fallback Studio canvas tools when a monitor has no per-display entry.
@@ -795,6 +797,58 @@ impl WorkspaceSettings {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+
+    /// Pin `setup` for `app_id`: replace the pin with the same id in place, or
+    /// append it while the app has fewer than [`MAX_PINNED_SETUPS`]. Appending
+    /// keeps every existing pin on its number key. Returns `false` when the app
+    /// is full and nothing changed.
+    pub fn pin_setup(&mut self, app_id: &str, setup: TilePinnedSetup) -> bool {
+        let list = self
+            .app_pinned_setups
+            .entry(pinned_setup_key(app_id))
+            .or_default();
+        if let Some(slot) = list.iter_mut().find(|s| s.id == setup.id) {
+            *slot = setup;
+            return true;
+        }
+        if list.len() >= MAX_PINNED_SETUPS {
+            return false;
+        }
+        list.push(setup);
+        true
+    }
+
+    /// Remove the pin `setup_id` from `app_id`, dropping the app's entry once
+    /// it has no pins left so `config.toml` stays clean.
+    pub fn unpin_setup(&mut self, app_id: &str, setup_id: Uuid) {
+        let key = pinned_setup_key(app_id);
+        if let Some(list) = self.app_pinned_setups.get_mut(&key) {
+            list.retain(|s| s.id != setup_id);
+            if list.is_empty() {
+                self.app_pinned_setups.remove(&key);
+            }
+        }
+    }
+}
+
+/// Most pinned setups one app keeps: one per number key 1–6 in the App Switcher.
+pub const MAX_PINNED_SETUPS: usize = 6;
+
+/// Key of `app_id` (the App Switcher's app id) in
+/// [`WorkspaceSettings::app_pinned_setups`]. App ids compare case-insensitively.
+#[must_use]
+pub fn pinned_setup_key(app_id: &str) -> String {
+    app_id.to_ascii_lowercase()
+}
+
+/// The pinned setups of `app_id` in `map`, in number-key order.
+#[must_use]
+pub fn pinned_setups<'a>(
+    map: &'a BTreeMap<String, Vec<TilePinnedSetup>>,
+    app_id: &str,
+) -> &'a [TilePinnedSetup] {
+    map.get(&pinned_setup_key(app_id))
+        .map_or(&[], Vec::as_slice)
 }
 
 const fn default_true() -> bool {
@@ -888,10 +942,12 @@ mod tests {
         assert!(legacy.is_default());
 
         // Customized round trip preserves new keys.
-        let mut custom = WorkspaceSettings::default();
-        custom.gaps = WindowGaps {
-            inner_pt: 8,
-            outer_pt: 12,
+        let mut custom = WorkspaceSettings {
+            gaps: WindowGaps {
+                inner_pt: 8,
+                outer_pt: 12,
+            },
+            ..WorkspaceSettings::default()
         };
         custom.canvas_defaults.link_enabled = true;
         custom.canvas_defaults.grid = GridSpec {
@@ -926,5 +982,57 @@ mod tests {
         let encoded = toml::to_string(&custom).expect("serialize");
         let decoded: WorkspaceSettings = toml::from_str(&encoded).expect("deserialize");
         assert_eq!(decoded, custom);
+    }
+
+    fn pin(n: u128) -> TilePinnedSetup {
+        TilePinnedSetup {
+            id: Uuid::from_u128(n),
+            title: None,
+            placement: WindowPlacement {
+                display: DisplayRole::Current,
+                desktop: DesktopTarget::Current,
+                size: SizeTarget::Preset(PRESET_FULL_SCREEN_ID),
+            },
+        }
+    }
+
+    #[test]
+    fn pins_append_in_key_order_case_insensitively_and_stop_at_the_limit() {
+        let mut ws = WorkspaceSettings::default();
+        for n in 0..6 {
+            assert!(ws.pin_setup("com.Apple.Safari", pin(n)));
+        }
+        assert!(
+            !ws.pin_setup("com.apple.safari", pin(99)),
+            "a seventh pin is refused"
+        );
+        let ids: Vec<u128> = pinned_setups(&ws.app_pinned_setups, "COM.APPLE.SAFARI")
+            .iter()
+            .map(|p| p.id.as_u128())
+            .collect();
+        assert_eq!(ids, vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn repinning_an_id_replaces_it_in_place_even_when_full() {
+        let mut ws = WorkspaceSettings::default();
+        for n in 0..6 {
+            ws.pin_setup("a", pin(n));
+        }
+        let mut changed = pin(2);
+        changed.title = Some("Left".to_owned());
+        assert!(ws.pin_setup("A", changed.clone()));
+        assert_eq!(pinned_setups(&ws.app_pinned_setups, "a")[2], changed);
+    }
+
+    #[test]
+    fn unpinning_the_last_setup_drops_the_app_entry() {
+        let mut ws = WorkspaceSettings::default();
+        ws.pin_setup("a", pin(1));
+        ws.unpin_setup("A", Uuid::from_u128(7));
+        assert_eq!(pinned_setups(&ws.app_pinned_setups, "a").len(), 1);
+        ws.unpin_setup("A", Uuid::from_u128(1));
+        assert!(ws.app_pinned_setups.is_empty());
+        assert!(ws.is_default());
     }
 }

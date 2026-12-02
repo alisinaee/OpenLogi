@@ -1221,6 +1221,10 @@ impl Agent for MockAgent {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive match or pipeline over its cases; each step is short and splitting would only move them apart"
+    )]
     async fn switcher_workspace_action(
         self,
         _: Context,
@@ -1260,7 +1264,6 @@ impl Agent for MockAgent {
                     .profile_capture("Captured Workspace".to_owned(), &[])?;
                 Ok(())
             }
-            SwitcherWorkspaceAction::OpenWorkspaces => Ok(()),
             SwitcherWorkspaceAction::CaptureActiveApp => {
                 let _ = self.workspaces.capture_active_app()?;
                 Ok(())
@@ -1319,17 +1322,15 @@ impl Agent for MockAgent {
             } => {
                 let presets = openlogi_core::workspaces::default_window_size_presets();
                 let gaps = openlogi_core::workspaces::WindowGaps::default();
-                let _ = self.workspaces.apply_app_placement(
-                    &app_id,
-                    window_id,
-                    placement,
-                    &presets,
-                    gaps,
-                )?;
+                let _ = self
+                    .workspaces
+                    .apply_app_placement(&app_id, window_id, &placement, &presets, gaps)?;
                 Ok(())
             }
-            SwitcherWorkspaceAction::PinAppSetup { .. }
-            | SwitcherWorkspaceAction::UnpinAppSetup { .. } => Ok(()),
+            SwitcherWorkspaceAction::OpenWorkspaces
+            | SwitcherWorkspaceAction::PinAppSetup { .. }
+            | SwitcherWorkspaceAction::UnpinAppSetup { .. }
+            | SwitcherWorkspaceAction::PinCurrentAppSetup { .. } => Ok(()),
             SwitcherWorkspaceAction::AutoLayoutDisplay {
                 display_uuid,
                 preset,
@@ -1517,7 +1518,7 @@ impl Agent for MockAgent {
         let presets = openlogi_core::workspaces::default_window_size_presets();
         let gaps = openlogi_core::workspaces::WindowGaps::default();
         self.workspaces
-            .window_apply(target, placement, &presets, gaps)
+            .window_apply(target, &placement, &presets, gaps)
     }
 
     async fn workspace_desktop_add(
@@ -1545,8 +1546,10 @@ impl Agent for MockAgent {
         Vec<openlogi_workspaces_core::arrange::ArrangeSuggestion>,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        self.workspaces
-            .live_suggestions(&display_uuid, openlogi_core::workspaces::WindowGaps::default())
+        self.workspaces.live_suggestions(
+            &display_uuid,
+            openlogi_core::workspaces::WindowGaps::default(),
+        )
     }
 
     async fn workspace_live_auto_layout(

@@ -998,6 +998,7 @@ impl Agent for AgentServer {
                 | SwitcherWorkspaceAction::UnpinAppSetup { .. }
                 | SwitcherWorkspaceAction::AutoLayoutDisplay { .. }
                 | SwitcherWorkspaceAction::UndoLiveChange
+                | SwitcherWorkspaceAction::PinCurrentAppSetup { .. }
         );
         if !stays_open {
             let obs_for_close = observable.clone();
@@ -1135,10 +1136,7 @@ impl Agent for AgentServer {
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?,
             SwitcherWorkspaceAction::RunShortcut { id } => {
-                let cfg = openlogi_core::config::Config::load_or_default()
-                    .unwrap_or_default()
-                    .app_settings
-                    .workspaces;
+                let cfg = workspace_settings()?;
                 let _ = ws.shortcut_run(id, cfg.gaps, cfg.size_presets).await?;
                 Ok(())
             }
@@ -1147,12 +1145,15 @@ impl Agent for AgentServer {
                 window_id,
                 placement,
             } => {
-                let cfg = openlogi_core::config::Config::load_or_default()
-                    .unwrap_or_default()
-                    .app_settings
-                    .workspaces;
+                let cfg = workspace_settings()?;
                 let _ = tokio::task::spawn_blocking(move || {
-                    ws.apply_app_placement(&app_id, window_id, placement, &cfg.size_presets, cfg.gaps)
+                    ws.apply_app_placement(
+                        &app_id,
+                        window_id,
+                        &placement,
+                        &cfg.size_presets,
+                        cfg.gaps,
+                    )
                 })
                 .await
                 .map_err(|e| {
@@ -1162,20 +1163,17 @@ impl Agent for AgentServer {
             }
             SwitcherWorkspaceAction::PinAppSetup { app_id, setup } => {
                 tokio::task::spawn_blocking(move || {
-                    let mut cfg = openlogi_core::config::Config::load_or_default()
-                        .unwrap_or_default();
-                    let key = app_id.to_ascii_lowercase();
-                    let list = cfg
-                        .app_settings
-                        .workspaces
-                        .app_pinned_setups
-                        .entry(key)
-                        .or_default();
-                    list.retain(|s| s.id != setup.id);
-                    list.insert(0, setup);
-                    list.truncate(6);
-                    cfg.save_atomic().map_err(|e| {
-                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    update_workspace_settings(|ws| {
+                        if ws.pin_setup(&app_id, setup.clone()) {
+                            Ok(())
+                        } else {
+                            Err(openlogi_workspaces_core::wire::WorkspaceError::Runtime(
+                                format!(
+                                    "{app_id} already has {} pinned setups",
+                                    openlogi_core::workspaces::MAX_PINNED_SETUPS
+                                ),
+                            ))
+                        }
                     })
                 })
                 .await
@@ -1186,22 +1184,9 @@ impl Agent for AgentServer {
             }
             SwitcherWorkspaceAction::UnpinAppSetup { app_id, setup_id } => {
                 tokio::task::spawn_blocking(move || {
-                    let mut cfg = openlogi_core::config::Config::load_or_default()
-                        .unwrap_or_default();
-                    let key = app_id.to_ascii_lowercase();
-                    if let Some(list) = cfg
-                        .app_settings
-                        .workspaces
-                        .app_pinned_setups
-                        .get_mut(&key)
-                    {
-                        list.retain(|s| s.id != setup_id);
-                        if list.is_empty() {
-                            cfg.app_settings.workspaces.app_pinned_setups.remove(&key);
-                        }
-                    }
-                    cfg.save_atomic().map_err(|e| {
-                        openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                    update_workspace_settings(|ws| {
+                        ws.unpin_setup(&app_id, setup_id);
+                        Ok(())
                     })
                 })
                 .await
@@ -1214,12 +1199,37 @@ impl Agent for AgentServer {
                 display_uuid,
                 preset,
             } => {
-                let cfg = openlogi_core::config::Config::load_or_default()
-                    .unwrap_or_default()
-                    .app_settings
-                    .workspaces;
+                let cfg = workspace_settings()?;
                 let _ = tokio::task::spawn_blocking(move || {
                     ws.live_auto_layout(&display_uuid, preset, cfg.gaps)
+                })
+                .await
+                .map_err(|e| {
+                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
+                })??;
+                Ok(())
+            }
+            SwitcherWorkspaceAction::PinCurrentAppSetup { app_id } => {
+                tokio::task::spawn_blocking(move || {
+                    let presets = workspace_settings()?.size_presets;
+                    let placement = ws.current_app_placement(&app_id, &presets)?;
+                    let setup = openlogi_core::workspaces::TilePinnedSetup {
+                        id: uuid::Uuid::new_v4(),
+                        title: None,
+                        placement,
+                    };
+                    update_workspace_settings(|ws| {
+                        if ws.pin_setup(&app_id, setup.clone()) {
+                            Ok(())
+                        } else {
+                            Err(openlogi_workspaces_core::wire::WorkspaceError::Runtime(
+                                format!(
+                                    "{app_id} already has {} pinned setups",
+                                    openlogi_core::workspaces::MAX_PINNED_SETUPS
+                                ),
+                            ))
+                        }
+                    })
                 })
                 .await
                 .map_err(|e| {
@@ -1350,12 +1360,9 @@ impl Agent for AgentServer {
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        let res =
-            tokio::task::spawn_blocking(move || ws.profile_restore_deleted(id).map(Box::new))
-                .await
-                .map_err(|e| {
-                    openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string())
-                })?;
+        let res = tokio::task::spawn_blocking(move || ws.profile_restore_deleted(id).map(Box::new))
+            .await
+            .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?;
         if res.is_ok() {
             self.reconcile_workspace_hotkeys(None);
         }
@@ -1479,12 +1486,9 @@ impl Agent for AgentServer {
     ) -> Result<openlogi_workspaces_core::model::Rect, openlogi_workspaces_core::wire::WorkspaceError>
     {
         let ws = self.observable.workspaces().clone();
-        let cfg = openlogi_core::config::Config::load_or_default()
-            .unwrap_or_default()
-            .app_settings
-            .workspaces;
+        let cfg = workspace_settings()?;
         tokio::task::spawn_blocking(move || {
-            ws.window_apply(target, placement, &cfg.size_presets, cfg.gaps)
+            ws.window_apply(target, &placement, &cfg.size_presets, cfg.gaps)
         })
         .await
         .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
@@ -1519,11 +1523,7 @@ impl Agent for AgentServer {
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
         let ws = self.observable.workspaces().clone();
-        let gaps = openlogi_core::config::Config::load_or_default()
-            .unwrap_or_default()
-            .app_settings
-            .workspaces
-            .gaps;
+        let gaps = workspace_settings()?.gaps;
         tokio::task::spawn_blocking(move || ws.live_suggestions(&display_uuid, gaps))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
@@ -1536,11 +1536,7 @@ impl Agent for AgentServer {
         preset: openlogi_core::workspaces::AutoLayoutPreset,
     ) -> Result<usize, openlogi_workspaces_core::wire::WorkspaceError> {
         let ws = self.observable.workspaces().clone();
-        let gaps = openlogi_core::config::Config::load_or_default()
-            .unwrap_or_default()
-            .app_settings
-            .workspaces
-            .gaps;
+        let gaps = workspace_settings()?.gaps;
         tokio::task::spawn_blocking(move || ws.live_auto_layout(&display_uuid, preset, gaps))
             .await
             .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))?
@@ -1625,10 +1621,7 @@ impl Agent for AgentServer {
         openlogi_workspaces_core::shortcut::ShortcutRunReport,
         openlogi_workspaces_core::wire::WorkspaceError,
     > {
-        let cfg = openlogi_core::config::Config::load_or_default()
-            .unwrap_or_default()
-            .app_settings
-            .workspaces;
+        let cfg = workspace_settings()?;
         self.observable
             .workspaces()
             .shortcut_run(id, cfg.gaps, cfg.size_presets)
@@ -2250,6 +2243,41 @@ fn spawn_snap_overlay_feed(
         }
     });
     rx
+}
+
+/// The workspace settings in `config.toml` now. A file that cannot be read or
+/// parsed is an error for the caller, never a silent fall back to defaults.
+fn workspace_settings() -> Result<
+    openlogi_core::workspaces::WorkspaceSettings,
+    openlogi_workspaces_core::wire::WorkspaceError,
+> {
+    ConfigFile::load_or_default()
+        .map(|(config, _)| config.app_settings.workspaces)
+        .map_err(|e| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string()))
+}
+
+/// Apply one change to the workspace settings and save it through
+/// [`ConfigFile`], so a broken file is reported instead of being replaced by
+/// defaults, and a concurrent edit is merged instead of overwritten: on a
+/// revision conflict the change is applied once more to the newest file.
+fn update_workspace_settings(
+    mut change: impl FnMut(
+        &mut openlogi_core::workspaces::WorkspaceSettings,
+    ) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError>,
+) -> Result<(), openlogi_workspaces_core::wire::WorkspaceError> {
+    use openlogi_core::config::ConfigError;
+    let runtime =
+        |e: ConfigError| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string());
+    let (mut config, mut file) = ConfigFile::load_or_default().map_err(runtime)?;
+    change(&mut config.app_settings.workspaces)?;
+    match file.save(&config) {
+        Err(ConfigError::Conflict { .. }) => {
+            let (mut config, mut file) = file.reload().map_err(runtime)?;
+            change(&mut config.app_settings.workspaces)?;
+            file.save(&config).map_err(runtime)
+        }
+        other => other.map_err(runtime),
+    }
 }
 
 #[cfg(test)]
