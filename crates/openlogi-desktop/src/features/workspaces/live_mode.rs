@@ -10,7 +10,6 @@ use gpui::{
     MouseMoveEvent, ParentElement as _, Pixels, Point, SharedString, Styled as _, div, img,
     prelude::FluentBuilder as _, px, rgba,
 };
-use uuid::Uuid;
 use gpui_component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -19,13 +18,16 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::workspaces::{AutoLayoutPreset, WindowGaps};
-use openlogi_workspaces_core::canvas_tools::{CanvasTile, Guide, GuideOrientation, TileEdit, apply_edit};
+use openlogi_workspaces_core::canvas_tools::{
+    CanvasTile, Guide, GuideOrientation, TileEdit, apply_edit,
+};
 use openlogi_workspaces_core::menu::{self, MenuTarget};
 use openlogi_workspaces_core::model::{DisplayIdentity, Rect};
 use openlogi_workspaces_core::placement;
 use openlogi_workspaces_core::restore::LiveWindow;
 use openlogi_workspaces_core::stage_manager::build_live_stage_strip_groups;
 use openlogi_workspaces_core::wire::LivePlacement;
+use uuid::Uuid;
 
 use super::canvas::{app_initial, app_tint_colors, compute_physical_desk_layout};
 use super::context_menu::populate_popup_menu;
@@ -65,13 +67,7 @@ pub(super) fn arrangeable_windows_on_display<'a>(
     windows
         .iter()
         .filter(|w| {
-            let is_own = w
-                .app
-                .bundle_id
-                .as_deref()
-                .is_some_and(|b| b.starts_with("org.openlogi."))
-                || w.app.name.eq_ignore_ascii_case("OpenLogi");
-            !is_own
+            !w.app.is_openlogi()
                 && !w.is_minimized
                 && !w.is_full_screen
                 && !w.is_app_hidden
@@ -203,6 +199,10 @@ impl WorkspacesView {
     }
 
     /// Trigger `workspace_live_undo` and refresh live windows + suggestions.
+    #[expect(
+        clippy::unused_self,
+        reason = "a view action called through cx.listener like its siblings that use the view"
+    )]
     pub(super) fn run_live_undo(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -235,6 +235,10 @@ impl WorkspacesView {
     }
 
     /// Add one live Desktop Space via `workspace_desktop_add` RPC.
+    #[expect(
+        clippy::unused_self,
+        reason = "a view action called through cx.listener like its siblings that use the view"
+    )]
     pub(super) fn run_live_add_desktop(&mut self, display_uuid: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -267,6 +271,10 @@ impl WorkspacesView {
     }
 
     /// Commit `placements` via `workspace_live_apply` RPC.
+    #[expect(
+        clippy::unused_self,
+        reason = "a view action called through cx.listener like its siblings that use the view"
+    )]
     pub(super) fn send_live_apply(
         &mut self,
         placements: Vec<LivePlacement>,
@@ -305,6 +313,10 @@ impl WorkspacesView {
         .detach();
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a render helper fed by its caller's already-split view state"
+    )]
     pub(super) fn begin_live_drag(
         &mut self,
         pid: i32,
@@ -373,6 +385,10 @@ impl WorkspacesView {
         cx.notify();
     }
 
+    #[expect(
+        clippy::similar_names,
+        reason = "paired x/y (or one-per-control) bindings named for the axis or control they belong to"
+    )]
     pub(super) fn update_live_drag(
         &mut self,
         mouse: Point<Pixels>,
@@ -397,7 +413,7 @@ impl WorkspacesView {
             ws.monitor_tools
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(&drag.display_uuid))
-                .map_or_else(|| ws.canvas_defaults.clone(), |(_, t)| t.clone())
+                .map_or_else(|| ws.canvas_defaults, |(_, t)| *t)
         });
         let tiles: Vec<CanvasTile> = drag
             .initial_frames
@@ -517,7 +533,9 @@ pub(super) fn render_live_canvas(
                 .when(active_hover, Button::primary)
                 .when(!active_hover, Button::outline)
                 .label(auto_layout_label(preset))
-                .when(!sug.fits, |b| b.tooltip(tr!("workspaces.live.min_size_warn")))
+                .when(!sug.fits, |b| {
+                    b.tooltip(tr!("workspaces.live.min_size_warn"))
+                })
                 .on_hover(cx.listener(move |v, entered: &bool, _, cx| {
                     v.hovered_live_suggestion = entered.then_some(preset);
                     cx.notify();
@@ -563,7 +581,7 @@ pub(super) fn render_live_canvas(
                 .xsmall()
                 .label(tr!("workspaces.live.save_shortcut"))
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    v.create_shortcut_from_live_display(mon_for_sc.clone(), cx);
+                    v.create_shortcut_from_live_display(&mon_for_sc, cx);
                 })),
         );
 
@@ -591,7 +609,8 @@ pub(super) fn render_live_canvas(
 
     let avail_w = (canvas_w - 48.0).max(320.0);
     let avail_h = (canvas_h - 68.0).max(240.0);
-    let (placed, stage_w, stage_h) = compute_physical_desk_layout(displays, avail_w, avail_h, view.zoom);
+    let (placed, stage_w, stage_h) =
+        compute_physical_desk_layout(displays, avail_w, avail_h, view.zoom);
     let mut desk_stage = div()
         .relative()
         .w(px(stage_w as f32))
@@ -638,12 +657,15 @@ pub(super) fn render_live_canvas(
                 .as_ref()
                 .and_then(|d| d.preview_frames.get(&(lw.pid, lw.window_id)).copied())
                 .unwrap_or(lw.frame);
-            let rx = ((eff_frame.x - disp.frame.x) * px_per_pt_x).clamp(0.0, (inner_w - 40.0).max(0.0));
-            let ry = ((eff_frame.y - disp.frame.y) * px_per_pt_y).clamp(0.0, (inner_h - 28.0).max(0.0));
+            let rx =
+                ((eff_frame.x - disp.frame.x) * px_per_pt_x).clamp(0.0, (inner_w - 40.0).max(0.0));
+            let ry =
+                ((eff_frame.y - disp.frame.y) * px_per_pt_y).clamp(0.0, (inner_h - 28.0).max(0.0));
             let tw = (eff_frame.width * px_per_pt_x).clamp(48.0, (inner_w - rx).max(48.0));
             let th = (eff_frame.height * px_per_pt_y).clamp(28.0, (inner_h - ry).max(28.0));
             let selected = view.selected_live_window == Some((lw.pid, lw.window_id));
-            let (fill, stroke) = app_tint_colors(lw.app.bundle_id.as_deref(), &lw.app.name, None, selected);
+            let (fill, stroke) =
+                app_tint_colors(lw.app.bundle_id.as_deref(), &lw.app.name, None, selected);
             let icon = view
                 .icon_for_app(lw.app.bundle_id.as_deref(), &lw.app.name)
                 .cloned();
@@ -708,7 +730,13 @@ pub(super) fn render_live_canvas(
                                     .child(app_initial(&lw.app.name))
                                     .into_any_element()
                             },
-                            |p| img(p).w(px(14.0)).h(px(14.0)).rounded(px(3.0)).into_any_element(),
+                            |p| {
+                                img(p)
+                                    .w(px(14.0))
+                                    .h(px(14.0))
+                                    .rounded(px(3.0))
+                                    .into_any_element()
+                            },
                         ))
                         .child(
                             div()
@@ -757,7 +785,15 @@ pub(super) fn render_live_canvas(
                                 MouseButton::Left,
                                 cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
-                                    v.begin_live_drag(pid, wid, hk, ev.position, &d_du, px_per_pt, cx);
+                                    v.begin_live_drag(
+                                        pid,
+                                        wid,
+                                        hk,
+                                        ev.position,
+                                        &d_du,
+                                        px_per_pt,
+                                        cx,
+                                    );
                                 }),
                             ),
                     );
@@ -765,7 +801,7 @@ pub(super) fn render_live_canvas(
             }
 
             viewport = viewport.child(tile.context_menu(move |menu, window, cx| {
-                populate_popup_menu(menu, &entries, weak.clone(), window, cx)
+                populate_popup_menu(menu, &entries, &weak, window, cx)
             }));
         }
 
@@ -839,12 +875,14 @@ pub(super) fn render_live_canvas(
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .when(edge == openlogi_workspaces_core::stage_manager::StripEdge::Left, |d| {
-                        d.left_0()
-                    })
-                    .when(edge == openlogi_workspaces_core::stage_manager::StripEdge::Right, |d| {
-                        d.right_0()
-                    })
+                    .when(
+                        edge == openlogi_workspaces_core::stage_manager::StripEdge::Left,
+                        gpui::Styled::left_0,
+                    )
+                    .when(
+                        edge == openlogi_workspaces_core::stage_manager::StripEdge::Right,
+                        gpui::Styled::right_0,
+                    )
                     .child(StageStripCard::new(groups, edge)),
             );
         }
@@ -887,12 +925,24 @@ pub(super) fn render_live_canvas(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(if is_cur { rgba(0x1f23_3cff) } else { rgba(0x1718_22ff) })
+                    .bg(if is_cur {
+                        rgba(0x1f23_3cff)
+                    } else {
+                        rgba(0x1718_22ff)
+                    })
                     .border_1()
-                    .border_color(if is_cur { rgba(0x6c7a_f0ff) } else { rgba(0x2a2c_38ff) })
+                    .border_color(if is_cur {
+                        rgba(0x6c7a_f0ff)
+                    } else {
+                        rgba(0x2a2c_38ff)
+                    })
                     .text_size(px(10.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(if is_cur { gpui::white() } else { pal.text_muted })
+                    .text_color(if is_cur {
+                        gpui::white()
+                    } else {
+                        pal.text_muted
+                    })
                     .child(format!("D{n}")),
             );
         }

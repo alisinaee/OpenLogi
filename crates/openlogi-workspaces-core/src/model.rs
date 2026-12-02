@@ -165,6 +165,17 @@ impl AppRef {
         }
         format!("name:{}", self.name.to_ascii_lowercase())
     }
+
+    /// Whether this is OpenLogi itself (any of its bundled processes), whose
+    /// windows — the switcher, the overlays — never count as the user's
+    /// front window or as a window to arrange.
+    #[must_use]
+    pub fn is_openlogi(&self) -> bool {
+        self.bundle_id
+            .as_deref()
+            .is_some_and(|b| b.starts_with("org.openlogi."))
+            || self.name.eq_ignore_ascii_case("OpenLogi")
+    }
 }
 
 /// Kind of macOS Space reported by SkyLight.

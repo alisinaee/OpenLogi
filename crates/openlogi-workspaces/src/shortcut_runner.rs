@@ -156,9 +156,13 @@ fn execute_one_item(
             break;
         }
         let now_windows = platform.live_windows().unwrap_or_default();
-        if let Some((win, rule)) =
-            acquire_candidate(&now_windows, &before_ids, expected_app.as_ref(), needle, claimed)
-        {
+        if let Some((win, rule)) = acquire_candidate(
+            &now_windows,
+            &before_ids,
+            expected_app.as_ref(),
+            needle,
+            claimed,
+        ) {
             if matches!(
                 rule,
                 AcquisitionRule::NewWindowId | AcquisitionRule::DocumentOrTitleMatch
@@ -213,11 +217,7 @@ fn app_matches(win: &LiveWindow, expected: Option<&AppRef>) -> bool {
 }
 
 fn is_own_app(w: &LiveWindow) -> bool {
-    w.app
-        .bundle_id
-        .as_deref()
-        .is_some_and(|b| b.starts_with("org.openlogi."))
-        || w.app.name.eq_ignore_ascii_case("OpenLogi")
+    w.app.is_openlogi()
 }
 
 fn matches_location_needle(w: &LiveWindow, needle: &str) -> bool {
@@ -237,9 +237,9 @@ fn find_reusable_window(
     claimed: &HashSet<u32>,
 ) -> Option<LiveWindow> {
     if let Some(n) = needle
-        && let Some(w) = windows
-            .iter()
-            .find(|w| !claimed.contains(&w.window_id) && app_matches(w, app) && matches_location_needle(w, n))
+        && let Some(w) = windows.iter().find(|w| {
+            !claimed.contains(&w.window_id) && app_matches(w, app) && matches_location_needle(w, n)
+        })
     {
         return Some(w.clone());
     }
@@ -254,12 +254,12 @@ fn find_reusable_window(
 /// 2. Unclaimed window whose `AXDocument` or `AXTitle` contains `needle` (`DocumentOrTitleMatch`)
 /// 3. Unclaimed front window of `expected_app` (`FrontWindow`)
 #[must_use]
-pub fn acquire_candidate(
+pub fn acquire_candidate<S: std::hash::BuildHasher>(
     windows: &[LiveWindow],
-    before_ids: &HashSet<u32>,
+    before_ids: &HashSet<u32, S>,
     expected_app: Option<&AppRef>,
     needle: Option<&str>,
-    claimed: &HashSet<u32>,
+    claimed: &HashSet<u32, S>,
 ) -> Option<(LiveWindow, AcquisitionRule)> {
     // Pass 1: newly appeared window belonging to the app (or matching location needle).
     if let Some(n) = needle
@@ -338,7 +338,12 @@ fn place_acquired_window(
         let _ = platform.set_full_screen(win.pid, win.window_id, true);
     }
     let _ = platform.raise_window(win.pid, win.window_id);
-    placed_targets.push((win.pid, win.window_id, item.target_frame, item.native_full_screen));
+    placed_targets.push((
+        win.pid,
+        win.window_id,
+        item.target_frame,
+        item.native_full_screen,
+    ));
     matches!(place_res, StepActionOutcome::Ok { .. })
 }
 
@@ -378,7 +383,7 @@ mod tests {
             true
         }
         fn skylight_health(&self) -> openlogi_workspaces_core::wire::SkyLightHealth {
-            Default::default()
+            openlogi_workspaces_core::wire::SkyLightHealth::default()
         }
         fn live_stage_manager(&self) -> Option<bool> {
             Some(false)
@@ -517,11 +522,7 @@ mod tests {
 
         assert!(!report.cancelled);
         assert_eq!(report.outcomes.len(), 3);
-        let ids: HashSet<u32> = report
-            .outcomes
-            .iter()
-            .filter_map(|o| o.window_id)
-            .collect();
+        let ids: HashSet<u32> = report.outcomes.iter().filter_map(|o| o.window_id).collect();
         assert_eq!(ids.len(), 3, "every Finder window must get a distinct ID");
         assert!(
             report

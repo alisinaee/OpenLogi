@@ -528,8 +528,10 @@ impl WorkspacesView {
         let palette_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("workspaces.palette.placeholder"))
         });
-        let palette_sub = cx.subscribe_in(&palette_input, window, |this, _, event: &InputEvent, window, cx| {
-            match event {
+        let palette_sub = cx.subscribe_in(
+            &palette_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.palette_selected_idx = 0;
                     cx.notify();
@@ -538,8 +540,8 @@ impl WorkspacesView {
                     this.activate_palette_selection(window, cx);
                 }
                 _ => {}
-            }
-        });
+            },
+        );
 
         let apps_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("workspaces.apps.search_placeholder"))
@@ -553,8 +555,9 @@ impl WorkspacesView {
         let shortcut_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("workspaces.shortcuts.name_placeholder"))
         });
-        let shortcut_name_sub =
-            cx.subscribe(&shortcut_name_input, |this, input, event: &InputEvent, cx| {
+        let shortcut_name_sub = cx.subscribe(
+            &shortcut_name_input,
+            |this, input, event: &InputEvent, cx| {
                 if matches!(
                     event,
                     InputEvent::Change | InputEvent::Blur | InputEvent::PressEnter { .. }
@@ -569,14 +572,15 @@ impl WorkspacesView {
                         cx.notify();
                     }
                 }
-            });
+            },
+        );
         let shortcut_url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("workspaces.shortcuts.url_placeholder"))
         });
 
         let studio = AppState::try_global(cx).map(|s| s.read(cx).workspace_settings().studio);
-        let sidebar_shown = studio.as_ref().map_or(true, |st| st.sidebar_visible);
-        let inspector_shown = studio.as_ref().map_or(false, |st| !st.inspector_collapsed);
+        let sidebar_shown = studio.as_ref().is_none_or(|st| st.sidebar_visible);
+        let inspector_shown = studio.as_ref().is_some_and(|st| !st.inspector_collapsed);
         let inspector_width_px = studio.as_ref().map_or(275, |st| st.inspector_width_px);
 
         let focus_handle = cx.focus_handle();
@@ -736,7 +740,11 @@ impl WorkspacesView {
 
     fn is_any_text_input_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.name_input.read(cx).focus_handle(cx).is_focused(window)
-            || self.notes_input.read(cx).focus_handle(cx).is_focused(window)
+            || self
+                .notes_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
             || self
                 .capture_name_input
                 .read(cx)
@@ -1952,13 +1960,7 @@ impl WorkspacesView {
 
     pub(super) fn capture_active_app(&mut self, cx: &mut Context<Self>) {
         self.close_popovers();
-        let Some(front) = self.live_windows.iter().find(|w| {
-            !w.app
-                .bundle_id
-                .as_deref()
-                .is_some_and(|b| b.starts_with("org.openlogi."))
-                && !w.app.name.eq_ignore_ascii_case("OpenLogi")
-        }) else {
+        let Some(front) = self.live_windows.iter().find(|w| !w.app.is_openlogi()) else {
             self.status_banner = Some(StatusBanner::NoExternalWindow);
             cx.notify();
             return;
@@ -2550,8 +2552,8 @@ impl RecordsShortcut for WorkspacesView {
         self.shortcut_recording_hotkey = false;
         if let Recording::Chord(combo) = recording {
             let (existing, clip) = self.collect_taken_hotkeys(cx);
-            self.hotkey_conflict = check_shortcut_conflict(&combo, &existing, clip.as_ref())
-                .map(|c| c.conflict_with);
+            self.hotkey_conflict =
+                check_shortcut_conflict(&combo, &existing, clip.as_ref()).map(|c| c.conflict_with);
             if for_shortcut {
                 self.mutate_editing_shortcut(|sc| sc.hotkey = Some(combo), cx);
             } else {
@@ -2681,10 +2683,10 @@ impl Render for WorkspacesView {
             reason = "clamped sidebar and inspector widths fit cleanly in f32 pixels"
         )]
         let (sidebar_w, inspector_w) = (cols.sidebar_w as f32, cols.inspector_w as f32);
-        let library_displays = self
-            .active_profile()
-            .map(|p| canvas::effective_displays(p, &self.live_displays))
-            .unwrap_or_else(|| self.live_displays.clone());
+        let library_displays = self.active_profile().map_or_else(
+            || self.live_displays.clone(),
+            |p| canvas::effective_displays(p, &self.live_displays),
+        );
 
         v_flex()
             .relative()
@@ -2783,47 +2785,74 @@ impl Render for WorkspacesView {
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone1, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(1, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone2, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(2, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone3, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(3, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone4, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(4, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone5, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(5, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone6, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(6, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone7, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(7, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone8, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(8, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &AssignZone9, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.assign_zone_by_number(9, cx);
                 }
             }))
@@ -2842,32 +2871,50 @@ impl Render for WorkspacesView {
                 }
             }))
             .on_action(cx.listener(|v, _: &NudgeLeft, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.nudge_selected_points(-1.0, 0.0, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &NudgeRight, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.nudge_selected_points(1.0, 0.0, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &NudgeUpFast, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.nudge_selected_points(0.0, -10.0, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &NudgeDownFast, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.nudge_selected_points(0.0, 10.0, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &NudgeLeftFast, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.nudge_selected_points(-10.0, 0.0, cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &NudgeRightFast, window, cx| {
-                if v.mode == StudioMode::Edit && !v.palette_open && !v.is_any_text_input_focused(window, cx) {
+                if v.mode == StudioMode::Edit
+                    && !v.palette_open
+                    && !v.is_any_text_input_focused(window, cx)
+                {
                     v.nudge_selected_points(10.0, 0.0, cx);
                 }
             }))
@@ -2928,15 +2975,18 @@ impl Render for WorkspacesView {
                     .when(self.sidebar_shown, |row| {
                         row.child(sidebar::render_sidebar(self, &pal, sidebar_w, cx))
                     })
-                    .when(self.mode == StudioMode::Edit && self.show_app_library, |row| {
-                        row.child(app_picker::render_app_picker(
-                            self,
-                            &library_displays,
-                            &pal,
-                            false,
-                            cx,
-                        ))
-                    })
+                    .when(
+                        self.mode == StudioMode::Edit && self.show_app_library,
+                        |row| {
+                            row.child(app_picker::render_app_picker(
+                                self,
+                                &library_displays,
+                                &pal,
+                                false,
+                                cx,
+                            ))
+                        },
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -2959,8 +3009,9 @@ impl Render for WorkspacesView {
             .when_some(self.preview_plan.as_ref(), |root, plan| {
                 root.child(preview_modal::render_preview_modal(self, plan, &pal, cx))
             })
-            .when_some(palette::render_command_palette(self, &pal, cx), |root, pal_el| {
-                root.child(pal_el)
-            })
+            .when_some(
+                palette::render_command_palette(self, &pal, cx),
+                gpui::ParentElement::child,
+            )
     }
 }

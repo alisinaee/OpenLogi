@@ -130,3 +130,14 @@ fn display_spaces_numbers_only_desktop_spaces() {
     assert_eq!(ds.desktop_number(20), None);
     assert_eq!(ds.desktop_number(30), Some(2));
 }
+
+#[test]
+fn only_openlogis_own_processes_count_as_openlogi() {
+    assert!(AppRef::new(Some("org.openlogi.overlay"), "openlogi-overlay").is_openlogi());
+    assert!(AppRef::new(None, "OpenLogi").is_openlogi());
+    assert!(!AppRef::new(Some("com.apple.Safari"), "Safari").is_openlogi());
+    assert!(
+        !AppRef::new(Some("org.openlogistics.app"), "Logistics").is_openlogi(),
+        "a lookalike prefix without the dot is someone else's app"
+    );
+}

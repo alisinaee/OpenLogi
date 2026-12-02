@@ -1,0 +1,11 @@
+id: workspaces-own-window-owner
+valid:
+  - |
+    fn front(w: &LiveWindow) -> bool {
+        !w.app.is_openlogi()
+    }
+invalid:
+  - |
+    fn front(w: &LiveWindow) -> bool {
+        w.app.name.eq_ignore_ascii_case("OpenLogi")
+    }

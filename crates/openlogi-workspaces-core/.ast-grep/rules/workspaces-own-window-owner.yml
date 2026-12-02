@@ -1,0 +1,17 @@
+# Owner: openlogi_workspaces_core::model::AppRef::is_openlogi — which apps are
+# OpenLogi's own processes, whose windows never count as the user's.
+id: workspaces-own-window-owner
+language: rust
+severity: error
+message: Whether a window is OpenLogi's own is AppRef::is_openlogi's (openlogi_workspaces_core::model); call it instead of matching the bundle id or the "OpenLogi" name here.
+note: |
+  Eight copies of this check lived in the agent, the engine and the desktop,
+  and the Shortcut runner's "current display" had none: run from the App
+  Switcher, the switcher's own window decided the display. See "Single
+  source of truth" in AGENTS.md.
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/openlogi-workspaces-core/src/model.rs
+rule:
+  pattern: $APP.name.eq_ignore_ascii_case("OpenLogi")

@@ -835,7 +835,10 @@ impl WorkspaceManager {
     /// Request creation of one new macOS Desktop on `display_uuid` via Mission Control.
     /// Returns `Ok(true)` if added, `Ok(false)` if intentionally skipped (e.g. Stage Manager).
     pub async fn add_desktop(&self, display_uuid: String) -> Result<bool, WorkspaceError> {
-        match self.run_step(move |p| p.add_desktops(&display_uuid, 1)).await {
+        match self
+            .run_step(move |p| p.add_desktops(&display_uuid, 1))
+            .await
+        {
             StepActionOutcome::Ok { .. } => Ok(true),
             StepActionOutcome::Skipped(_) => Ok(false),
             StepActionOutcome::Failed(err) => Err(WorkspaceError::Runtime(err)),
@@ -859,7 +862,9 @@ impl WorkspaceManager {
 
     /// Move a Launch Shortcut file to the Trash.
     pub fn shortcut_delete(&self, id: Uuid) -> Result<(), WorkspaceError> {
-        self.store.delete_shortcut_to_trash(id).map_err(map_store_err)
+        self.store
+            .delete_shortcut_to_trash(id)
+            .map_err(map_store_err)
     }
 
     /// Execute a saved Launch Shortcut under single-flight locking and
@@ -885,9 +890,14 @@ impl WorkspaceManager {
         let pointer = self.blocking(|p| p.pointer_location()).await.ok().flatten();
         let current_display_uuid = self
             .blocking(|p| {
+                // The front window that is the user's: run from the App
+                // Switcher, the switcher's own window is in front of it.
                 p.live_windows()
                     .ok()
-                    .and_then(|wins| wins.into_iter().find(|w| w.is_on_screen))
+                    .and_then(|wins| {
+                        wins.into_iter()
+                            .find(|w| w.is_on_screen && !w.app.is_openlogi())
+                    })
                     .and_then(|w| w.display_uuid)
             })
             .await
@@ -922,7 +932,12 @@ impl WorkspaceManager {
         let platform = Arc::clone(&self.platform);
         let cancel_bg = Arc::clone(&cancel);
         let res = tokio::task::spawn_blocking(move || {
-            crate::shortcut_runner::execute_shortcut(&shortcut, &live_ctx, platform.as_ref(), &cancel_bg)
+            crate::shortcut_runner::execute_shortcut(
+                &shortcut,
+                &live_ctx,
+                platform.as_ref(),
+                &cancel_bg,
+            )
         })
         .await
         .map_err(|e| WorkspaceError::Runtime(format!("shortcut task failed: {e}")));
