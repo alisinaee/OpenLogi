@@ -200,3 +200,23 @@ name = "Google Chrome"
 macos = "com.google.Chrome"
 linux = ["google-chrome", "Google-chrome"]
 windows = "exe:chrome.exe"
+
+# Native Workspaces & Live Layout defaults.
+[app_settings.workspaces]
+switcher_page = true
+
+[app_settings.workspaces.gaps]
+inner_pt = 8
+outer_pt = 8
+
+[app_settings.workspaces.canvas_defaults]
+grid_enabled = true
+magnet_enabled = true
+link_enabled = true
+overlap_lock = true
+
+# App Switcher scroll-to-page resistance and slide motion.
+[app_settings.app_switcher_layout.page_scroll]
+enabled = true
+threshold_px = 120
+animation = "slide"

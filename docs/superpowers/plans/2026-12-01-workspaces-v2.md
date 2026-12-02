@@ -696,14 +696,14 @@ Use the Phase 0 answers; adjust thresholds to the measured numbers.
 - **Commit:** `feat(overlay,gui): sync workspaces, shortcuts and sizes with the App Switcher and add pinned setups`.
 
 ### Phase 11 — Polish, i18n, gallery, docs, gate
-- [ ] Design pass with `gpui-kit-design-guides`: spacing, hierarchy, hover / pressed / disabled /
+- [x] Design pass with `gpui-kit-design-guides`: spacing, hierarchy, hover / pressed / disabled /
   focus states, empty states, 120–200 ms UI motion; dark and light; keyboard-only pass through menus,
   palette and recorders.
-- [ ] Every new key in all 24 catalogs in `en.toml` order: `cargo test -p openlogi-ui --test catalog_parity`.
-- [ ] Gallery check: `OPENLOGI_COMPONENT_GALLERY=1 cargo run -p openlogi-desktop`.
-- [ ] Docs: `docs/USAGE.md` (Workspaces, Shortcuts, Live Layout, Window sizes, page scrolling),
+- [x] Every new key in all 24 catalogs in `en.toml` order: `cargo test -p openlogi-ui --test catalog_parity`.
+- [x] Gallery check: `OPENLOGI_COMPONENT_GALLERY=1 cargo run -p openlogi-desktop`.
+- [x] Docs: `docs/USAGE.md` (Workspaces, Shortcuts, Live Layout, Window sizes, page scrolling),
   `docs/CONFIGURATION.md`, `docs/config.example.toml`.
-- [ ] Gate chosen by `.agents/rules/ci.md` for the affected graph; expected set:
+- [x] Gate chosen by `.agents/rules/ci.md` for the affected graph; expected set:
 
 ```sh
 cargo fmt --all -- --check

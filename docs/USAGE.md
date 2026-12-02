@@ -356,3 +356,37 @@ jsDelivr trails a new asset release by up to about an hour; without it, by up
 to 12 hours.
 Set `OPENLOGI_ASSETS` or pass `openlogi assets sync --base <URL>` to use one
 uniform asset origin instead of automatic mirror selection.
+
+## Workspaces & Window Management
+
+Workspace Studio (**Workspaces** tab) organizes multi-monitor window layouts,
+reusable launch Shortcuts, and live window arrangement:
+
+- **Per-monitor Canvas Tools**: configure Grid size (Preset 6×4 / 12×6 / 24×12 or
+  custom 1..=64 × 1..=64, shortcut `G`), Magnetic snap (`M`), Linked resize (`L`),
+  Overlap lock (`O`), Keep inside screen, and Zone snapping globally in Settings
+  → Workspaces or per display inside the Studio (`⌥`-drag bypasses all snapping).
+- **Context Menus & `⌘K` Command Palette**: right-click window tiles, monitor
+  headers, Desktop chips, empty canvas, or sidebar Workspace/Shortcut rows for
+  full action menus; press `⌘K` to search and run any command or window preset.
+- **Apps List & App Picker**: browse all running and installed applications with
+  real icons and search filtering, add folder/file Finder targets, or add
+  additional macOS Desktops per display (`+`).
+- **Launch Shortcuts**: create shortcuts from starter templates (*Three Finder
+  folders*, *VS Code on Display 2*, *Two apps side by side*, *URL & local docs*)
+  or capture open windows from Live Mode (**Save as shortcut…**). Bind global
+  keyboard hotkeys, assign to mouse buttons, or invoke via
+  `openlogi://workspaces/shortcut/<id>/run`.
+- **Live Layout & Window Sizes**: switch to **Live** mode in Workspace Studio to
+  drag/resize open windows directly, trigger smart per-monitor **Auto-layout** offers
+  (Columns, Rows, Grid, Main & stack, Center focus), undo up to 20 live changes,
+  or invoke the **Arrange HUD** and pointer **Window Menu**.
+- **Stage Manager**: capture and restore preserve strip groups, promote strip
+  windows reliably on restore, respect usable frames that keep the strip lane
+  clear, and draw strip lanes in Workspace Studio and the Overlay.
+- **App Switcher Sync & Pinned Setups**: place Workspaces, Shortcuts, Window
+  sizes, and Auto-layout tiles from Switcher Designer → Actions; right-click any
+  app tile in the Overlay to run or pin up to 6 preferred setups (`1`–`6` keys
+  when hovering a tile); control trackpad/wheel page switching with threshold
+  presets (**Light 60**, **Medium 120**, **Firm 200**, **Very firm 300**) and
+  Spaces-style slide or crossfade transitions.

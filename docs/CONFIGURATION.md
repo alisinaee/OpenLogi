@@ -636,3 +636,49 @@ hotkey = "Shift+Cmd+C"
 paste_on_select = false
 ignored_apps = ["com.example.Private"]
 ```
+
+## Workspaces & Window Sizes
+
+`[app_settings.workspaces]` configures Workspace Studio canvas tool defaults,
+global window gaps, reusable Window Size presets, per-app pinned setups shown in
+the App Switcher tile menu, and global workspace hotkey slots:
+
+```toml
+[app_settings.workspaces]
+switcher_page = true
+
+[app_settings.workspaces.gaps]
+inner_pt = 8
+outer_pt = 8
+
+[app_settings.workspaces.canvas_defaults]
+grid_enabled = true
+magnet_enabled = true
+magnet_threshold_pt = 8
+link_enabled = true
+overlap_lock = true
+keep_inside = true
+snap_to_zones = true
+show_guides = true
+
+[app_settings.workspaces.canvas_defaults.grid]
+columns = 12
+rows = 6
+gap = 8
+
+[app_settings.workspaces.hotkeys]
+arrange_hud = "Ctrl+Opt+A"
+undo_live_change = "Ctrl+Opt+Z"
+```
+
+App Switcher page scroll resistance and animation live under `[app_settings.app_switcher_layout.page_scroll]`:
+
+```toml
+[app_settings.app_switcher_layout.page_scroll]
+enabled = true
+threshold_px = 120          # 20..=400; Light 60, Medium 120, Firm 200, Very firm 300
+wheel_line_px = 40
+natural_direction = true
+one_page_per_gesture = true
+animation = "slide"         # "slide" | "fade" | "none"
+```
