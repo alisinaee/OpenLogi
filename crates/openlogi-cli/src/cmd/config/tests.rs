@@ -5,6 +5,7 @@ use std::future::pending;
 use std::path::PathBuf;
 
 use openlogi_core::config::Config;
+use openlogi_core::paths::CONFIG_FILE;
 use openlogi_ipc::testing::in_memory_agent;
 use openlogi_ipc::{AgentRequest, AgentResponse, ConfigReloadError};
 use tempfile::TempDir;
@@ -16,7 +17,7 @@ const DEVICE: &str = "unit:aabbccdd";
 
 fn fixture(extra: &str) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
+    let path = dir.path().join(CONFIG_FILE);
     fs::write(
         &path,
         format!(
@@ -313,7 +314,7 @@ fn a_concurrent_edit_is_a_conflict_not_an_overwrite() {
 #[test]
 fn a_missing_file_is_created_from_defaults() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("nested").join("config.toml");
+    let path = dir.path().join("nested").join(CONFIG_FILE);
     let shown = data(
         ConfigCommand::Show {
             json: true,
