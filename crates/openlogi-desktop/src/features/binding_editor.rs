@@ -131,7 +131,7 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         | Action::ApplyWindowSizePreset(_)
         | Action::AutoLayoutActiveDisplay(_)
         | Action::ShowArrangeHud
-        | Action::ShowWindowMenu => "action-icons/grid.svg",
+        | Action::ShowWindowMenu => "action-icons/layout-grid.svg",
     }
 }
 
