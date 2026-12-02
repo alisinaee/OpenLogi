@@ -100,10 +100,32 @@ impl WindowFit {
         Self::on_display(display, preferred, min_size)
     }
 
+    /// Fit a fixed-size panel authored for `size` onto the primary display,
+    /// centred across its work area and `gap` above the work area's bottom
+    /// edge, where it sits clear of a window the user works in above it.
+    pub fn above_primary_bottom(size: Size<Pixels>, gap: Pixels, cx: &App) -> Self {
+        Self::placed(cx.primary_display(), size, size, |work_area| {
+            Self::above_bottom(work_area, size, gap)
+        })
+    }
+
     fn on_display(
         display: Option<Rc<dyn PlatformDisplay>>,
         preferred: Size<Pixels>,
         min_size: Size<Pixels>,
+    ) -> Self {
+        Self::placed(display, preferred, min_size, |work_area| {
+            Self::within(work_area, preferred, min_size)
+        })
+    }
+
+    /// Place a window on `display` with `place`, given that display's work
+    /// area. With no display reported, the window keeps its authored geometry.
+    fn placed(
+        display: Option<Rc<dyn PlatformDisplay>>,
+        preferred: Size<Pixels>,
+        min_size: Size<Pixels>,
+        place: impl FnOnce(Bounds<Pixels>) -> Self,
     ) -> Self {
         match display {
             Some(display) => {
@@ -116,7 +138,7 @@ impl WindowFit {
                 );
                 Self {
                     display: Some(display.id()),
-                    ..Self::within(work_area, preferred, min_size)
+                    ..place(work_area)
                 }
             }
             None => Self {
@@ -124,6 +146,19 @@ impl WindowFit {
                 min_size,
                 display: None,
             },
+        }
+    }
+
+    /// Fit a frameless panel of `size` into `work_area`, centred across it and
+    /// `gap` above its bottom edge, never above its top.
+    fn above_bottom(work_area: Bounds<Pixels>, size: Size<Pixels>, gap: Pixels) -> Self {
+        let size = size.min(&work_area.size);
+        let x = work_area.center().x - size.width / 2.;
+        let y = (work_area.bottom() - size.height - gap).max(work_area.top());
+        Self {
+            bounds: Bounds::new(Point::new(x, y), size),
+            min_size: size,
+            display: None,
         }
     }
 

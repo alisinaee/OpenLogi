@@ -158,3 +158,24 @@ fn a_work_area_smaller_than_the_frame_yields_an_empty_size_not_a_negative_one() 
     assert_eq!(fit.bounds.size, Size::default());
     assert_eq!(fit.min_size, Size::default());
 }
+
+#[test]
+fn a_bottom_panel_sits_centred_above_the_work_areas_bottom_edge() {
+    let area = work_area(1920., 25., 1440., 875.);
+    let panel = size(px(480.), px(178.));
+    let fit = WindowFit::above_bottom(area, panel, px(28.));
+
+    assert_eq!(fit.bounds.size, panel);
+    assert_eq!(fit.bounds.center().x, area.center().x);
+    assert_eq!(fit.bounds.bottom(), area.bottom() - px(28.));
+}
+
+#[test]
+fn a_bottom_panel_never_rises_above_a_short_work_area() {
+    let area = work_area(0., 25., 400., 150.);
+    let fit = WindowFit::above_bottom(area, size(px(480.), px(178.)), px(28.));
+
+    assert_eq!(fit.bounds.top(), area.top());
+    assert!(fit.bounds.right() <= area.right());
+    assert!(fit.bounds.bottom() <= area.bottom());
+}
