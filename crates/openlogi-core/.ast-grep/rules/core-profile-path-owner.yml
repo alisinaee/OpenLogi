@@ -18,4 +18,11 @@ rule:
   any:
     - pattern: '"agent.sock"'
     - pattern: '"config.toml"'
-    - pattern: '"openlogi-dev"'
+    # The dev profile's directory name is also the name of a self-signed
+    # code-signing certificate, which xtask lists by name: not a path.
+    - all:
+        - pattern: '"openlogi-dev"'
+        - not:
+            inside:
+              pattern: 'const LOCAL_SIGNING_IDENTITIES: $T = $V;'
+              stopBy: end
