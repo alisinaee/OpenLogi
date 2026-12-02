@@ -41,10 +41,6 @@ pub enum PageAnimation {
 }
 
 /// User configuration for App Switcher scroll-to-page switching.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "three independent user toggles in switcher settings"
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PageScrollSettings {
@@ -214,8 +210,11 @@ impl PageScrollState {
                 }
             }
             ScrollPhase::Ended => {
+                // Keep the commit latch: macOS delivers the flick's momentum
+                // *after* the fingers lift (GPUI reports it as `Moved`), and it
+                // must not turn a second page. `Began` or a quiet gap of
+                // `MOMENTUM_ABSORB_MS` releases it.
                 self.accum_px = 0.0;
-                self.committed_this_gesture = false;
                 self.is_dragging = false;
                 self.last_event_ms = Some(input.now_ms);
                 return PageScrollStep::default();
@@ -392,10 +391,35 @@ mod tests {
         let s4 = state.feed(px_input(0.0, -300.0, ScrollPhase::Momentum, 50), 1, 3);
         assert_eq!(s4.commit_delta, None);
 
-        // Ending the gesture (or waiting >= 220ms quiet) allows the next gesture.
+        // Lifting the fingers does not release the latch: the flick's momentum
+        // arrives afterwards as plain `Moved` events and must stay absorbed.
         let _ = state.feed(px_input(0.0, 0.0, ScrollPhase::Ended, 60), 1, 3);
         let s5 = state.feed(px_input(0.0, -130.0, ScrollPhase::Moved, 80), 1, 3);
-        assert_eq!(s5.commit_delta, Some(1));
+        assert_eq!(
+            s5.commit_delta, None,
+            "post-release momentum turned a second page"
+        );
+        let s6 = state.feed(px_input(0.0, -130.0, ScrollPhase::Moved, 150), 1, 3);
+        assert_eq!(s6.commit_delta, None);
+
+        // A new gesture (`Began`) turns the next page at once.
+        let _ = state.feed(px_input(0.0, 0.0, ScrollPhase::Began, 170), 1, 3);
+        let s7 = state.feed(px_input(0.0, -130.0, ScrollPhase::Moved, 180), 1, 3);
+        assert_eq!(s7.commit_delta, Some(1));
+    }
+
+    #[test]
+    fn momentum_after_release_expires_after_a_quiet_gap() {
+        let mut state = PageScrollState::default();
+        let s1 = state.feed(px_input(0.0, -130.0, ScrollPhase::Moved, 10), 0, 3);
+        assert_eq!(s1.commit_delta, Some(1));
+        let _ = state.feed(px_input(0.0, 0.0, ScrollPhase::Ended, 20), 1, 3);
+        let s2 = state.feed(
+            px_input(0.0, -130.0, ScrollPhase::Moved, 20 + MOMENTUM_ABSORB_MS),
+            1,
+            3,
+        );
+        assert_eq!(s2.commit_delta, Some(1));
     }
 
     #[test]
