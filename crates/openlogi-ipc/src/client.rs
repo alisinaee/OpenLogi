@@ -35,7 +35,7 @@ use tarpc::context::{self, Context};
 use crate::{
     AgentClient, BacklightObservation, ClientKind, ClipboardObservation, Generation,
     LockKeyObservation, NoticeObservation, OBSERVE_HOLD, Observation, PROTOCOL_VERSION,
-    RingObservation, SnapOverlayObservation, transport,
+    RingObservation, SnapOverlayObservation, WorkspaceObservation, transport,
 };
 
 /// Why a client could not be established.
@@ -240,6 +240,12 @@ impl Stamped for ClipboardObservation {
     }
 }
 
+impl Stamped for WorkspaceObservation {
+    fn generation(&self) -> Generation {
+        self.generation
+    }
+}
+
 impl Stamped for LockKeyObservation {
     fn generation(&self) -> Generation {
         self.generation
@@ -392,6 +398,17 @@ impl Observer<SnapOverlayObservation> {
         Self::new(client, |client, since| {
             let client = client.clone();
             Box::pin(async move { client.observe_snap_overlay(observe_context(), since).await })
+        })
+    }
+}
+
+impl Observer<WorkspaceObservation> {
+    /// Observe the native Workspaces subsystem over `client`.
+    #[must_use]
+    pub fn workspaces(client: AgentClient) -> Self {
+        Self::new(client, |client, since| {
+            let client = client.clone();
+            Box::pin(async move { client.observe_workspaces(observe_context(), since).await })
         })
     }
 }

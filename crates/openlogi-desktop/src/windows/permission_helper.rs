@@ -10,10 +10,10 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Empty, ExternalDragPayload, FileDragPaths,
+    App, AppContext as _, Context, Empty, ExternalDragPayload, FileDragPaths,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowBounds, WindowKind,
-    WindowOptions, div, img, point, prelude::FluentBuilder as _, px, size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowKind, WindowOptions,
+    div, img, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::{
     Root, Sizable as _,
@@ -24,7 +24,7 @@ use openlogi_ipc::AgentStatus;
 use openlogi_permissions::{self as permissions, Permission};
 use tracing::warn;
 
-use super::WindowRegistry;
+use super::{WindowFit, WindowRegistry};
 use crate::state::AppState;
 use crate::ui::theme::{self, Typography as _};
 
@@ -82,19 +82,8 @@ pub(crate) fn guide(permission: Permission, cx: &mut App) {
     {
         let _ = open.update(cx, |_, window, _| window.remove_window());
     }
-    let Some(display) = cx.primary_display() else {
-        return;
-    };
-    let area = display.visible_bounds();
-    let bounds = Bounds {
-        origin: point(
-            area.center().x - px(WIDTH / 2.0),
-            area.bottom() - px(HEIGHT + BOTTOM_GAP),
-        ),
-        size: size(px(WIDTH), px(HEIGHT)),
-    };
+    let fit = WindowFit::above_primary_bottom(size(px(WIDTH), px(HEIGHT)), px(BOTTOM_GAP), cx);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         // A non-activating panel: System Settings stays in front and keeps the focus.
         kind: WindowKind::PopUp,
@@ -102,7 +91,7 @@ pub(crate) fn guide(permission: Permission, cx: &mut App) {
         is_resizable: false,
         is_minimizable: false,
         window_background: gpui::WindowBackgroundAppearance::Transparent,
-        ..WindowOptions::default()
+        ..WindowOptions::from(fit)
     };
     let opened = cx.open_window(options, |window, cx| {
         theme::apply_from_settings(Some(window), cx);

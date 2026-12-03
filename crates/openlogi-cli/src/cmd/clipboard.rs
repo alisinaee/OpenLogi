@@ -4,7 +4,6 @@
 //! Keychain key live there, so there is no direct-store fallback. Previews and
 //! custom titles are printed only with `--show-contents`.
 
-use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -17,10 +16,9 @@ use openlogi_ipc::AgentClient;
 use openlogi_ipc::client::ConnectError;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tarpc::client::RpcError;
 use tarpc::context;
 
-use crate::agent::{self, CallFailure};
+use crate::agent;
 
 #[cfg(test)]
 mod tests;
@@ -148,25 +146,16 @@ async fn execute(
     }
 }
 
-/// Make one agent call, turning a missing answer into a readable error.
-async fn rpc<T>(request: impl Future<Output = Result<T, RpcError>>, doing: &str) -> Result<T> {
-    agent::call(request).await.map_err(|failure| match failure {
-        CallFailure::TimedOut => anyhow!("the running Agent timed out while {doing}"),
-        CallFailure::Disconnected => anyhow!("the running Agent disconnected while {doing}"),
-    })
-}
-
 async fn list(
     client: &AgentClient,
     query: String,
     options: ListOptions,
     out: &mut impl Write,
 ) -> Result<()> {
-    let page = rpc(
-        client.clipboard_search(context::current(), query, None, 0, options.limit),
-        "searching the clipboard history",
-    )
-    .await?;
+    let page =
+        agent::call(client.clipboard_search(context::current(), query, None, 0, options.limit))
+            .await
+            .map_err(|failure| failure.while_doing("searching the clipboard history"))?;
     if let Some(error) = &page.regex_error {
         bail!("invalid search pattern: {error}");
     }
@@ -179,12 +168,10 @@ async fn list(
 }
 
 async fn copy(client: &AgentClient, args: ItemArgs, out: &mut impl Write) -> Result<()> {
-    rpc(
-        client.clipboard_choose(context::current(), args.id, None),
-        "copying the item",
-    )
-    .await?
-    .map_err(anyhow::Error::from)?;
+    agent::call(client.clipboard_choose(context::current(), args.id, None))
+        .await
+        .map_err(|failure| failure.while_doing("copying the item"))?
+        .map_err(anyhow::Error::from)?;
     if args.output.json {
         write_json(out, &json!({ "id": args.id, "copied": true }))?;
     } else {
@@ -199,12 +186,10 @@ async fn set_pin(
     pinned: bool,
     out: &mut impl Write,
 ) -> Result<()> {
-    let key = rpc(
-        client.clipboard_pin(context::current(), args.id, Some(pinned)),
-        "changing the pin",
-    )
-    .await?
-    .ok_or_else(|| anyhow!("clipboard item {} was not found", args.id))?;
+    let key = agent::call(client.clipboard_pin(context::current(), args.id, Some(pinned)))
+        .await
+        .map_err(|failure| failure.while_doing("changing the pin"))?
+        .ok_or_else(|| anyhow!("clipboard item {} was not found", args.id))?;
     let key = key.map(|c| c.to_string());
     if args.output.json {
         write_json(
@@ -225,11 +210,9 @@ async fn set_pin(
 }
 
 async fn delete(client: &AgentClient, args: ItemArgs, out: &mut impl Write) -> Result<()> {
-    let existed = rpc(
-        client.clipboard_delete(context::current(), args.id),
-        "deleting the item",
-    )
-    .await?;
+    let existed = agent::call(client.clipboard_delete(context::current(), args.id))
+        .await
+        .map_err(|failure| failure.while_doing("deleting the item"))?;
     if !existed {
         bail!("clipboard item {} was not found", args.id);
     }
@@ -247,11 +230,9 @@ async fn clear(client: &AgentClient, args: ClearArgs, out: &mut impl Write) -> R
     } else {
         (ClearScope::UnpinnedOnly, "unpinned_only")
     };
-    let removed = rpc(
-        client.clipboard_clear(context::current(), scope),
-        "clearing the history",
-    )
-    .await?;
+    let removed = agent::call(client.clipboard_clear(context::current(), scope))
+        .await
+        .map_err(|failure| failure.while_doing("clearing the history"))?;
     if args.output.json {
         write_json(out, &json!({ "removed": removed, "scope": label }))?;
     } else {
@@ -266,11 +247,9 @@ async fn set_paused(
     paused: bool,
     out: &mut impl Write,
 ) -> Result<()> {
-    rpc(
-        client.clipboard_set_paused(context::current(), paused),
-        "changing the recording state",
-    )
-    .await?;
+    agent::call(client.clipboard_set_paused(context::current(), paused))
+        .await
+        .map_err(|failure| failure.while_doing("changing the recording state"))?;
     if args.json {
         write_json(out, &json!({ "paused": paused }))?;
     } else {
@@ -284,11 +263,9 @@ async fn set_paused(
 }
 
 async fn status(client: &AgentClient, args: OutputArgs, out: &mut impl Write) -> Result<()> {
-    let status = rpc(
-        client.clipboard_status(context::current()),
-        "reading the clipboard status",
-    )
-    .await?;
+    let status = agent::call(client.clipboard_status(context::current()))
+        .await
+        .map_err(|failure| failure.while_doing("reading the clipboard status"))?;
     if args.json {
         write_json(out, &status)?;
     } else {
@@ -301,14 +278,12 @@ async fn import_maccy(client: &AgentClient, args: ImportArgs, out: &mut impl Wri
     // macOS keeps Maccy's container from the agent until it has Full Disk
     // Access, while this terminal may read it: stage a copy the agent can open.
     let staged = stage_maccy_store(args.from.as_deref())?;
-    let result = rpc(
-        client.clipboard_import_maccy(
-            context::current(),
-            staged.as_ref().map(|dir| dir.path().to_path_buf()),
-        ),
-        "importing the Maccy history",
-    )
-    .await;
+    let result = agent::call(client.clipboard_import_maccy(
+        context::current(),
+        staged.as_ref().map(|dir| dir.path().to_path_buf()),
+    ))
+    .await
+    .map_err(|failure| failure.while_doing("importing the Maccy history"));
     drop(staged);
     let imported = result?.map_err(anyhow::Error::from)?;
     if args.output.json {

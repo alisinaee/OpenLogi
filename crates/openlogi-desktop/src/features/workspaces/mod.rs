@@ -43,6 +43,8 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::binding::KeyCombo;
+use openlogi_ipc::WorkspaceObservation;
+use openlogi_ipc::client::Observer;
 use openlogi_workspaces_core::display_map::monitor_set_key;
 use openlogi_workspaces_core::layout::{LayoutPreset, ZoneLayout};
 use openlogi_workspaces_core::model::{
@@ -676,37 +678,49 @@ impl WorkspacesView {
     /// updated from the CLI, overlay, or Studio show up automatically.
     fn spawn_live_observer(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let mut generation = 0_u64;
+            // One observer per connection: it carries what that connection has
+            // seen, and goes with it when the agent does.
+            let mut observer: Option<Observer<WorkspaceObservation>> = None;
             loop {
-                let next_gen = cx
+                let (kept, fresh) = cx
                     .background_spawn(async move {
-                        let rt = openlogi_core::worker::runtime().ok()?;
-                        rt.block_on(async {
-                            let client =
-                                openlogi_ipc::client::connect_as(openlogi_ipc::ClientKind::Gui)
-                                    .await
-                                    .ok()?;
-                            let mut ctx = tarpc::context::current();
-                            ctx.deadline = std::time::Instant::now()
-                                + openlogi_ipc::OBSERVE_HOLD
-                                + std::time::Duration::from_secs(5);
-                            let obs = client.observe_workspaces(ctx, generation).await.ok()?;
-                            Some(obs.generation)
+                        let Ok(rt) = openlogi_core::worker::runtime() else {
+                            return (None, None);
+                        };
+                        rt.block_on(async move {
+                            let mut observer = match observer {
+                                Some(observer) => observer,
+                                None => match openlogi_ipc::client::connect_as(
+                                    openlogi_ipc::ClientKind::Gui,
+                                )
+                                .await
+                                {
+                                    Ok(client) => Observer::workspaces(client),
+                                    Err(_) => return (None, None),
+                                },
+                            };
+                            match observer.next().await {
+                                Ok(fresh) => {
+                                    let fresh = fresh.is_some();
+                                    (Some(observer), Some(fresh))
+                                }
+                                Err(_) => (None, None),
+                            }
                         })
                     })
                     .await;
-                match next_gen {
-                    Some(g) => {
-                        let changed = g != generation;
-                        generation = g;
-                        if changed
-                            && this
-                                .update(cx, |view, cx| view.refresh_from_agent(cx))
-                                .is_err()
+                observer = kept;
+                match fresh {
+                    Some(true) => {
+                        if this
+                            .update(cx, |view, cx| view.refresh_from_agent(cx))
+                            .is_err()
                         {
                             break;
                         }
                     }
+                    // The hold elapsed with nothing new: ask again at once.
+                    Some(false) => {}
                     None => {
                         cx.background_executor()
                             .timer(std::time::Duration::from_secs(2))

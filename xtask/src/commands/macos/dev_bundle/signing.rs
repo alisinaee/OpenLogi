@@ -146,14 +146,15 @@ fn development_identities() -> Result<Vec<String>> {
 /// `-v`: they are not trusted by the chain, but `codesign` signs with them all
 /// the same, and their leaf certificate gives a stable designated requirement.
 fn local_identities() -> Result<Vec<String>> {
-    const LOCAL: [&str; 2] = ["openlogi-dev", "OpenLogi Local Signing"];
+    const LOCAL_SIGNING_IDENTITIES: [&str; 2] = ["openlogi-dev", "OpenLogi Local Signing"];
     let sh = Shell::new()?;
     let Ok(output) = cmd!(sh, "security find-identity -p codesigning").read() else {
         return Ok(Vec::new());
     };
-    // Ordered by `LOCAL`, not by `security`'s listing order, so the choice is stable.
+    // Ordered by `LOCAL_SIGNING_IDENTITIES`, not by `security`'s listing order,
+    // so the choice is stable.
     let found: Vec<String> = output.lines().filter_map(quoted_identity).collect();
-    Ok(LOCAL
+    Ok(LOCAL_SIGNING_IDENTITIES
         .iter()
         .filter(|name| found.iter().any(|identity| identity == *name))
         .map(|name| (*name).to_owned())

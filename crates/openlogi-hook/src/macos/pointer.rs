@@ -1,7 +1,6 @@
 //! Off-tap WindowServer hit testing and read-only AX focused-window validation.
 
 use std::ptr::NonNull;
-use std::sync::LazyLock;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use objc2_core_graphics::{
     CGWindowLevelForKey, CGWindowLevelKey, CGWindowListCopyWindowInfo, CGWindowListOption,
     kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
+use openlogi_inject::macos_platform::ax_window_id;
 
 use super::foreground::foreground_app_from_running_application;
 use crate::{ForegroundApp, PointerContext, PointerTarget};
@@ -122,20 +122,6 @@ pub(crate) fn pointer_context() -> Option<PointerContext> {
     Some(PointerContext { app, target })
 }
 
-// No public API joins AXUIElement and CGWindowID. This long-lived private SPI
-// is also used by Hammerspoon/yabai, but absence must never prevent app launch.
-type WindowIdFn = unsafe extern "C" fn(*const AXUIElement, *mut u32) -> AXError;
-static WINDOW_ID: LazyLock<Option<WindowIdFn>> = LazyLock::new(|| {
-    // SAFETY: lookup in already loaded frameworks using a NUL-terminated name;
-    // RTLD_DEFAULT does not acquire a handle or require a matching dlclose.
-    let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) };
-    if symbol.is_null() {
-        return None;
-    }
-    // SAFETY: this SPI has the AXError(AXUIElementRef, CGWindowID*) C ABI.
-    Some(unsafe { std::mem::transmute::<*mut libc::c_void, WindowIdFn>(symbol) })
-});
-
 pub(crate) fn pointer_target_is_focused(target: PointerTarget) -> bool {
     let PointerTarget::Window {
         process_id,
@@ -148,7 +134,6 @@ pub(crate) fn pointer_target_is_focused(target: PointerTarget) -> bool {
 }
 
 fn focused_window_id(pid: i32) -> Option<u64> {
-    let get_window_id = (*WINDOW_ID)?;
     objc2::rc::autoreleasepool(|_| {
         let workspace = NSWorkspace::sharedWorkspace();
         if workspace.frontmostApplication()?.processIdentifier() != pid {
@@ -176,12 +161,9 @@ fn focused_window_id(pid: i32) -> Option<u64> {
         if unsafe { window.set_messaging_timeout(0.1) } != AXError::Success {
             return None;
         }
-        let mut id = 0;
-        // SAFETY: window is a retained AX window and id is a writable u32.
-        if unsafe { get_window_id(&raw const *window, &raw mut id) } != AXError::Success || id == 0
-        {
-            return None;
-        }
+        // No public API joins AXUIElement and CGWindowID; absence of the
+        // private SPI just reads as no focused window.
+        let id = ax_window_id(&window)?;
         // AX calls can block: reject a process switch during the lookup.
         if workspace.frontmostApplication()?.processIdentifier() != pid {
             return None;
