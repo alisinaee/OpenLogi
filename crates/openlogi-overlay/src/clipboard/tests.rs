@@ -27,6 +27,7 @@ fn item(id: ClipId) -> ClipSummary {
         thumbnail_path: None,
         preview_matches: Vec::new(),
         title_matches: Vec::new(),
+        last_used_ms: None,
     }
 }
 

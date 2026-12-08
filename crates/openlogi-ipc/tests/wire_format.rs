@@ -1706,6 +1706,7 @@ fn clip_summary(filled: bool) -> openlogi_core::clipboard::ClipSummary {
         } else {
             Vec::new()
         },
+        last_used_ms: filled.then_some(1_700_000_200_000),
     }
 }
 
@@ -1733,6 +1734,7 @@ fn clip_meta(filled: bool) -> openlogi_core::clipboard::ClipMeta {
         }),
         ocr_text: filled.then(|| "recognized".into()),
         file_count: if filled { 3 } else { 0 },
+        last_used_ms: filled.then_some(5),
     }
 }
 

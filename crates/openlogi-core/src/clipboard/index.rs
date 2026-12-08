@@ -329,6 +329,7 @@ impl ClipIndex {
                 image_size: clip.image_size,
                 ocr_text: clip.ocr_text,
                 file_count: clip.file_count,
+                last_used_ms: None,
             },
             content_hash: clip.content_hash,
         };
@@ -421,6 +422,7 @@ impl ClipIndex {
                 image_size: clip.image_size,
                 ocr_text: clip.ocr_text,
                 file_count: clip.file_count,
+                last_used_ms: None,
             },
             content_hash: clip.content_hash,
         };
@@ -445,7 +447,8 @@ impl ClipIndex {
             .or_else(|| self.next_available_pin_letter())
     }
 
-    /// Record that `id` was chosen/reused from history at `now_ms`.
+    /// Record that `id` was chosen/reused from history at `now_ms`, which
+    /// sets its `last_used_ms`.
     ///
     /// When `settings.move_to_top_on_reuse` is enabled, moves `id` to the front
     /// of recency and updates `last_copied_ms`. Returns `true` if `id` exists.
@@ -453,6 +456,8 @@ impl ClipIndex {
         let Some(pos) = self.entries.iter().position(|e| e.meta.id == id) else {
             return false;
         };
+        let used = &mut self.entries[pos].meta.last_used_ms;
+        *used = Some(used.map_or(now_ms, |then| then.max(now_ms)));
         if settings.move_to_top_on_reuse {
             let mut entry = self.entries.remove(pos);
             entry.meta.last_copied_ms = now_ms.max(entry.meta.last_copied_ms);

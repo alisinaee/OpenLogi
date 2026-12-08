@@ -497,11 +497,27 @@ impl CanvasView {
 
     /// Finish the view of [`SwitcherLayout::clipboard_page`] for a card of
     /// `size`: the History section lists what the Pinned section above it
-    /// does not, every section keeps its place at the top instead of
+    /// does not, the Recently used section the unpinned items used last,
+    /// newest first, every section keeps its place at the top instead of
     /// floating in the middle, and History runs down to the card's bottom
     /// edge, showing as many items as fit.
     pub fn finish_clipboard_page(&mut self, size: CardSize) {
-        use super::{CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW};
+        use super::{
+            CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CLIPBOARD_PAGE_RECENT_ROW,
+            MAX_CLIPBOARD_RECENT_ITEMS,
+        };
+        if let Some(clip) = self
+            .rows
+            .iter_mut()
+            .find(|row| row.id == CLIPBOARD_PAGE_RECENT_ROW)
+            .and_then(|row| row.clipboard.as_mut())
+        {
+            clip.items
+                .retain(|item| item.pin_key.is_none() && item.last_used_ms.is_some());
+            clip.items
+                .sort_by_key(|item| std::cmp::Reverse(item.last_used_ms));
+            clip.items.truncate(MAX_CLIPBOARD_RECENT_ITEMS);
+        }
         let has_pins_row = self
             .rows
             .iter()

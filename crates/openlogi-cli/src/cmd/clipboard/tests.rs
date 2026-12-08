@@ -34,6 +34,7 @@ fn summary(id: ClipId, pin_key: Option<char>, title: Option<&str>) -> ClipSummar
         thumbnail_path: None,
         preview_matches: Vec::new(),
         title_matches: Vec::new(),
+        last_used_ms: None,
     }
 }
 

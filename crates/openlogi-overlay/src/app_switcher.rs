@@ -21,9 +21,10 @@ use gpui::{
     svg, white,
 };
 use openlogi_core::switcher_layout::{
-    CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CanvasView, ClipboardSectionMode,
-    FullScale, MAX_EDGE_BOUNCE_PX, Material, PageAnimation, PageScrollState, Presentation, RowKind,
-    ScrollInput, ScrollPhase, ScrollUnit, ViewEntry, ViewRow, Widget, fit, fit_fill, logical_px,
+    CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CLIPBOARD_PAGE_RECENT_ROW, CanvasView,
+    ClipboardSectionMode, FullScale, MAX_EDGE_BOUNCE_PX, Material, PageAnimation, PageScrollState,
+    Presentation, RowKind, ScrollInput, ScrollPhase, ScrollUnit, ViewEntry, ViewRow, Widget, fit,
+    fit_fill, logical_px,
 };
 use openlogi_ipc::{Notice, NoticeKind, SwitcherClipboardAction, SwitcherWorkspaceAction};
 use openlogi_ui::action_icons::RING_CANCEL_ICON;
@@ -66,8 +67,8 @@ const PULL_SMOOTH_TAU_S: f32 = 0.032;
 const BOUNCE_DECAY_TAU_S: f32 = 0.065;
 /// Safety timeout for an optimistic pending page turn awaiting agent reply.
 const PENDING_TURN_TIMEOUT: Duration = Duration::from_millis(250);
-/// Vertical breathing room (top + bottom combined) when Clipboard expands to screen height.
-const FULL_HEIGHT_MARGIN_PX: f32 = 16.0;
+/// The share of the usable screen height the expanded Clipboard page may take.
+const CLIPBOARD_FULL_HEIGHT_SHARE: f32 = 0.8;
 
 /// Critically damped spring curve (`zeta = 1.0`, `omega = 14.5 rad/s`),
 /// normalized so it starts at `0.0` and settles at `1.0` at `duration_s`.
@@ -1368,6 +1369,7 @@ fn row_title(row: &ViewRow) -> SharedString {
             _ if row.name.is_empty() => "app_switcher.clipboard",
             CLIPBOARD_PAGE_PINNED_ROW => "app_switcher.pinned",
             CLIPBOARD_PAGE_HISTORY_ROW => "app_switcher.clipboard_history",
+            CLIPBOARD_PAGE_RECENT_ROW => "app_switcher.clipboard_recent",
             _ => "app_switcher.clipboard",
         },
         RowKind::Workspaces => "nav.workspaces",
@@ -1564,12 +1566,12 @@ fn prepare_view(cx: &App, view: CanvasView) -> (CanvasView, f32, Size<Pixels>) {
 fn prepare_view_in(mut view: CanvasView, usable: Size<Pixels>) -> (CanvasView, f32, Size<Pixels>) {
     let (scale, mut wanted) = frame_in(&view, usable);
     if view.clipboard_page.is_some() && view.clipboard_full_height {
+        let tallest = f32::from(usable.height) * CLIPBOARD_FULL_HEIGHT_SHARE;
         if view.presentation == Presentation::Card {
-            wanted.height = wanted.height.max(usable.height);
+            wanted.height = wanted.height.max(px(tallest));
         }
         if view.clipboard_page == Some(view.page) {
-            let target_px =
-                (f32::from(usable.height) - FULL_HEIGHT_MARGIN_PX).max(logical_px(view.h) * scale);
+            let target_px = tallest.max(logical_px(view.h) * scale);
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -2688,7 +2690,7 @@ mod tests {
         use openlogi_core::clipboard::{ClipKind, ClipSummary, TextDirection};
         use openlogi_core::switcher_layout::CardSize;
         let first = SwitcherLayout::default_layout();
-        let clip_layout = SwitcherLayout::clipboard_page(&first, 0);
+        let clip_layout = SwitcherLayout::clipboard_page(&first, 0, 0);
         let mut sources = SwitcherSources::default();
         sources.clipboard.enabled = true;
         sources.clipboard.items = (1..=items_count)
@@ -2711,6 +2713,7 @@ mod tests {
                 thumbnail_path: None,
                 preview_matches: Vec::new(),
                 title_matches: Vec::new(),
+                last_used_ms: None,
             })
             .collect();
         let names = vec![String::new(), String::new()];
@@ -2797,7 +2800,7 @@ mod tests {
     }
 
     #[test]
-    fn prepare_view_in_stretches_clipboard_page_and_keeps_card_frame_consistent() {
+    fn prepare_view_in_stretches_clipboard_page_to_80_percent_and_keeps_card_frame_consistent() {
         let usable = Size::new(px(1440.0), px(900.0));
         let mut clip_view = clipboard_page_view(5);
         clip_view.presentation = Presentation::Card;
@@ -2812,9 +2815,11 @@ mod tests {
 
         assert!((main_scale - clip_scale).abs() < f32::EPSILON);
         assert_eq!(main_frame, clip_frame);
-        assert_eq!(main_frame.height, usable.height);
+        // Expanded, the page takes 80% of the screen's height, not all of it.
+        assert_eq!(main_frame.height, px(720.0));
         assert_eq!(prepared_main.h, orig_h);
         assert!(prepared_clip.h > orig_h);
+        assert!(logical_px(prepared_clip.h) * clip_scale <= 720.0);
         let history = prepared_clip
             .rows
             .iter()

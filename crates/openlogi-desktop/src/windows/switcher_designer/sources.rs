@@ -173,6 +173,7 @@ fn fill_sample_clipboard(sources: &mut SwitcherSources) {
                     thumbnail_path: None,
                     preview_matches: Vec::new(),
                     title_matches: Vec::new(),
+                    last_used_ms: None,
                 }
             };
         sources.clipboard.items = vec![

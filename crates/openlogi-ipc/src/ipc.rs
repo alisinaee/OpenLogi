@@ -281,6 +281,7 @@ pub use succession::Identity;
 ///      `CanvasView::{size_presets, app_pinned_setups, clipboard_full_height}`,
 ///      `ClipboardSettings::switcher_page_full_height`, and
 ///      `SwitcherClipboardAction::ToggleFullHeight` appended last.
+///      `ClipSummary::last_used_ms` and `ClipMeta::last_used_ms` appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the

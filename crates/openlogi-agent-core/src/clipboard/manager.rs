@@ -7,8 +7,9 @@
 //! - Never logs clipboard contents, previews, titles, URLs, or file names at
 //!   any log level.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -263,10 +264,10 @@ impl ClipboardManager {
         let mut thumb_paths = HashMap::new();
         if let (Some(thumbs), Some(store)) = (&thumbnails, &persistent) {
             for entry in index.entries() {
-                if entry.meta.kind == ClipKind::Image
+                if matches!(entry.meta.kind, ClipKind::Image | ClipKind::Files)
                     && let Ok(Some(payload)) = store.read_payload(entry.meta.id)
-                    && let Some((_, img_bytes)) = payload.primary_image()
-                    && let Some(path) = thumbs.write_thumbnail(entry.meta.id, img_bytes)
+                    && let Some(img_bytes) = thumbnail_source(entry.meta.kind, &payload)
+                    && let Some(path) = thumbs.write_thumbnail(entry.meta.id, &img_bytes)
                 {
                     thumb_paths.insert(entry.meta.id, path);
                 }
@@ -955,6 +956,24 @@ impl ClipboardManager {
         })
     }
 
+    /// How many unpinned items OpenLogi pasted or copied, at most
+    /// [`MAX_CLIPBOARD_RECENT_ITEMS`]: the size of the clipboard page's
+    /// Recently used section.
+    ///
+    /// [`MAX_CLIPBOARD_RECENT_ITEMS`]: openlogi_core::switcher_layout::MAX_CLIPBOARD_RECENT_ITEMS
+    #[must_use]
+    pub fn recently_used_count(&self) -> usize {
+        self.lock().session.as_ref().map_or(0, |session| {
+            session
+                .index
+                .entries()
+                .iter()
+                .filter(|entry| !entry.meta.is_pinned() && entry.meta.last_used_ms.is_some())
+                .take(openlogi_core::switcher_layout::MAX_CLIPBOARD_RECENT_ITEMS)
+                .count()
+        })
+    }
+
     /// The history as the switcher's Clipboard sections show it.
     #[must_use]
     pub fn switcher_row_data(&self) -> openlogi_core::switcher_layout::ClipboardRowData {
@@ -1218,6 +1237,33 @@ impl IndexUnpinHelper for ClipIndex {
     }
 }
 
+/// File types a file copy is previewed from; the decoder handles only these.
+const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
+/// The largest picture file read to draw a thumbnail.
+const MAX_PICTURE_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The picture a thumbnail of an item of `kind` is drawn from: an image
+/// copy's bitmap, or a file copy's first file when that file is a picture.
+fn thumbnail_source(kind: ClipKind, payload: &CapturedClipboard) -> Option<Cow<'_, [u8]>> {
+    match kind {
+        ClipKind::Image => payload
+            .primary_image()
+            .map(|(_, bytes)| Cow::Borrowed(bytes)),
+        ClipKind::Files => {
+            let first = payload.file_paths().into_iter().next()?;
+            let path = Path::new(&first);
+            let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+            if !PICTURE_EXTENSIONS.contains(&ext.as_str())
+                || std::fs::metadata(path).ok()?.len() > MAX_PICTURE_FILE_BYTES
+            {
+                return None;
+            }
+            std::fs::read(path).ok().map(Cow::Owned)
+        }
+        ClipKind::Text | ClipKind::RichText | ClipKind::Link | ClipKind::Color => None,
+    }
+}
+
 fn persist_and_cache_item(
     session: &mut ActiveSession,
     id: ClipId,
@@ -1248,6 +1294,14 @@ fn persist_and_cache_item(
                 image_bytes: img_bytes.to_vec(),
             });
         }
+    }
+
+    if entry.meta.kind == ClipKind::Files
+        && let Some(thumbs) = &session.thumbnails
+        && let Some(img_bytes) = thumbnail_source(ClipKind::Files, payload)
+        && let Some(path) = thumbs.write_thumbnail(id, &img_bytes)
+    {
+        session.thumb_paths.insert(id, path);
     }
 
     if let Some(store) = &session.persistent {

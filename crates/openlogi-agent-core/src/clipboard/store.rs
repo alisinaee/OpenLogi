@@ -40,6 +40,9 @@ struct EncryptedMetaFields {
     source_app_name: Option<String>,
     custom_title: Option<String>,
     ocr_text: Option<String>,
+    /// Absent in rows written before use was recorded.
+    #[serde(default)]
+    last_used_ms: Option<i64>,
 }
 
 fn meta_aad(id: ClipId) -> [u8; 16] {
@@ -338,6 +341,7 @@ fn load_existing(dir: &Path, cipher: &ClipCipher) -> Result<Vec<IndexedClip>, St
                 image_size,
                 ocr_text: fields.ocr_text,
                 file_count,
+                last_used_ms: fields.last_used_ms,
             },
             content_hash: fields.content_hash,
         });
@@ -526,6 +530,7 @@ fn encode_encrypted_meta(cipher: &ClipCipher, entry: &IndexedClip) -> Result<Vec
         source_app_name: entry.meta.source_app_name.clone(),
         custom_title: entry.meta.custom_title.clone(),
         ocr_text: entry.meta.ocr_text.clone(),
+        last_used_ms: entry.meta.last_used_ms,
     };
     let json = serde_json::to_vec(&fields).map_err(|e| e.to_string())?;
     cipher

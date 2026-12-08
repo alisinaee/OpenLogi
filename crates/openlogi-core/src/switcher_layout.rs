@@ -989,6 +989,10 @@ pub const CLIPBOARD_PAGE_PINNED_ROW: u16 = 1;
 pub const CLIPBOARD_PAGE_HISTORY_ROW: u16 = 2;
 /// The row id of the workspaces section on [`SwitcherLayout::workspaces_page`].
 pub const WORKSPACES_PAGE_ROW: u16 = 3;
+/// The row id of the recently used items on [`SwitcherLayout::clipboard_page`].
+pub const CLIPBOARD_PAGE_RECENT_ROW: u16 = 4;
+/// The most items the Recently used section of the clipboard page shows.
+pub const MAX_CLIPBOARD_RECENT_ITEMS: usize = 4;
 /// Height of a clipboard section's footer: the item range and Show more.
 pub const CLIPBOARD_FOOTER_H: u32 = 24;
 
@@ -1028,10 +1032,13 @@ impl SwitcherLayout {
     /// The page that shows only the clipboard history, built on `first`, the
     /// first page: its cell, columns and shared settings. A Pinned section
     /// tall enough for all `pinned` items comes first (none without pins),
-    /// then a History section for the rest, which the overlay stretches to
-    /// the card's bottom. Not stored: the agent adds it to the user's pages.
+    /// then a Recently used section for the `recent` unpinned items OpenLogi
+    /// pasted or copied last (none when nothing was used, at most
+    /// [`MAX_CLIPBOARD_RECENT_ITEMS`]), then a History section for the rest,
+    /// which the overlay stretches to the card's bottom. Not stored: the
+    /// agent adds it to the user's pages.
     #[must_use]
-    pub fn clipboard_page(first: &Self, pinned: usize) -> Self {
+    pub fn clipboard_page(first: &Self, pinned: usize, recent: usize) -> Self {
         let section = |id, name: &str, rows: u8, pinned_only| Row {
             name: name.to_owned(),
             clipboard_rows: rows,
@@ -1047,6 +1054,17 @@ impl SwitcherLayout {
                 .clamp(1, MAX_CLIPBOARD_ROWS);
             page.rows
                 .push(section(CLIPBOARD_PAGE_PINNED_ROW, "Pinned", rows, true));
+        }
+        if recent > 0 {
+            let rows = u8::try_from(recent.min(MAX_CLIPBOARD_RECENT_ITEMS))
+                .unwrap_or(u8::MAX)
+                .clamp(1, MAX_CLIPBOARD_ROWS);
+            page.rows.push(section(
+                CLIPBOARD_PAGE_RECENT_ROW,
+                "Recently used",
+                rows,
+                false,
+            ));
         }
         page.rows.push(section(
             CLIPBOARD_PAGE_HISTORY_ROW,

@@ -497,8 +497,9 @@ impl ObservableSwitcher {
             let first = self
                 .observable
                 .read_switcher(|inputs| inputs.layout.clone());
-            let pinned = self.observable.clipboard().pinned_count();
-            let saved = SwitcherLayout::clipboard_page(&first, pinned)
+            let clipboard = self.observable.clipboard();
+            let (pinned, recent) = (clipboard.pinned_count(), clipboard.recently_used_count());
+            let saved = SwitcherLayout::clipboard_page(&first, pinned, recent)
                 .rows
                 .into_iter()
                 .find(|r| r.id == row)
@@ -530,10 +531,11 @@ impl ObservableSwitcher {
     /// the card takes its own size again, as after the user changed how a
     /// section lays out.
     fn snapshot_sized(&self, page: u8, keep_shown_size: bool) -> CanvasView {
-        // The clipboard page, sized by how many items are pinned.
-        let clipboard_page = self
-            .has_clipboard_page()
-            .then(|| self.observable.clipboard().pinned_count());
+        // The clipboard page, sized by how many items are pinned and used.
+        let clipboard_page = self.has_clipboard_page().then(|| {
+            let clipboard = self.observable.clipboard();
+            (clipboard.pinned_count(), clipboard.recently_used_count())
+        });
         let (layouts, names, page, appearance, workspaces_page) =
             self.observable.read_switcher(|inputs| {
                 let workspaces_page = inputs.workspaces_switcher_page;
@@ -548,8 +550,12 @@ impl ObservableSwitcher {
                     .chain(inputs.pages.iter().map(|page| page.name.clone()))
                     .collect();
                 let mut layouts = layouts;
-                if let Some(pinned) = clipboard_page {
-                    layouts.push(SwitcherLayout::clipboard_page(&inputs.layout, pinned));
+                if let Some((pinned, recent)) = clipboard_page {
+                    layouts.push(SwitcherLayout::clipboard_page(
+                        &inputs.layout,
+                        pinned,
+                        recent,
+                    ));
                     names.push(String::new());
                 }
                 if workspaces_page {

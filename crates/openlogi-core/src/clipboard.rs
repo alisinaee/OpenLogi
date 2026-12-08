@@ -187,6 +187,10 @@ pub struct ClipMeta {
     /// Number of files when [`Self::kind`] is [`ClipKind::Files`], else `0`.
     #[serde(default)]
     pub file_count: u32,
+    /// Unix timestamp in milliseconds when OpenLogi last pasted or copied this
+    /// item back onto the pasteboard, or `None` when it was never used.
+    #[serde(default)]
+    pub last_used_ms: Option<i64>,
 }
 
 impl ClipMeta {

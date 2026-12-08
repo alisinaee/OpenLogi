@@ -607,3 +607,25 @@ fn clipboard_settings_switcher_page_full_height_defaults_false_and_roundtrips() 
     let back: ClipboardSettings = toml::from_str(&toml_text).expect("roundtrip");
     assert!(back.switcher_page_full_height);
 }
+
+#[test]
+fn reuse_records_when_an_item_was_last_used_and_never_moves_it_back() {
+    let settings = enabled_settings();
+    let mut index = ClipIndex::new();
+    let InsertOutcome::Inserted { id, .. } = index.insert(
+        text_clip("gamma"),
+        &settings,
+        &settings.compiled_ignore(),
+        1_000,
+    ) else {
+        panic!("insert gamma");
+    };
+    let used = |index: &ClipIndex| index.get(id).and_then(|meta| meta.last_used_ms);
+    assert_eq!(used(&index), None, "a fresh copy was never used");
+    assert!(index.record_reuse(id, &settings, 5_000));
+    assert_eq!(used(&index), Some(5_000));
+    // A clock that steps back does not make the use older.
+    assert!(index.record_reuse(id, &settings, 4_000));
+    assert_eq!(used(&index), Some(5_000));
+    assert!(!index.record_reuse(id + 99, &settings, 6_000), "unknown id");
+}

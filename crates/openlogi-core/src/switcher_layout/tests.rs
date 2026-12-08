@@ -1542,6 +1542,7 @@ fn clip(id: u64) -> crate::clipboard::ClipSummary {
         thumbnail_path: None,
         preview_matches: Vec::new(),
         title_matches: Vec::new(),
+        last_used_ms: None,
     }
 }
 
@@ -1569,7 +1570,7 @@ fn a_clipboard_section_carries_the_whole_history_to_scroll_through() {
 fn the_clipboard_page_puts_every_pin_above_the_rest_of_the_history() {
     let mut first = SwitcherLayout::default_layout();
     first.columns = 7;
-    let page = SwitcherLayout::clipboard_page(&first, 9);
+    let page = SwitcherLayout::clipboard_page(&first, 9, 0);
     assert_eq!(page.columns, 7);
     let rows: Vec<_> = page
         .rows
@@ -1598,7 +1599,7 @@ fn the_clipboard_page_puts_every_pin_above_the_rest_of_the_history() {
     // Never stored, so the one-section-per-kind rule of saved layouts does
     // not apply: this page has two Clipboard sections on purpose.
     // Nothing pinned: no empty Pinned section.
-    let bare = SwitcherLayout::clipboard_page(&first, 0);
+    let bare = SwitcherLayout::clipboard_page(&first, 0, 0);
     assert_eq!(bare.rows.len(), 1);
     assert_eq!(bare.rows[0].id, CLIPBOARD_PAGE_HISTORY_ROW);
 }
@@ -1606,7 +1607,7 @@ fn the_clipboard_page_puts_every_pin_above_the_rest_of_the_history() {
 #[test]
 fn the_clipboard_page_fills_a_taller_card_and_history_skips_the_pins() {
     let first = SwitcherLayout::default_layout();
-    let page = SwitcherLayout::clipboard_page(&first, 2);
+    let page = SwitcherLayout::clipboard_page(&first, 2, 0);
     let names = vec![String::new(), String::new()];
     let mut sources = SwitcherSources::default();
     sources.clipboard.enabled = true;
@@ -1646,7 +1647,7 @@ fn the_clipboard_page_fills_a_taller_card_and_history_skips_the_pins() {
 #[test]
 fn the_clipboard_page_takes_a_shorter_card_without_growing_it() {
     let first = SwitcherLayout::default_layout();
-    let page = SwitcherLayout::clipboard_page(&first, 0);
+    let page = SwitcherLayout::clipboard_page(&first, 0, 0);
     let names = vec![String::new(), String::new()];
     let mut sources = SwitcherSources::default();
     sources.clipboard.enabled = true;
@@ -1665,7 +1666,7 @@ fn the_clipboard_page_takes_a_shorter_card_without_growing_it() {
 #[test]
 fn stretch_clipboard_height_extends_history_on_clipboard_page_and_noops_elsewhere() {
     let first = SwitcherLayout::default_layout();
-    let page = SwitcherLayout::clipboard_page(&first, 2);
+    let page = SwitcherLayout::clipboard_page(&first, 2, 0);
     let names = vec![String::new(), String::new()];
     let mut sources = SwitcherSources::default();
     sources.clipboard.enabled = true;
@@ -1705,4 +1706,62 @@ fn stretch_clipboard_height_extends_history_on_clipboard_page_and_noops_elsewher
     view.page = 0;
     view.stretch_clipboard_height(target_h + 200);
     assert_eq!(view.h, target_h);
+}
+
+#[test]
+fn the_clipboard_page_shows_the_unpinned_items_used_last_newest_first() {
+    let first = SwitcherLayout::default_layout();
+    // Six used items, one of them pinned: four of the five unpinned fit.
+    let page = SwitcherLayout::clipboard_page(&first, 1, 9);
+    let ids: Vec<u16> = page.rows.iter().map(|row| row.id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            CLIPBOARD_PAGE_PINNED_ROW,
+            CLIPBOARD_PAGE_RECENT_ROW,
+            CLIPBOARD_PAGE_HISTORY_ROW
+        ]
+    );
+    assert_eq!(
+        page.rows[1].clipboard_rows,
+        u8::try_from(MAX_CLIPBOARD_RECENT_ITEMS).expect("small")
+    );
+    let names = vec![String::new(), String::new()];
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=20)
+        .map(|id| crate::clipboard::ClipSummary {
+            pin_key: (id == 1).then_some('a'),
+            last_used_ms: (id <= 6).then(|| i64::try_from(id).expect("small") * 10),
+            ..clip(id)
+        })
+        .collect();
+    let mut view = page.view_page(&sources, &names, 1);
+    let size = CardSize {
+        w: view.w,
+        h: view.h,
+    };
+    view.finish_clipboard_page(size);
+    let recent: Vec<u64> = view
+        .rows
+        .iter()
+        .find(|row| row.id == CLIPBOARD_PAGE_RECENT_ROW)
+        .and_then(|row| row.clipboard.as_ref())
+        .expect("recent section")
+        .items
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    // Newest use first; the pinned item 1 and the never-used items stay out.
+    assert_eq!(recent, vec![6, 5, 4, 3]);
+}
+
+#[test]
+fn the_clipboard_page_has_no_recent_section_before_anything_is_used() {
+    let page = SwitcherLayout::clipboard_page(&SwitcherLayout::default_layout(), 2, 0);
+    assert!(
+        page.rows
+            .iter()
+            .all(|row| row.id != CLIPBOARD_PAGE_RECENT_ROW)
+    );
 }

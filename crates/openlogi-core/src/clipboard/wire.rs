@@ -227,6 +227,8 @@ pub struct ClipSummary {
     pub preview_matches: Vec<MatchSpan>,
     /// UTF-8 byte highlight spans inside `custom_title`.
     pub title_matches: Vec<MatchSpan>,
+    /// When OpenLogi last pasted or copied this item, in Unix ms.
+    pub last_used_ms: Option<i64>,
 }
 
 impl ClipSummary {
@@ -264,6 +266,7 @@ impl ClipSummary {
             thumbnail_path,
             preview_matches,
             title_matches: hit.title_matches,
+            last_used_ms: meta.last_used_ms,
         }
     }
 }

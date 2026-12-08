@@ -2779,6 +2779,24 @@ fn clipboard_grid_rects(body: Rect, clip_items: &[ClipSummary]) -> Vec<Clipboard
     items
 }
 
+/// A link split for its card: the site (`www.` and the scheme dropped) and
+/// what follows it.
+fn split_link(url: &str) -> (&str, &str) {
+    let url = url.trim();
+    let bare = ["https://", "http://", "mailto:"]
+        .iter()
+        .find_map(|scheme| {
+            url.get(..scheme.len())
+                .filter(|head| head.eq_ignore_ascii_case(scheme))
+                .map(|_| &url[scheme.len()..])
+        })
+        .unwrap_or(url);
+    let bare = bare.strip_prefix("www.").unwrap_or(bare);
+    let end = bare.find(['/', '?', '#']).unwrap_or(bare.len());
+    let rest = bare[end..].trim_start_matches('/');
+    (&bare[..end], rest)
+}
+
 fn clip_kind_icon(kind: ClipKind) -> &'static str {
     match kind {
         ClipKind::Text | ClipKind::RichText => "action-icons/type.svg",
@@ -3676,29 +3694,118 @@ fn render_clipboard_item(
                 .card
                 .h
                 .saturating_sub(content_top + CLIP_GRID_BTN + CLIP_BTN_INSET + 4);
-            let content = if let Some(path) = image {
+            let content_box = || {
                 div()
                     .absolute()
                     .left(at(pad))
                     .top(at(content_top))
                     .w(at(rects.card.w.saturating_sub(pad * 2)))
                     .h(at(content_h))
-                    .rounded(px((6.0 * scale).max(2.0)))
                     .overflow_hidden()
+            };
+            let link = (style.show_contents && item.kind == ClipKind::Link)
+                .then(|| split_link(&item.preview));
+            let swatch = style.show_contents.then_some(item.swatch).flatten();
+            let content = if let Some(path) = image {
+                let picture = content_box()
+                    .rounded(px((6.0 * scale).max(2.0)))
                     .bg(palette.surface_muted)
                     .child(
                         img(Path::new(path))
                             .size_full()
                             .object_fit(gpui::ObjectFit::Cover),
+                    );
+                // A file copy keeps its name over the picture.
+                if item.kind == ClipKind::Files {
+                    picture.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .px(px((5.0 * scale).max(2.0)))
+                            .py(px((2.0 * scale).max(1.0)))
+                            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.55))
+                            .truncate()
+                            .text_size(px((9.5 * scale).max(4.5)))
+                            .text_color(gpui::white())
+                            .child(label),
+                    )
+                } else {
+                    picture
+                }
+            } else if let Some((host, rest)) = link {
+                let title = item
+                    .custom_title
+                    .clone()
+                    .map_or_else(|| SharedString::from(host.to_owned()), SharedString::from);
+                content_box()
+                    .flex()
+                    .flex_col()
+                    .gap(px((2.0 * scale).max(1.0)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px((5.0 * scale).max(2.0)))
+                            .child(
+                                svg()
+                                    .path("action-icons/link.svg")
+                                    .size(px((11.0 * scale).max(5.0)))
+                                    .flex_none()
+                                    .text_color(palette.accent),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px((12.0 * scale).max(5.5)))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(palette.text)
+                                    .child(title),
+                            ),
+                    )
+                    .when(!rest.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .overflow_hidden()
+                                .text_size(px((10.0 * scale).max(4.5)))
+                                .line_height(px((12.5 * scale).max(5.5)))
+                                .text_color(palette.label)
+                                .child(SharedString::from(rest.to_owned())),
+                        )
+                    })
+            } else if let Some(rgb) = swatch {
+                let side = logical_px(content_h.min(28)) * scale;
+                content_box()
+                    .flex()
+                    .items_center()
+                    .gap(px((8.0 * scale).max(3.0)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(side))
+                            .h(px(side))
+                            .rounded(px((side * 0.24).max(2.0)))
+                            .border_1()
+                            .border_color(palette.tile_border)
+                            .bg(gpui::rgb(
+                                (u32::from(rgb.r) << 16)
+                                    | (u32::from(rgb.g) << 8)
+                                    | u32::from(rgb.b),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px((12.0 * scale).max(5.5)))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text)
+                            .child(label),
                     )
             } else {
-                div()
-                    .absolute()
-                    .left(at(pad))
-                    .top(at(content_top))
-                    .w(at(rects.card.w.saturating_sub(pad * 2)))
-                    .h(at(content_h))
-                    .overflow_hidden()
+                content_box()
                     .when(is_rtl, gpui::Styled::text_right)
                     .text_size(px((11.5 * scale).max(5.0)))
                     .line_height(px((14.0 * scale).max(6.0)))
@@ -4138,6 +4245,17 @@ fn tile_stride(view: &CanvasView) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_link_splits_into_its_site_and_what_follows() {
+        use super::split_link;
+        assert_eq!(
+            split_link("https://www.example.com/a/b?c=1"),
+            ("example.com", "a/b?c=1")
+        );
+        assert_eq!(split_link("HTTP://host.local/"), ("host.local", ""));
+        assert_eq!(split_link("mailto:me@x.org"), ("me@x.org", ""));
+    }
+
     use super::*;
     use crate::action_icons::embedded_icon;
     use openlogi_core::switcher_layout::{
@@ -4288,6 +4406,7 @@ mod tests {
                 thumbnail_path: None,
                 preview_matches: Vec::new(),
                 title_matches: Vec::new(),
+                last_used_ms: None,
             })
             .collect();
         let view = layout.view(&sources);
@@ -4338,7 +4457,7 @@ mod tests {
             "Main page clipboard row should not expose full-height toggle"
         );
 
-        let clip_page = SwitcherLayout::clipboard_page(&layout, 0);
+        let clip_page = SwitcherLayout::clipboard_page(&layout, 0, 0);
         let clip_view = clip_page.view_page(&sources, &[String::new(), String::new()], 1);
         let history_row = clip_view
             .rows
