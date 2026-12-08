@@ -447,6 +447,89 @@ pub fn activate_app(bundle_id: &str) -> bool {
     }
 }
 
+/// Bring the running app with process id `pid` to the front, reopening it
+/// so a windowless app makes a window. `false` when no such process runs, or
+/// off macOS.
+#[must_use]
+pub fn activate_pid(pid: i32) -> bool {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::activate_pid(pid)
+        }
+        _ => {
+            let _ = pid;
+            false
+        }
+    }
+}
+
+/// Hide every window of the running app with `bundle_id`. `false` when no
+/// such app runs, or off macOS.
+#[must_use]
+pub fn hide_app(bundle_id: &str) -> bool {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::hide_app(bundle_id)
+        }
+        _ => {
+            let _ = bundle_id;
+            false
+        }
+    }
+}
+
+/// Ask the running app with `bundle_id` to quit. `false` when no such app
+/// runs, it refused, or off macOS.
+#[must_use]
+pub fn quit_app(bundle_id: &str) -> bool {
+    cfg_select! {
+        target_os = "macos" => {
+            macos::quit_app(bundle_id)
+        }
+        _ => {
+            let _ = bundle_id;
+            false
+        }
+    }
+}
+
+/// Show the bundle of the app with `bundle_id` selected in Finder. Does
+/// nothing when it is not installed, or off macOS.
+pub fn reveal_app(bundle_id: &str) {
+    cfg_select! {
+        target_os = "macos" => {
+            let id = bundle_id.to_owned();
+            let spawned = std::thread::Builder::new()
+                .name("openlogi-app-reveal".into())
+                .spawn(move || {
+                    let found = std::process::Command::new("/usr/bin/mdfind")
+                        .arg(format!("kMDItemCFBundleIdentifier == '{}'", id.replace('\'', "")))
+                        .output();
+                    let path = found
+                        .ok()
+                        .and_then(|out| String::from_utf8(out.stdout).ok())
+                        .and_then(|text| text.lines().next().map(str::to_owned));
+                    let Some(path) = path else {
+                        tracing::warn!(id, "could not find the application to reveal");
+                        return;
+                    };
+                    if let Err(error) = std::process::Command::new("/usr/bin/open")
+                        .args(["-R", &path])
+                        .status()
+                    {
+                        tracing::warn!(id, %error, "could not reveal application");
+                    }
+                });
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "could not start the application reveal thread");
+            }
+        }
+        _ => {
+            let _ = bundle_id;
+        }
+    }
+}
+
 /// Whether an app with `bundle_id` runs now. Asking never starts it. `false`
 /// off macOS.
 #[must_use]

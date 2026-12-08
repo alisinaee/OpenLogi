@@ -108,13 +108,80 @@ async fn newer_activation_supersedes_a_stale_retry_immediately() {
 
     let (pending, _) = tokio::time::timeout(
         Duration::from_millis(20),
-        wait_for_retry(&mut rx, stale, Some(Instant::now() + DISPLAY_LIFETIME)),
+        wait_for_retry(
+            &mut rx,
+            &mut VecDeque::new(),
+            stale,
+            Some(Instant::now() + DISPLAY_LIFETIME),
+        ),
     )
     .await
     .expect("queued replacement should interrupt the retry delay")
     .expect("replacement command should remain pending");
 
     assert_eq!(pending, replacement);
+}
+
+#[tokio::test]
+async fn a_switcher_action_in_flight_is_neither_cancelled_nor_dropped() {
+    let first = OverlayCommand::SwitcherWorkspace(
+        openlogi_ipc::SwitcherWorkspaceAction::OpenAppOnDisplay {
+            app_id: "ru.keepcoder.Telegram".to_owned(),
+            display_uuid: "BUILT-IN".to_owned(),
+            full_screen: false,
+        },
+    );
+    let second = OverlayCommand::CloseSwitcher;
+    let third = OverlayCommand::SwitcherPage { page: 1 };
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let worker = tokio::spawn({
+        let first = first.clone();
+        let release = std::sync::Arc::clone(&release);
+        async move {
+            send_commands_with(
+                &mut rx,
+                || Box::pin(async { Some(()) }),
+                move |(), command| {
+                    let first = first.clone();
+                    let release = std::sync::Arc::clone(&release);
+                    let done_tx = done_tx.clone();
+                    Box::pin(async move {
+                        if command == first {
+                            // A slow action: leaving full screen takes seconds.
+                            release.notified().await;
+                        }
+                        let _ = done_tx.send(command);
+                        true
+                    })
+                },
+            )
+            .await;
+        }
+    });
+
+    tx.send(first.clone()).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    tx.send(second.clone()).unwrap();
+    tx.send(third.clone()).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    release.notify_one();
+    let mut delivered = Vec::new();
+    for _ in 0..3 {
+        delivered.push(
+            tokio::time::timeout(Duration::from_millis(200), done_rx.recv())
+                .await
+                .expect("every command is delivered")
+                .expect("the worker is alive"),
+        );
+    }
+    assert_eq!(delivered, [first, second, third]);
+    drop(tx);
+    tokio::time::timeout(Duration::from_millis(100), worker)
+        .await
+        .expect("command worker should stop")
+        .expect("command worker should not panic");
 }
 
 #[tokio::test]

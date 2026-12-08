@@ -269,15 +269,18 @@ pub use succession::Identity;
 ///      {arrange_hud, window_menu}` (`ArrangeHudState`, `WindowMenuState`),
 ///      `SwitcherWorkspaceAction::{RunShortcut, ApplyAppPlacement,
 ///      PinAppSetup, UnpinAppSetup, AutoLayoutDisplay, UndoLiveChange,
-///      PinCurrentAppSetup}`, `Agent::{workspace_live_apply,
+///      PinCurrentAppSetup, App}` with
+///      `openlogi_workspaces_core::menu::SwitcherAppCommand`, `Agent::{workspace_live_apply,
 ///      workspace_live_suggestions, workspace_live_auto_layout,
 ///      workspace_live_undo, workspace_live_dismiss_overlays,
 ///      workspace_shortcuts_list, workspace_shortcut_get,
 ///      workspace_shortcut_save, workspace_shortcut_delete,
 ///      workspace_shortcut_run}` (`LivePlacement`), `WorkspaceSnapshot::
 ///      shortcuts`, `WorkspaceRowData::{shortcuts, size_presets,
-///      auto_layouts, app_pinned_setups}` (`SwitcherShortcutItem`) and
-///      `CanvasView::{size_presets, app_pinned_setups}` appended last.
+///      auto_layouts, app_pinned_setups}` (`SwitcherShortcutItem`),
+///      `CanvasView::{size_presets, app_pinned_setups, clipboard_full_height}`,
+///      `ClipboardSettings::switcher_page_full_height`, and
+///      `SwitcherClipboardAction::ToggleFullHeight` appended last.
 pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -1077,6 +1080,8 @@ pub enum SwitcherClipboardAction {
     /// Show more of the history than the section on page `page` holds: turn
     /// to the clipboard page, or open the full panel from that page itself.
     ShowMore { page: u8 },
+    /// Toggle full-screen-height expansion on the dedicated Clipboard page.
+    ToggleFullHeight,
 }
 
 /// Long-poll snapshot of the Snap-on-Drag HUD: the zone grid and highlight
@@ -1221,6 +1226,13 @@ pub enum SwitcherWorkspaceAction {
     PinCurrentAppSetup {
         /// Canonical bundle ID or app name.
         app_id: String,
+    },
+    /// Open, hide, quit or reveal `app_id` from a switcher tile's menu.
+    App {
+        /// Canonical bundle ID or app name.
+        app_id: String,
+        /// What to do with the app.
+        command: openlogi_workspaces_core::menu::SwitcherAppCommand,
     },
 }
 

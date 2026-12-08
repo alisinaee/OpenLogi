@@ -91,7 +91,9 @@ mod symbolic_hotkey;
 mod tests;
 mod virtual_keyboard;
 
-pub(super) use app_focus::{activate_app, app_is_running, focus_window};
+pub(super) use app_focus::{
+    activate_app, activate_pid, app_is_running, focus_window, hide_app, quit_app,
+};
 use app_services::symbol as app_services_symbol;
 pub(super) use browser::ax_browser_navigate;
 use dock::{app_expose, launchpad, mission_control, show_desktop};

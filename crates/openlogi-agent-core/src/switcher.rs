@@ -184,6 +184,7 @@ impl SwitcherPort for NoSwitcherOverlay {
             page_scroll: openlogi_core::switcher_layout::PageScrollSettings::default(),
             size_presets: Vec::new(),
             app_pinned_setups: std::collections::BTreeMap::new(),
+            clipboard_full_height: false,
         }
     }
 
@@ -456,6 +457,14 @@ pub(crate) struct ClipboardViewChoice {
     chosen: (ClipboardSectionMode, bool),
 }
 
+/// Overlay-local full-height toggle state for the dedicated Clipboard page,
+/// paired with the saved setting it replaced so changing Settings takes over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClipboardFullHeightChoice {
+    saved: bool,
+    chosen: bool,
+}
+
 /// Show each Clipboard section of `layout`, page `page`, as `views` chose.
 fn apply_clipboard_views(
     layout: &mut SwitcherLayout,
@@ -516,65 +525,11 @@ impl ObservableSwitcher {
         self.choose_clipboard_view(page, row, saved, (mode, pinned_only));
     }
 
-    fn choose_clipboard_view(
-        &self,
-        page: u8,
-        row: u16,
-        saved: (ClipboardSectionMode, bool),
-        chosen: (ClipboardSectionMode, bool),
-    ) {
-        {
-            let mut views = self
-                .observable
-                .clipboard_views()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if chosen == saved {
-                views.remove(&(page, row));
-            } else {
-                views.insert((page, row), ClipboardViewChoice { saved, chosen });
-            }
-        }
-        self.refresh_pinned_if_open();
-    }
-
-    /// Whether the switcher ends with the page that shows only the clipboard.
-    fn has_clipboard_page(&self) -> bool {
-        let settings = self.observable.clipboard().settings();
-        settings.enabled && settings.switcher_page
-    }
-
-    /// The index of the clipboard-only page, when the switcher has one.
-    #[must_use]
-    pub fn clipboard_page_index(&self) -> Option<u8> {
-        self.has_clipboard_page()
-            .then(|| {
-                let pages = self.observable.read_switcher(|inputs| inputs.pages.len());
-                u8::try_from(pages + 1).ok()
-            })
-            .flatten()
-    }
-
-    /// Show more of the Clipboard section on page `from`: the clipboard page,
-    /// or the full panel when there is none or `from` is that page.
-    #[must_use]
-    pub fn show_more_clipboard(&self, from: u8) -> bool {
-        match self.clipboard_page_index() {
-            Some(page) if page != from => {
-                self.pin_page(page);
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
-impl SwitcherPort for ObservableSwitcher {
-    fn snapshot(&self) -> CanvasView {
-        self.snapshot_page(0)
-    }
-
-    fn snapshot_page(&self, page: u8) -> CanvasView {
+    /// The view of page `page`, drawn at the size every page shares. With
+    /// `keep_shown_size`, a card already on show never shrinks; without it
+    /// the card takes its own size again, as after the user changed how a
+    /// section lays out.
+    fn snapshot_sized(&self, page: u8, keep_shown_size: bool) -> CanvasView {
         // The clipboard page, sized by how many items are pinned.
         let clipboard_page = self
             .has_clipboard_page()
@@ -646,8 +601,12 @@ impl SwitcherPort for ObservableSwitcher {
         // the card the user's pages make, rather than growing it.
         let synthetic_count = usize::from(clipboard_page.is_some()) + usize::from(workspaces_page);
         let own = layouts.len() - synthetic_count;
-        let size = shared_size(&layouts[..own], RowFilter::Enabled, names.len())
-            .max(on_show.unwrap_or_default());
+        let size = shared_size(&layouts[..own], RowFilter::Enabled, names.len());
+        let size = if keep_shown_size {
+            size.max(on_show.unwrap_or_default())
+        } else {
+            size
+        };
         let mut view =
             layouts[page].view_page(&sources, &names, u8::try_from(page).unwrap_or_default());
         let ws_idx = workspaces_page
@@ -659,6 +618,7 @@ impl SwitcherPort for ObservableSwitcher {
         });
         view.clipboard_page = clip_idx;
         view.workspaces_page = ws_idx;
+        view.clipboard_full_height = self.effective_clipboard_full_height();
         if view.clipboard_page == Some(view.page) {
             view.finish_clipboard_page(size);
         } else if view.workspaces_page == Some(view.page) {
@@ -668,6 +628,133 @@ impl SwitcherPort for ObservableSwitcher {
         }
         view.appearance = appearance;
         view
+    }
+
+    fn choose_clipboard_view(
+        &self,
+        page: u8,
+        row: u16,
+        saved: (ClipboardSectionMode, bool),
+        chosen: (ClipboardSectionMode, bool),
+    ) {
+        {
+            let mut views = self
+                .observable
+                .clipboard_views()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if chosen == saved {
+                views.remove(&(page, row));
+            } else {
+                views.insert((page, row), ClipboardViewChoice { saved, chosen });
+            }
+        }
+        // A section switched between list and grid changes height, so the
+        // card follows it instead of keeping the height it was shown at.
+        self.relayout_pinned_if_open();
+    }
+
+    fn effective_clipboard_full_height(&self) -> bool {
+        let saved = self
+            .observable
+            .clipboard()
+            .settings()
+            .switcher_page_full_height;
+        let guard = self
+            .observable
+            .clipboard_full_height()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match *guard {
+            Some(choice) if choice.saved == saved => choice.chosen,
+            _ => saved,
+        }
+    }
+
+    /// Toggle full-screen-height expansion on the dedicated Clipboard page and
+    /// redraw the open click-mode switcher.
+    pub fn toggle_clipboard_full_height(&self) {
+        let saved = self
+            .observable
+            .clipboard()
+            .settings()
+            .switcher_page_full_height;
+        let current = self.effective_clipboard_full_height();
+        let next = !current;
+        {
+            let mut guard = self
+                .observable
+                .clipboard_full_height()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if next == saved {
+                *guard = None;
+            } else {
+                *guard = Some(ClipboardFullHeightChoice {
+                    saved,
+                    chosen: next,
+                });
+            }
+        }
+        self.relayout_pinned_if_open();
+    }
+
+    /// Redraw the open click-mode canvas at its own size, which may be
+    /// smaller than the one on show. Does nothing when none is open.
+    fn relayout_pinned_if_open(&self) {
+        let mut pinned = self
+            .observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(page) = pinned.as_ref().map(|view| view.page) else {
+            return;
+        };
+        let mut view = self.snapshot_sized(page, false);
+        view.interactive = true;
+        *pinned = Some(view.clone());
+        drop(pinned);
+        self.show(&view);
+    }
+
+    /// Whether the switcher ends with the page that shows only the clipboard.
+    fn has_clipboard_page(&self) -> bool {
+        let settings = self.observable.clipboard().settings();
+        settings.enabled && settings.switcher_page
+    }
+
+    /// The index of the clipboard-only page, when the switcher has one.
+    #[must_use]
+    pub fn clipboard_page_index(&self) -> Option<u8> {
+        self.has_clipboard_page()
+            .then(|| {
+                let pages = self.observable.read_switcher(|inputs| inputs.pages.len());
+                u8::try_from(pages + 1).ok()
+            })
+            .flatten()
+    }
+
+    /// Show more of the Clipboard section on page `from`: the clipboard page,
+    /// or the full panel when there is none or `from` is that page.
+    #[must_use]
+    pub fn show_more_clipboard(&self, from: u8) -> bool {
+        match self.clipboard_page_index() {
+            Some(page) if page != from => {
+                self.pin_page(page);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl SwitcherPort for ObservableSwitcher {
+    fn snapshot(&self) -> CanvasView {
+        self.snapshot_page(0)
+    }
+
+    fn snapshot_page(&self, page: u8) -> CanvasView {
+        self.snapshot_sized(page, true)
     }
 
     fn show(&self, view: &CanvasView) {
@@ -1081,6 +1168,43 @@ mod tests {
         });
         let port = ObservableSwitcher::new(observable);
         assert_eq!(port.snapshot_page(1).presentation, Presentation::Card);
+    }
+
+    #[test]
+    fn a_clipboard_section_switched_to_grid_shrinks_the_open_card() {
+        let observable = observable();
+        let mut layout = SwitcherLayout::default_layout();
+        let id = layout.add_row(RowKind::Clipboard).expect("room");
+        layout.set_clipboard_rows(id, 8).expect("clipboard row");
+        observable.set_switcher_inputs(SwitcherInputs {
+            layout,
+            ..SwitcherInputs::default()
+        });
+        let port = ObservableSwitcher::new(Arc::clone(&observable));
+        port.pin();
+        let list_h = port.snapshot_page(0).h;
+        port.set_clipboard_view(0, id, ClipboardSectionMode::Grid, false);
+        let grid = observable
+            .pinned_canvas()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .expect("still open");
+        assert!(
+            grid.h < list_h,
+            "grid {} must be shorter than list {list_h}",
+            grid.h
+        );
+        let section = grid
+            .rows
+            .iter()
+            .find(|row| row.id == id)
+            .expect("clipboard section");
+        assert_eq!(
+            grid.h - (section.body.y + section.body.h),
+            section.body.x,
+            "the card ends one padding below the section, no empty band"
+        );
     }
 
     #[test]
@@ -1515,5 +1639,31 @@ mod tests {
             p95_us < 32_000,
             "page_switch view build p95 ({p95_us} us) exceeded 32 ms budget"
         );
+    }
+
+    #[test]
+    fn toggle_clipboard_full_height_toggles_and_resets_when_saved_setting_changes() {
+        let state = observable();
+        let mut settings = openlogi_core::clipboard::ClipboardSettings {
+            enabled: true,
+            switcher_page: true,
+            switcher_page_full_height: false,
+            ..Default::default()
+        };
+        state.clipboard().apply_settings(settings.clone());
+
+        let port = ObservableSwitcher::new(Arc::clone(&state));
+        assert!(!port.snapshot_page(0).clipboard_full_height);
+
+        port.toggle_clipboard_full_height();
+        assert!(port.snapshot_page(0).clipboard_full_height);
+
+        // Changing the saved setting clears the stale overlay override.
+        settings.switcher_page_full_height = true;
+        state.clipboard().apply_settings(settings.clone());
+        assert!(port.snapshot_page(0).clipboard_full_height);
+
+        port.toggle_clipboard_full_height();
+        assert!(!port.snapshot_page(0).clipboard_full_height);
     }
 }

@@ -121,6 +121,8 @@ pub struct SwitcherDisplayItem {
     pub name: String,
     /// Whether this is the primary/main display.
     pub is_main: bool,
+    /// How many Desktops (not full-screen Spaces) this display has, at least 1.
+    pub desktops: u32,
 }
 
 /// Compact summary of one saved Launch Shortcut shown on the App Switcher
@@ -439,6 +441,10 @@ pub struct CanvasView {
     /// App-keyed pinned window setups shown at the top of app-tile context menus.
     #[serde(default)]
     pub app_pinned_setups: BTreeMap<String, Vec<TilePinnedSetup>>,
+    /// Whether the dedicated Clipboard page expands vertically to fill the
+    /// display's usable height.
+    #[serde(default)]
+    pub clipboard_full_height: bool,
 }
 
 const fn default_view_window_scale() -> u8 {
@@ -537,6 +543,25 @@ impl CanvasView {
                 // Exactly to the bottom edge, longer or shorter than laid out.
                 row.body.h = h.saturating_sub(body_y + pad).max(least);
             }
+        }
+    }
+
+    /// Stretch the dedicated Clipboard page vertically to `target_h` logical px
+    /// (never shrinking), extending its History section down to the bottom edge.
+    pub fn stretch_clipboard_height(&mut self, target_h: u32) {
+        if self.clipboard_page != Some(self.page) || target_h <= self.h {
+            return;
+        }
+        let pad = self.tabs.first().map_or(0, |tab| tab.y);
+        let least =
+            super::CLIPBOARD_LIST_ROW_H + super::CLIPBOARD_LIST_GAP + super::CLIPBOARD_FOOTER_H;
+        self.h = target_h;
+        if let Some(history) = self
+            .rows
+            .iter_mut()
+            .find(|row| row.id == super::CLIPBOARD_PAGE_HISTORY_ROW)
+        {
+            history.body.h = target_h.saturating_sub(history.body.y + pad).max(least);
         }
     }
 
@@ -854,6 +879,7 @@ impl SwitcherLayout {
             page_scroll: self.page_scroll,
             size_presets: sources.workspaces.size_presets.clone(),
             app_pinned_setups: sources.workspaces.app_pinned_setups.clone(),
+            clipboard_full_height: false,
         }
     }
 

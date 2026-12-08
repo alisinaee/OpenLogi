@@ -1330,7 +1330,8 @@ impl Agent for MockAgent {
             SwitcherWorkspaceAction::OpenWorkspaces
             | SwitcherWorkspaceAction::PinAppSetup { .. }
             | SwitcherWorkspaceAction::UnpinAppSetup { .. }
-            | SwitcherWorkspaceAction::PinCurrentAppSetup { .. } => Ok(()),
+            | SwitcherWorkspaceAction::PinCurrentAppSetup { .. }
+            | SwitcherWorkspaceAction::App { .. } => Ok(()),
             SwitcherWorkspaceAction::AutoLayoutDisplay {
                 display_uuid,
                 preset,

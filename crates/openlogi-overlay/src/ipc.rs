@@ -9,6 +9,7 @@
 //! is briefly slow.
 
 use std::{
+    collections::VecDeque,
     future::Future,
     pin::Pin,
     time::{Duration, Instant},
@@ -76,6 +77,16 @@ pub(crate) enum OverlayCommand {
 impl OverlayCommand {
     pub(crate) const fn is_terminal(&self) -> bool {
         matches!(self, Self::Activate { .. } | Self::Cancel { .. })
+    }
+
+    /// Whether this is an Actions Ring update, where only the newest one
+    /// matters. Every other command is a separate choice of the user's: it is
+    /// sent in order, never folded into another, and never cancels one.
+    pub(crate) const fn is_ring(&self) -> bool {
+        matches!(
+            self,
+            Self::Hover { .. } | Self::Activate { .. } | Self::Cancel { .. }
+        )
     }
 }
 
@@ -401,6 +412,8 @@ const GIVE_UP_AFTER: Duration = Duration::from_mins(1);
 
 /// How long to wait between attempts to reach an agent.
 const RETRY_PERIOD: Duration = Duration::from_secs(1);
+/// How long the agent may take over one App Switcher workspace action.
+const WORKSPACE_ACTION_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How long to wait after a connection is lost before opening the next.
 const RECONNECT_PAUSE: Duration = Duration::from_millis(250);
@@ -551,6 +564,10 @@ async fn send_command(client: &AgentClient, command: OverlayCommand) -> bool {
             client.switcher_clipboard_action(ctx, action).await.is_ok()
         }
         OverlayCommand::SwitcherWorkspace(action) => {
+            // Opening an app that is not running waits for its first window,
+            // which an editor can take most of the default 10 s to show.
+            let mut ctx = ctx;
+            ctx.deadline = Instant::now() + WORKSPACE_ACTION_DEADLINE;
             client.switcher_workspace_action(ctx, action).await.is_ok()
         }
         OverlayCommand::WindowApply { target, placement } => client
@@ -586,17 +603,30 @@ async fn send_commands_with<C>(
     mut send: impl for<'a> FnMut(&'a C, OverlayCommand) -> CommandFuture<'a, bool>,
 ) {
     let mut client = None;
-    while let Some(mut command) = rx.recv().await {
-        while let Ok(next) = rx.try_recv() {
-            command = coalesce_command(command, next);
-        }
+    let mut backlog = VecDeque::new();
+    loop {
+        let mut command = match backlog.pop_front() {
+            Some(command) => command,
+            None => match rx.recv().await {
+                Some(command) => command,
+                None => return,
+            },
+        };
         let mut deadline = command_deadline(&command);
         loop {
             while let Ok(next) = rx.try_recv() {
-                (command, deadline) = merge_pending(&command, deadline, next);
+                (command, deadline) = absorb(&command, deadline, &mut backlog, next);
             }
             if client.is_none() {
-                match await_command_attempt(rx, command.clone(), deadline, connect_client()).await {
+                match await_command_attempt(
+                    rx,
+                    &mut backlog,
+                    command.clone(),
+                    deadline,
+                    connect_client(),
+                )
+                .await
+                {
                     CommandAttempt::Completed(connected) => client = connected,
                     CommandAttempt::Superseded(next, next_deadline) => {
                         command = next;
@@ -609,7 +639,7 @@ async fn send_commands_with<C>(
             }
             let Some(active) = client.as_ref() else {
                 let Some((next, next_deadline)) =
-                    wait_for_retry(rx, command.clone(), deadline).await
+                    wait_for_retry(rx, &mut backlog, command.clone(), deadline).await
                 else {
                     break;
                 };
@@ -619,6 +649,7 @@ async fn send_commands_with<C>(
             };
             match await_command_attempt(
                 rx,
+                &mut backlog,
                 command.clone(),
                 deadline,
                 send(active, command.clone()),
@@ -634,7 +665,8 @@ async fn send_commands_with<C>(
                 CommandAttempt::Completed(true) | CommandAttempt::Expired => break,
                 CommandAttempt::Closed => return,
             }
-            let Some((next, next_deadline)) = wait_for_retry(rx, command.clone(), deadline).await
+            let Some((next, next_deadline)) =
+                wait_for_retry(rx, &mut backlog, command.clone(), deadline).await
             else {
                 break;
             };
@@ -654,6 +686,7 @@ enum CommandAttempt<T> {
 
 async fn await_command_attempt<T>(
     rx: &mut mpsc::UnboundedReceiver<OverlayCommand>,
+    backlog: &mut VecDeque<OverlayCommand>,
     command: OverlayCommand,
     deadline: Option<Instant>,
     attempt: impl Future<Output = T>,
@@ -666,9 +699,9 @@ async fn await_command_attempt<T>(
                 let Some(next) = next else {
                     return CommandAttempt::Closed;
                 };
-                let mut pending = merge_pending(&command, deadline, next);
+                let mut pending = absorb(&command, deadline, backlog, next);
                 while let Ok(next) = rx.try_recv() {
-                    pending = merge_pending(&pending.0, pending.1, next);
+                    pending = absorb(&pending.0, pending.1, backlog, next);
                 }
                 if pending.0 != command {
                     return CommandAttempt::Superseded(pending.0, pending.1);
@@ -707,8 +740,29 @@ fn merge_pending(
     (pending, deadline)
 }
 
+/// Take `next` in while `command` waits or is in flight: a ring update folds
+/// into a ring command; anything else queues behind it in `backlog`.
+fn absorb(
+    command: &OverlayCommand,
+    deadline: Option<Instant>,
+    backlog: &mut VecDeque<OverlayCommand>,
+    next: OverlayCommand,
+) -> (OverlayCommand, Option<Instant>) {
+    if command.is_ring() && next.is_ring() && backlog.is_empty() {
+        return merge_pending(command, deadline, next);
+    }
+    match backlog.back_mut() {
+        Some(last) if last.is_ring() && next.is_ring() => {
+            *last = coalesce_command(last.clone(), next);
+        }
+        _ => backlog.push_back(next),
+    }
+    (command.clone(), deadline)
+}
+
 async fn wait_for_retry(
     rx: &mut mpsc::UnboundedReceiver<OverlayCommand>,
+    backlog: &mut VecDeque<OverlayCommand>,
     command: OverlayCommand,
     deadline: Option<Instant>,
 ) -> Option<(OverlayCommand, Option<Instant>)> {
@@ -718,9 +772,9 @@ async fn wait_for_retry(
     tokio::select! {
         () = tokio::time::sleep(Duration::from_millis(100)) => Some((command, deadline)),
         next = rx.recv() => {
-            let mut pending = merge_pending(&command, deadline, next?);
+            let mut pending = absorb(&command, deadline, backlog, next?);
             while let Ok(next) = rx.try_recv() {
-                pending = merge_pending(&pending.0, pending.1, next);
+                pending = absorb(&pending.0, pending.1, backlog, next);
             }
             Some(pending)
         }

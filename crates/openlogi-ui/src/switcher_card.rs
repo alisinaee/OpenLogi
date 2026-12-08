@@ -20,9 +20,10 @@ use openlogi_core::binding::ActionRingIcon;
 use openlogi_core::clipboard::{ClipKind, ClipSummary, TextDirection};
 use openlogi_core::switcher_layout::{
     AppStatus, CLIPBOARD_FOOTER_H, CLIPBOARD_GRID_CARD_H, CLIPBOARD_GRID_GAP, CLIPBOARD_LIST_GAP,
-    CLIPBOARD_LIST_ROW_H, CanvasView, ClipboardSectionMode, Freshness, Material, MonthGrid,
-    NetworkTarget, Reading, Rect, RowKind, StatusColors, StatusStyle, TileStyle, TileTint,
-    ViewEntry, ViewRow, Visibility, Widget, WidgetView, clipboard_grid_columns, logical_px,
+    CLIPBOARD_LIST_ROW_H, CLIPBOARD_PAGE_HISTORY_ROW, CanvasView, ClipboardSectionMode, Freshness,
+    Material, MonthGrid, NetworkTarget, Reading, Rect, RowKind, StatusColors, StatusStyle,
+    TileStyle, TileTint, ViewEntry, ViewRow, Visibility, Widget, WidgetView,
+    clipboard_grid_columns, logical_px,
 };
 
 /// Muted hues for the letter a tile falls back to when it has no icon.
@@ -2101,8 +2102,13 @@ fn widget_face(face: &Face<'_>, view: &WidgetView) -> AnyElement {
     decorate_tile_shell(shell, p, &chrome, corner, selected, scale).into_any_element()
 }
 
-/// Sleek pill tabs across the top of a multi-page card: active tab elevated with
-/// a centered accent bar, pointed/hovered tab outlined with a soft accent wash.
+/// Sleek pill tabs across the top of a multi-page card: quiet resting slots,
+/// a single bordered active capsule that glides continuously between tabs as
+/// `tab_delta_tabs` moves, and labels layered on top.
+#[expect(
+    clippy::too_many_lines,
+    reason = "composes base tab slots, sliding bordered capsule with shadows/accent bar, and proximity-lit labels"
+)]
 fn page_tabs(
     p: &Palette,
     view: &CanvasView,
@@ -2111,26 +2117,146 @@ fn page_tabs(
     tab_delta_tabs: f32,
 ) -> Vec<AnyElement> {
     let at = |v: u32| px(logical_px(v) * scale);
-    let tab_radius = px(9.0 * scale * p.radius_scale);
+    let tab_radius_f = 9.0 * scale * p.radius_scale;
+    let tab_radius = px(tab_radius_f);
     let mut tabs: Vec<AnyElement> = Vec::new();
+
+    // 1. Base slots: quiet background pills and soft hover border/tint.
     for (index, rect) in view.tabs.iter().enumerate() {
-        let current = usize::from(view.page) == index;
         let pointed = view.tab_cursor.is_some_and(|tab| usize::from(tab) == index);
-        let name = view.pages.get(index).map_or("", String::as_str);
         let bg = if pointed {
-            p.accent_soft
-        } else if current {
-            p.tab_active
+            Hsla {
+                a: p.accent_soft.a * 0.55,
+                ..p.accent_soft
+            }
         } else {
             p.surface_muted
         };
         let border = if pointed {
-            p.accent
-        } else if current {
-            p.tile_border
+            Hsla {
+                a: 0.45,
+                ..p.accent
+            }
         } else {
             gpui::transparent_black()
         };
+        tabs.push(
+            div()
+                .absolute()
+                .left(at(rect.x))
+                .top(at(rect.y))
+                .w(at(rect.w))
+                .h(at(rect.h))
+                .rounded(tab_radius)
+                .border(px(if pointed { 1.0 } else { 0.0 }))
+                .border_color(border)
+                .bg(bg)
+                .into_any_element(),
+        );
+    }
+
+    // 2. Sliding bordered active capsule following `page + tab_delta_tabs`.
+    let last = u8::try_from(view.tabs.len().saturating_sub(1)).unwrap_or(u8::MAX);
+    let last_f = f32::from(last);
+    let raw_target_f = f32::from(view.page) + tab_delta_tabs;
+    let clamped_f = raw_target_f.clamp(0.0, last_f);
+    if let Some(active_rect) = view.tabs.get(usize::from(view.page)) {
+        let lo = (0..=last)
+            .rev()
+            .find(|&i| f32::from(i) <= clamped_f)
+            .unwrap_or(0);
+        let hi = lo.saturating_add(1).min(last);
+        let frac = clamped_f - f32::from(lo);
+        let (lo, hi) = (usize::from(lo), usize::from(hi));
+        let r0 = view.tabs.get(lo).copied().unwrap_or(*active_rect);
+        let r1 = view.tabs.get(hi).copied().unwrap_or(r0);
+        let interp_x = logical_px(r0.x) + (logical_px(r1.x) - logical_px(r0.x)) * frac;
+        let interp_w = logical_px(r0.w) + (logical_px(r1.w) - logical_px(r0.w)) * frac;
+        let capsule_w = interp_w * scale;
+        let overshoot = (raw_target_f - clamped_f).clamp(-0.14, 0.14);
+        let capsule_x = interp_x * scale + overshoot * capsule_w * 0.18;
+        let bar_w = (capsule_w * 0.30).clamp(14.0 * scale, 32.0 * scale);
+        let bar_h = (2.5 * scale).max(1.5);
+        let border_col = Hsla {
+            a: if p.light { 0.72 } else { 0.85 },
+            ..p.accent
+        };
+        tabs.push(
+            div()
+                .absolute()
+                .left(px(capsule_x))
+                .top(at(active_rect.y))
+                .w(px(capsule_w))
+                .h(at(active_rect.h))
+                .rounded(tab_radius)
+                .border(px((1.5 * scale).max(1.0)))
+                .border_color(border_col)
+                .bg(p.tab_active)
+                .overflow_hidden()
+                .shadow(vec![
+                    BoxShadow {
+                        color: Hsla {
+                            a: 0.24,
+                            ..p.shadow
+                        },
+                        offset: point(px(0.0), px((2.0 * scale).max(0.5))),
+                        blur_radius: px((8.0 * scale).max(1.5)),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    },
+                    BoxShadow {
+                        color: Hsla {
+                            a: 0.55,
+                            ..p.accent_glow
+                        },
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px((10.0 * scale).max(2.0)),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    },
+                ])
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(tab_radius_f * 0.6))
+                        .right(px(tab_radius_f * 0.6))
+                        .h(px(1.0))
+                        .bg(Hsla {
+                            a: 0.30,
+                            ..p.tile_highlight
+                        }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left(px((capsule_w - bar_w) * 0.5))
+                        .w(px(bar_w))
+                        .h(px(bar_h))
+                        .rounded_full()
+                        .bg(p.accent),
+                )
+                .into_any_element(),
+        );
+    }
+
+    // 3. Tab labels layered on top of the gliding capsule.
+    for (index, rect) in view.tabs.iter().enumerate() {
+        let pointed = view.tab_cursor.is_some_and(|tab| usize::from(tab) == index);
+        let name = view.pages.get(index).map_or("", String::as_str);
+        let idx_f = f32::from(u8::try_from(index).unwrap_or(u8::MAX));
+        let proximity = (1.0 - (idx_f - clamped_f).abs()).clamp(0.0, 1.0);
+        let weight = if proximity > 0.45 || pointed {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
+        let color = mix(
+            p.label,
+            p.text,
+            proximity.max(if pointed { 0.85 } else { 0.0 }),
+        );
         tabs.push(
             div()
                 .absolute()
@@ -2142,52 +2268,11 @@ fn page_tabs(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(tab_radius)
-                .border(px(if pointed { 1.5 } else { 1.0 }))
-                .border_color(border)
-                .bg(bg)
                 .overflow_hidden()
                 .text_size(px((13.0 * scale).max(5.0)))
-                .font_weight(if current || pointed {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if current || pointed { p.text } else { p.label })
+                .font_weight(weight)
+                .text_color(color)
                 .child(div().truncate().child(page_title(index, name)))
-                .into_any_element(),
-        );
-    }
-    if let Some(active_rect) = view.tabs.get(usize::from(view.page)) {
-        // A page index is a `u8`, so the tab count and positions fit `u8`.
-        let last = u8::try_from(view.tabs.len().saturating_sub(1)).unwrap_or(u8::MAX);
-        let cur_f = f32::from(view.page);
-        let target_f = (cur_f + tab_delta_tabs).clamp(0.0, f32::from(last));
-        let lo = (0..=last)
-            .rev()
-            .find(|&i| f32::from(i) <= target_f)
-            .unwrap_or(0);
-        let hi = lo.saturating_add(1).min(last);
-        let frac = target_f - f32::from(lo);
-        let (lo, hi) = (usize::from(lo), usize::from(hi));
-        let r0 = view.tabs.get(lo).copied().unwrap_or(*active_rect);
-        let r1 = view.tabs.get(hi).copied().unwrap_or(r0);
-        let interp_x = logical_px(r0.x) + (logical_px(r1.x) - logical_px(r0.x)) * frac;
-        let interp_w = logical_px(r0.w) + (logical_px(r1.w) - logical_px(r0.w)) * frac;
-        let tab_w = interp_w * scale;
-        let bar_w = (tab_w * 0.28).clamp(12.0 * scale, 26.0 * scale);
-        let bar_x = interp_x * scale + (tab_w - bar_w) * 0.5;
-        let bar_h = (2.0 * scale).max(1.0);
-        let bar_y = (logical_px(active_rect.y) + logical_px(active_rect.h)) * scale - bar_h;
-        tabs.push(
-            div()
-                .absolute()
-                .left(px(bar_x))
-                .top(px(bar_y))
-                .w(px(bar_w))
-                .h(px(bar_h))
-                .rounded_full()
-                .bg(p.accent)
                 .into_any_element(),
         );
     }
@@ -2280,7 +2365,7 @@ pub fn canvas_card(
 #[derive(Clone, Debug)]
 pub struct ClipboardLabels {
     /// Action pill on each clipboard item.
-    pub paste: SharedString,
+    pub copy: SharedString,
     /// Shown when clipboard history is disabled in Settings.
     pub disabled: SharedString,
     /// Shown when clipboard history is enabled but empty.
@@ -2306,7 +2391,7 @@ pub struct ClipboardLabels {
 impl Default for ClipboardLabels {
     fn default() -> Self {
         Self {
-            paste: SharedString::from("Paste"),
+            copy: SharedString::from("Copy"),
             disabled: SharedString::from("Clipboard history is off"),
             empty: SharedString::from("No clipboard history yet"),
             empty_pinned: SharedString::from("Nothing pinned yet"),
@@ -2334,8 +2419,8 @@ pub struct ClipboardItemRects {
     pub pin_btn: Rect,
     /// Delete button rectangle inside `card`.
     pub delete_btn: Rect,
-    /// Paste-now button rectangle inside `card`.
-    pub paste_btn: Rect,
+    /// Copy-now button rectangle inside `card`.
+    pub copy_btn: Rect,
 }
 
 /// The view controls in a [`RowKind::Clipboard`] section's title band.
@@ -2347,6 +2432,8 @@ pub struct ClipboardHeaderRects {
     pub grid: Rect,
     /// Show only pinned items, or everything.
     pub pinned: Rect,
+    /// Toggle full-screen-height expansion (dedicated Clipboard page only).
+    pub full_height: Option<Rect>,
     /// Open the full clipboard panel.
     pub open_panel: Rect,
 }
@@ -2373,9 +2460,11 @@ pub struct ClipboardSectionLayout {
     pub shown: usize,
 }
 
-/// Width of a clipboard section's scrollbar track, and the room it takes.
-const CLIP_SCROLL_W: u32 = 4;
-const CLIP_SCROLL_ROOM: u32 = 10;
+/// Width of a clipboard section's scrollbar track, drawn in the card's margin
+/// just right of the section so the items span the same width as the tiles.
+const CLIP_SCROLL_W: u32 = 3;
+/// Gap between the section's right edge and its scrollbar.
+const CLIP_SCROLL_GAP: u32 = 4;
 /// Width of the footer's Show more button.
 const CLIP_MORE_W: u32 = 96;
 
@@ -2427,13 +2516,12 @@ pub fn clipboard_scroll(row: &ViewRow) -> ClipScroll {
     }
 }
 
-/// The part of a section's body its items scroll in: all but the footer,
-/// and the scrollbar's room on the right (kept even when nothing scrolls,
-/// so the grid does not change its columns when it starts to).
+/// The part of a section's body its items scroll in: all but the footer.
+/// It spans the body's full width, as the core layout counts the grid's
+/// columns from; the scrollbar sits outside it, in the card's margin.
 #[must_use]
 pub fn clipboard_items_area(body: Rect) -> Rect {
     Rect {
-        w: body.w.saturating_sub(CLIP_SCROLL_ROOM),
         h: body
             .h
             .saturating_sub(CLIPBOARD_FOOTER_H + CLIPBOARD_LIST_GAP),
@@ -2441,45 +2529,54 @@ pub fn clipboard_items_area(body: Rect) -> Rect {
     }
 }
 
-/// Size of one header control in the title band.
-const CLIP_HEADER_BTN_W: u32 = 24;
+/// Height of the header controls, centred on the title band.
+const CLIP_CTRL_H: u32 = 20;
+/// Width of one half of the list/grid segmented control.
+const CLIP_SEG_W: u32 = 26;
+/// Width of a header icon button (pinned only, open panel).
+const CLIP_ICON_BTN_W: u32 = 22;
+/// Inset of the selected segment's pill inside the segmented track.
+const CLIP_SEG_INSET: u32 = 2;
 /// Size of an item's icon buttons (pin, delete) in list mode.
-const CLIP_LIST_BTN: u32 = 26;
+const CLIP_LIST_BTN: u32 = 24;
 /// Size of an item's icon buttons in grid mode.
 const CLIP_GRID_BTN: u32 = 22;
+/// Width of an item's Copy button in list and grid mode.
+const CLIP_COPY_W: u32 = 64;
+/// Inner padding of an item card.
+const CLIP_CARD_PAD: u32 = 10;
+/// Inset of a card's buttons from its edges.
+const CLIP_BTN_INSET: u32 = 6;
 
-fn clipboard_header_rects(title: Rect) -> ClipboardHeaderRects {
-    let h = title.h;
-    let y = title.y;
+fn clipboard_header_rects(title: Rect, show_full_height: bool) -> ClipboardHeaderRects {
+    let y = (title.y + title.h / 2).saturating_sub(CLIP_CTRL_H / 2);
     let right = title.x + title.w;
-    let open_panel = Rect {
-        x: right.saturating_sub(CLIP_HEADER_BTN_W),
+    let at = |x: u32, w: u32| Rect {
+        x,
         y,
-        w: CLIP_HEADER_BTN_W,
-        h,
+        w,
+        h: CLIP_CTRL_H,
     };
-    let pinned = Rect {
-        x: open_panel.x.saturating_sub(CLIP_HEADER_BTN_W + 6),
-        y,
-        w: CLIP_HEADER_BTN_W,
-        h,
-    };
-    let grid = Rect {
-        x: pinned.x.saturating_sub(CLIP_HEADER_BTN_W + 6),
-        y,
-        w: CLIP_HEADER_BTN_W,
-        h,
-    };
-    let list = Rect {
-        x: grid.x.saturating_sub(CLIP_HEADER_BTN_W),
-        y,
-        w: CLIP_HEADER_BTN_W,
-        h,
-    };
+    let open_panel = at(right.saturating_sub(CLIP_ICON_BTN_W), CLIP_ICON_BTN_W);
+    let full_height = show_full_height.then(|| {
+        at(
+            open_panel.x.saturating_sub(CLIP_ICON_BTN_W + 2),
+            CLIP_ICON_BTN_W,
+        )
+    });
+    let anchor_x = full_height.map_or(open_panel.x, |fh| fh.x);
+    let pinned = at(
+        anchor_x.saturating_sub(CLIP_ICON_BTN_W + 2),
+        CLIP_ICON_BTN_W,
+    );
+    // The segmented control, then a gap, then the icon buttons.
+    let grid = at(pinned.x.saturating_sub(CLIP_SEG_W + 8), CLIP_SEG_W);
+    let list = at(grid.x.saturating_sub(CLIP_SEG_W), CLIP_SEG_W);
     ClipboardHeaderRects {
         list,
         grid,
         pinned,
+        full_height,
         open_panel,
     }
 }
@@ -2493,7 +2590,9 @@ pub fn clipboard_section_layout(row: &ViewRow) -> Option<ClipboardSectionLayout>
     }
     let clip = row.clipboard.as_ref()?;
     let body = row.body;
-    let header = row.title.map(clipboard_header_rects);
+    let header = row
+        .title
+        .map(|title| clipboard_header_rects(title, row.id == CLIPBOARD_PAGE_HISTORY_ROW));
     if !clip.enabled || clip.items.is_empty() {
         let btn_w = body.w.min(132);
         let btn_h = 26_u32.min(body.h);
@@ -2548,7 +2647,7 @@ pub fn clipboard_section_layout(row: &ViewRow) -> Option<ClipboardSectionLayout>
         h: footer.h.saturating_sub(2),
     };
     let scroll_track = scrolls.then_some(Rect {
-        x: body.x + body.w.saturating_sub(CLIP_SCROLL_W),
+        x: body.x + body.w + CLIP_SCROLL_GAP,
         y: area.y,
         w: CLIP_SCROLL_W,
         h: area.h,
@@ -2593,22 +2692,23 @@ fn clipboard_list_rects(body: Rect, clip_items: &[ClipSummary]) -> Vec<Clipboard
             w: body.w,
             h: CLIPBOARD_LIST_ROW_H,
         };
-        let paste_w = 60_u32.min(card.w.saturating_sub(16));
+        let copy_w = CLIP_COPY_W.min(card.w.saturating_sub(16));
         let btn_y = card.y + card.h.saturating_sub(CLIP_LIST_BTN) / 2;
-        let paste_btn = Rect {
-            x: card.x + card.w.saturating_sub(paste_w + 9),
+        let inset = card.h.saturating_sub(CLIP_LIST_BTN) / 2;
+        let copy_btn = Rect {
+            x: card.x + card.w.saturating_sub(copy_w + inset),
             y: btn_y,
-            w: paste_w,
+            w: copy_w,
             h: CLIP_LIST_BTN,
         };
         let delete_btn = Rect {
-            x: paste_btn.x.saturating_sub(CLIP_LIST_BTN + 6),
+            x: copy_btn.x.saturating_sub(CLIP_LIST_BTN + 6),
             y: btn_y,
             w: CLIP_LIST_BTN,
             h: CLIP_LIST_BTN,
         };
         let pin_btn = Rect {
-            x: delete_btn.x.saturating_sub(CLIP_LIST_BTN + 4),
+            x: delete_btn.x.saturating_sub(CLIP_LIST_BTN + 2),
             y: btn_y,
             w: CLIP_LIST_BTN,
             h: CLIP_LIST_BTN,
@@ -2618,7 +2718,7 @@ fn clipboard_list_rects(body: Rect, clip_items: &[ClipSummary]) -> Vec<Clipboard
             card,
             pin_btn,
             delete_btn,
-            paste_btn,
+            copy_btn,
         });
     }
     items
@@ -2628,14 +2728,17 @@ fn clipboard_grid_rects(body: Rect, clip_items: &[ClipSummary]) -> Vec<Clipboard
     let mut items = Vec::new();
     let cols = clipboard_grid_columns(body.w).max(1);
     let gap = CLIPBOARD_GRID_GAP;
-    let col_w = body.w.saturating_sub(gap * (cols - 1)) / cols;
+    // Each column's edges are rounded from the exact split, so every gap is
+    // `gap` and the last column ends flush with the body, as the tiles do.
+    let edge = |col: u32| col * (body.w + gap) / cols;
     for (idx, item) in clip_items.iter().enumerate() {
         let Ok(slot_idx) = u32::try_from(idx) else {
             break;
         };
         let col = slot_idx % cols;
         let line = slot_idx / cols;
-        let x = body.x + col * (col_w + gap);
+        let x = body.x + edge(col);
+        let col_w = edge(col + 1).saturating_sub(edge(col) + gap);
         let y = body.y + line * (CLIPBOARD_GRID_CARD_H + gap);
         if y + CLIPBOARD_GRID_CARD_H > body.y + body.h {
             break;
@@ -2647,21 +2750,21 @@ fn clipboard_grid_rects(body: Rect, clip_items: &[ClipSummary]) -> Vec<Clipboard
             h: CLIPBOARD_GRID_CARD_H,
         };
         let pin_btn = Rect {
-            x: card.x + card.w.saturating_sub(CLIP_GRID_BTN + 6),
-            y: card.y + 6,
+            x: card.x + card.w.saturating_sub(CLIP_GRID_BTN + CLIP_BTN_INSET),
+            y: card.y + CLIP_BTN_INSET,
             w: CLIP_GRID_BTN,
             h: CLIP_GRID_BTN,
         };
-        let paste_w = 54_u32.min(card.w.saturating_sub(12));
-        let paste_btn = Rect {
-            x: card.x + card.w.saturating_sub(paste_w + 6),
-            y: card.y + card.h.saturating_sub(CLIP_GRID_BTN + 6),
-            w: paste_w,
+        let copy_w = CLIP_COPY_W.min(card.w.saturating_sub(2 * CLIP_BTN_INSET));
+        let copy_btn = Rect {
+            x: card.x + card.w.saturating_sub(copy_w + CLIP_BTN_INSET),
+            y: card.y + card.h.saturating_sub(CLIP_GRID_BTN + CLIP_BTN_INSET),
+            w: copy_w,
             h: CLIP_GRID_BTN,
         };
         let delete_btn = Rect {
-            x: paste_btn.x.saturating_sub(CLIP_GRID_BTN + 4),
-            y: paste_btn.y,
+            x: copy_btn.x.saturating_sub(CLIP_GRID_BTN + 2),
+            y: copy_btn.y,
             w: CLIP_GRID_BTN,
             h: CLIP_GRID_BTN,
         };
@@ -2670,7 +2773,7 @@ fn clipboard_grid_rects(body: Rect, clip_items: &[ClipSummary]) -> Vec<Clipboard
             card,
             pin_btn,
             delete_btn,
-            paste_btn,
+            copy_btn,
         });
     }
     items
@@ -2809,16 +2912,85 @@ fn clip_header_title(
         .into_any_element()
 }
 
+/// The corner radius of a clipboard control (icon button, segment, Paste)
+/// drawn at `scale`. The overlay rounds its hover layer to the same corners.
+#[must_use]
+pub fn clip_control_radius(scale: f32, radius_scale: f32) -> Pixels {
+    px((6.0 * scale * radius_scale).max(2.0))
+}
+
+/// The corner radius of the clipboard item card `rect` drawn at `scale`: the
+/// one a tile of that size has, so the cards match the tiles above them.
+#[must_use]
+pub fn clip_card_radius(rect: Rect, scale: f32, radius_scale: f32) -> Pixels {
+    tile_radius_scaled(
+        logical_px(rect.w) * scale,
+        logical_px(rect.h) * scale,
+        scale,
+        radius_scale,
+    )
+}
+
+/// The wash a pointer over a clipboard control lays on it, or with `pressed`
+/// a press does; `danger` for a destructive one (delete).
+#[must_use]
+pub fn clip_hover_fill(p: &Palette, danger: bool, pressed: bool) -> Hsla {
+    let base = if danger { p.alert } else { p.text };
+    let a = match (danger, pressed) {
+        (true, false) => 0.16,
+        (true, true) => 0.26,
+        (false, false) => 0.08,
+        (false, true) => 0.14,
+    };
+    Hsla { a, ..base }
+}
+
+/// A square-ish icon button with no fill at rest; `active` gives it the
+/// accent wash and an accent glyph, the selected state.
+fn clip_icon_button(
+    p: &Palette,
+    (left, top, width, height): (Pixels, Pixels, Pixels, Pixels),
+    icon: &'static str,
+    active: bool,
+    scale: f32,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .left(left)
+        .top(top)
+        .w(width)
+        .h(height)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(clip_control_radius(scale, p.radius_scale))
+        .when(active, |el| el.bg(p.accent_soft))
+        .child(
+            svg()
+                .path(icon)
+                .size(px((12.0 * scale).max(5.0)))
+                .flex_none()
+                .text_color(if active { p.accent } else { p.label }),
+        )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "composes header title, segmented layout switch, pin filter, full-height toggle, and open-panel button"
+)]
 fn clip_section_header(
     palette: &Palette,
     title_rect: Rect,
     header: ClipboardHeaderRects,
     title: &str,
     clip: &openlogi_core::switcher_layout::ClipboardViewData,
+    full_height_active: bool,
     scale: f32,
     labels: &ClipboardLabels,
 ) -> AnyElement {
     let at = |v: u32| px(logical_px(v) * scale);
+    let frame = |rect: Rect| (at(rect.x), at(rect.y), at(rect.w), at(rect.h));
     let note = if clip.paused {
         labels.paused.clone()
     } else if clip.enabled && !clip.items.is_empty() {
@@ -2829,42 +3001,69 @@ fn clip_section_header(
         SharedString::default()
     };
     let controls_w = header.open_panel.x + header.open_panel.w - header.list.x;
-    let icon_btn = |rect: Rect, icon: &'static str, active: bool| {
+    let radius = clip_control_radius(scale, palette.radius_scale);
+    // The list/grid choice is one segmented control: a recessed track with
+    // the chosen half raised on it, as the page tabs raise the current page.
+    let track = Rect {
+        w: header.grid.x + header.grid.w - header.list.x,
+        ..header.list
+    };
+    let segment = |rect: Rect, icon: &'static str, chosen: bool| {
+        let inset = CLIP_SEG_INSET;
         div()
             .absolute()
-            .left(at(rect.x))
-            .top(at(rect.y))
-            .w(at(rect.w))
-            .h(at(rect.h))
+            .left(at(rect.x - track.x + inset))
+            .top(at(inset))
+            .w(at(rect.w.saturating_sub(2 * inset)))
+            .h(at(rect.h.saturating_sub(2 * inset)))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px((5.0 * scale).max(2.0)))
-            .when(active, |el| el.bg(palette.accent_soft))
+            .rounded(px((4.5 * scale * palette.radius_scale).max(1.5)))
+            .when(chosen, |el| {
+                el.bg(palette.tab_active)
+                    .border_1()
+                    .border_color(palette.tile_border)
+                    .shadow(vec![BoxShadow {
+                        color: Hsla {
+                            a: 0.18,
+                            ..palette.shadow
+                        },
+                        offset: point(px(0.0), px(0.5 * scale)),
+                        blur_radius: px(1.5 * scale),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
+            })
             .child(
                 svg()
                     .path(icon)
                     .size(px((11.0 * scale).max(5.0)))
                     .flex_none()
-                    .text_color(if active {
-                        palette.accent
-                    } else {
-                        palette.label
-                    }),
+                    .text_color(if chosen { palette.text } else { palette.label }),
             )
     };
-    let segment = div()
-        .absolute()
-        .left(at(header.list.x))
-        .top(at(header.list.y))
-        .w(at(header.list.w + header.grid.w))
-        .h(at(header.list.h))
-        .rounded(px((6.0 * scale).max(2.5)))
-        .border_1()
-        .border_color(palette.tile_border);
     let mode = clip.mode;
-    let mut children = vec![
-        clip_header_title(
+    let segmented = div()
+        .absolute()
+        .left(at(track.x))
+        .top(at(track.y))
+        .w(at(track.w))
+        .h(at(track.h))
+        .rounded(radius)
+        .bg(palette.surface_muted)
+        .child(segment(
+            header.list,
+            "action-icons/list.svg",
+            mode == ClipboardSectionMode::List,
+        ))
+        .child(segment(
+            header.grid,
+            "action-icons/layout-grid.svg",
+            mode == ClipboardSectionMode::Grid,
+        ));
+    div()
+        .child(clip_header_title(
             palette,
             title_rect,
             controls_w,
@@ -2872,31 +3071,32 @@ fn clip_section_header(
             note,
             clip.paused,
             scale,
-        ),
-        segment.into_any_element(),
-    ];
-    children.push(
-        icon_btn(
-            header.list,
-            "action-icons/list.svg",
-            mode == ClipboardSectionMode::List,
-        )
-        .into_any_element(),
-    );
-    children.push(
-        icon_btn(
-            header.grid,
-            "action-icons/layout-grid.svg",
-            mode == ClipboardSectionMode::Grid,
-        )
-        .into_any_element(),
-    );
-    children
-        .push(icon_btn(header.pinned, "action-icons/pin.svg", clip.pinned_only).into_any_element());
-    children.push(
-        icon_btn(header.open_panel, "action-icons/external-link.svg", false).into_any_element(),
-    );
-    div().children(children).into_any_element()
+        ))
+        .child(segmented)
+        .child(clip_icon_button(
+            palette,
+            frame(header.pinned),
+            "action-icons/pin.svg",
+            clip.pinned_only,
+            scale,
+        ))
+        .when_some(header.full_height, |el, fh_rect| {
+            el.child(clip_icon_button(
+                palette,
+                frame(fh_rect),
+                "action-icons/maximize.svg",
+                full_height_active,
+                scale,
+            ))
+        })
+        .child(clip_icon_button(
+            palette,
+            frame(header.open_panel),
+            "action-icons/external-link.svg",
+            false,
+            scale,
+        ))
+        .into_any_element()
 }
 
 #[expect(
@@ -2907,6 +3107,7 @@ fn render_clipboard_section(
     palette: &Palette,
     row: &ViewRow,
     standalone: bool,
+    full_height_active: bool,
     title: &str,
     icons: &BTreeMap<String, String>,
     scale: f32,
@@ -2922,7 +3123,14 @@ fn render_clipboard_section(
     };
     if let (Some(title_rect), Some(header)) = (row.title, layout.header) {
         children.push(clip_section_header(
-            palette, title_rect, header, title, clip, scale, labels,
+            palette,
+            title_rect,
+            header,
+            title,
+            clip,
+            full_height_active,
+            scale,
+            labels,
         ));
     }
     if !clip.enabled || clip.items.is_empty() {
@@ -3070,6 +3278,8 @@ fn clip_footer(
                 .child(SharedString::from(range)),
         )
         .when_some(more, |footer_el, more| {
+            // A quiet text button: accent label and glyph, no fill at rest;
+            // the overlay lays the hover wash over it.
             footer_el.child(
                 div()
                     .absolute()
@@ -3077,27 +3287,26 @@ fn clip_footer(
                     .top(at(more.y))
                     .w(at(more.w))
                     .h(at(more.h))
-                    .rounded(px((7.0 * scale).max(2.5)))
-                    .bg(palette.surface_muted)
-                    .border_1()
-                    .border_color(palette.tile_border)
+                    .rounded(clip_control_radius(scale, palette.radius_scale))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .gap(px((5.0 * scale).max(2.0)))
+                    .justify_end()
+                    .pr(px((6.0 * scale).max(2.0)))
+                    .gap(px((4.0 * scale).max(2.0)))
                     .child(
                         div()
-                            .text_size(px((10.0 * scale).max(4.5)))
+                            .truncate()
+                            .text_size(px((10.5 * scale).max(4.5)))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text)
+                            .text_color(palette.accent)
                             .child(label),
                     )
                     .child(
                         svg()
                             .path(icon)
-                            .size(px((10.0 * scale).max(4.5)))
+                            .size(px((11.0 * scale).max(4.5)))
                             .flex_none()
-                            .text_color(palette.label),
+                            .text_color(palette.accent),
                     ),
             )
         })
@@ -3310,80 +3519,65 @@ fn render_clipboard_item(
     };
     let border_col = if pinned {
         Hsla {
-            a: 0.55,
+            a: 0.5,
             ..palette.accent
         }
     } else {
         palette.tile_border
     };
-    let item_radius = px((10.0 * scale).max(3.0));
+    let item_radius = clip_card_radius(rects.card, scale, palette.radius_scale);
     let label = clip_item_label(item, style.show_contents, labels);
     let meta = clip_meta_line(item, style.now_ms);
     let is_rtl = style.show_contents && item.direction == TextDirection::Rtl;
 
-    let icon_button = |rect: Rect, icon: &'static str, active: bool| {
+    let frame = |rect: Rect| {
         let (x, y) = local(rects.card, rect);
-        div()
-            .absolute()
-            .left(at(x))
-            .top(at(y))
-            .w(at(rect.w))
-            .h(at(rect.h))
-            .rounded(px((7.0 * scale).max(2.5)))
-            .bg(if active {
-                palette.accent_soft
-            } else {
-                palette.surface_muted
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px((12.0 * scale).max(5.0)))
-                    .flex_none()
-                    .text_color(if active {
-                        palette.accent
-                    } else {
-                        palette.label
-                    }),
-            )
+        (at(x), at(y), at(rect.w), at(rect.h))
     };
-    let pin_el = icon_button(rects.pin_btn, "action-icons/pin.svg", pinned).into_any_element();
-    let delete_el =
-        icon_button(rects.delete_btn, "action-icons/trash-2.svg", false).into_any_element();
-    let (paste_x, paste_y) = local(rects.card, rects.paste_btn);
-    let paste_el = div()
+    let pin_el = clip_icon_button(
+        palette,
+        frame(rects.pin_btn),
+        "action-icons/pin.svg",
+        pinned,
+        scale,
+    )
+    .into_any_element();
+    let delete_el = clip_icon_button(
+        palette,
+        frame(rects.delete_btn),
+        "action-icons/trash-2.svg",
+        false,
+        scale,
+    )
+    .into_any_element();
+    let (copy_x, copy_y, copy_w, copy_h) = frame(rects.copy_btn);
+    // Secondary action button: copies the item without pasting.
+    let copy_el = div()
         .absolute()
-        .left(at(paste_x))
-        .top(at(paste_y))
-        .w(at(rects.paste_btn.w))
-        .h(at(rects.paste_btn.h))
-        .rounded(px((7.0 * scale).max(2.5)))
+        .left(copy_x)
+        .top(copy_y)
+        .w(copy_w)
+        .h(copy_h)
+        .rounded(clip_control_radius(scale, palette.radius_scale))
         .bg(palette.accent_soft)
-        .border_1()
-        .border_color(Hsla {
-            a: 0.35,
-            ..palette.accent
-        })
         .flex()
         .items_center()
         .justify_center()
         .gap(px((4.0 * scale).max(2.0)))
         .child(
             svg()
-                .path("action-icons/clipboard-paste.svg")
+                .path("action-icons/copy.svg")
                 .size(px((11.0 * scale).max(5.0)))
                 .flex_none()
                 .text_color(palette.accent),
         )
         .child(
             div()
-                .text_size(px((10.0 * scale).max(5.0)))
+                .truncate()
+                .text_size(px((10.5 * scale).max(5.0)))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text)
-                .child(labels.paste.clone()),
+                .text_color(palette.accent)
+                .child(labels.copy.clone()),
         )
         .into_any_element();
     let pin_badge = item.pin_key.map(|key| {
@@ -3391,9 +3585,10 @@ fn render_clipboard_item(
             .flex_none()
             .px(px((5.0 * scale).max(2.0)))
             .rounded(px((4.0 * scale).max(2.0)))
-            .bg(palette.accent_soft)
+            .bg(palette.surface_muted)
             .text_size(px((9.0 * scale).max(4.5)))
-            .font_weight(FontWeight::BOLD)
+            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(palette.accent)
             .child(SharedString::from(format!("⌘{key}")))
     });
@@ -3416,10 +3611,10 @@ fn render_clipboard_item(
             card.child(
                 div()
                     .absolute()
-                    .left(at(10))
+                    .left(at(CLIP_CARD_PAD))
                     .top_0()
                     .h_full()
-                    .w(at(text_right.saturating_sub(10)))
+                    .w(at(text_right.saturating_sub(CLIP_CARD_PAD)))
                     .flex()
                     .items_center()
                     .gap(px((10.0 * scale).max(3.0)))
@@ -3466,20 +3661,21 @@ fn render_clipboard_item(
             )
             .child(pin_el)
             .child(delete_el)
-            .child(paste_el)
+            .child(copy_el)
             .into_any_element()
         }
         ClipboardSectionMode::Grid => {
-            let pad = 8_u32;
+            let pad = CLIP_CARD_PAD;
             let image = style
                 .show_contents
                 .then_some(item.thumbnail_path.as_deref())
                 .flatten();
-            let content_top = pad + CLIP_GRID_BTN + 4;
+            // Below the header line (aligned with the pin), above the buttons.
+            let content_top = CLIP_BTN_INSET + CLIP_GRID_BTN + 4;
             let content_h = rects
                 .card
                 .h
-                .saturating_sub(content_top + CLIP_GRID_BTN + 10);
+                .saturating_sub(content_top + CLIP_GRID_BTN + CLIP_BTN_INSET + 4);
             let content = if let Some(path) = image {
                 div()
                     .absolute()
@@ -3514,7 +3710,7 @@ fn render_clipboard_item(
                 div()
                     .absolute()
                     .left(at(pad))
-                    .top(at(pad))
+                    .top(at(CLIP_BTN_INSET))
                     .w(at(header_w))
                     .h(at(CLIP_GRID_BTN))
                     .flex()
@@ -3541,7 +3737,7 @@ fn render_clipboard_item(
             .child(content)
             .child(pin_el)
             .child(delete_el)
-            .child(paste_el)
+            .child(copy_el)
             .into_any_element()
         }
     }
@@ -3614,13 +3810,31 @@ pub fn canvas_card_shell(
     page_title: &dyn Fn(usize, &str) -> SharedString,
     tab_delta_tabs: f32,
 ) -> gpui::Div {
+    canvas_card_shell_with_height(
+        view,
+        scale,
+        px(logical_px(view.h) * scale),
+        page_title,
+        tab_delta_tabs,
+    )
+}
+
+/// Like [`canvas_card_shell`] with an explicit scaled card height so height
+/// transitions animate smoothly between tabs.
+pub fn canvas_card_shell_with_height(
+    view: &CanvasView,
+    scale: f32,
+    height_px: Pixels,
+    page_title: &dyn Fn(usize, &str) -> SharedString,
+    tab_delta_tabs: f32,
+) -> gpui::Div {
     let at = |v: u32| px(logical_px(v) * scale);
     let palette = Palette::of(&view.appearance);
     let card_radius = card_radius(scale, palette.radius_scale);
     let is_liquid = view.appearance.material == Material::LiquidGlass;
     let tabs = page_tabs(&palette, view, scale, page_title, tab_delta_tabs);
     decorate_card_shell(
-        div().relative().w(at(view.w)).h(at(view.h)),
+        div().relative().w(at(view.w)).h(height_px),
         &palette,
         card_radius,
         scale,
@@ -3656,6 +3870,7 @@ pub fn canvas_card_rows(
                 &palette,
                 row,
                 view.clipboard_page == Some(view.page),
+                view.clipboard_full_height,
                 row_title(row).as_ref(),
                 &view.icons,
                 scale,
@@ -3925,7 +4140,9 @@ fn tile_stride(view: &CanvasView) -> f32 {
 mod tests {
     use super::*;
     use crate::action_icons::embedded_icon;
-    use openlogi_core::switcher_layout::{ClockStyle, ScriptWidget};
+    use openlogi_core::switcher_layout::{
+        ClockStyle, ScriptWidget, SwitcherLayout, SwitcherSources,
+    };
 
     #[test]
     fn a_keyboard_layout_shows_its_country_flag() {
@@ -4035,13 +4252,118 @@ mod tests {
         assert!(primary.s >= 0.45 && secondary.s >= 0.45);
         assert!((primary.h - secondary.h).abs() > 0.15);
     }
+
+    #[test]
+    fn a_clipboard_grid_spans_its_section_with_even_gaps_and_no_empty_band() {
+        use openlogi_core::clipboard::{ClipKind, ClipSummary, TextDirection};
+        use openlogi_core::switcher_layout::{
+            CLIPBOARD_GRID_CARD_H, CLIPBOARD_GRID_GAP, CLIPBOARD_LIST_GAP, SwitcherLayout,
+            SwitcherSources,
+        };
+        let mut layout = SwitcherLayout::default_layout();
+        let id = layout.add_row(RowKind::Clipboard).expect("room");
+        layout.set_clipboard_rows(id, 8).expect("rows");
+        layout
+            .set_clipboard_mode(id, ClipboardSectionMode::Grid)
+            .expect("grid");
+        let mut sources = SwitcherSources::default();
+        sources.clipboard.enabled = true;
+        sources.clipboard.items = (1..=40)
+            .map(|id| ClipSummary {
+                id,
+                kind: ClipKind::Text,
+                preview: format!("item {id}"),
+                direction: TextDirection::default(),
+                source_app_id: None,
+                source_app_name: None,
+                first_copied_ms: 0,
+                last_copied_ms: 0,
+                copy_count: 1,
+                byte_size: 6,
+                pin_key: None,
+                custom_title: None,
+                image_size: None,
+                file_count: 0,
+                swatch: None,
+                thumbnail_path: None,
+                preview_matches: Vec::new(),
+                title_matches: Vec::new(),
+            })
+            .collect();
+        let view = layout.view(&sources);
+        let row = view.rows.iter().find(|row| row.id == id).expect("section");
+        let clip = clipboard_section_layout(row).expect("layout");
+        let body = row.body;
+        let cols = clipboard_grid_columns(body.w);
+        let first_line: Vec<Rect> = clip
+            .items
+            .iter()
+            .take(cols as usize)
+            .map(|i| i.card)
+            .collect();
+        assert_eq!(first_line[0].x, body.x);
+        let last = first_line.last().expect("a line");
+        assert_eq!(last.x + last.w, body.x + body.w, "the grid ends flush");
+        for pair in first_line.windows(2) {
+            assert_eq!(pair[1].x - (pair[0].x + pair[0].w), CLIPBOARD_GRID_GAP);
+        }
+        let below = clip.items[cols as usize].card;
+        assert_eq!(
+            below.y - (first_line[0].y + first_line[0].h),
+            CLIPBOARD_GRID_GAP
+        );
+        // Two lines of cards, then the footer, and nothing under it.
+        let lines = 8_u32.div_ceil(cols);
+        let items_h = lines * CLIPBOARD_GRID_CARD_H + (lines - 1) * CLIPBOARD_GRID_GAP;
+        let footer = clip.footer.expect("footer");
+        assert_eq!(footer.y, body.y + items_h + CLIPBOARD_LIST_GAP);
+        assert_eq!(footer.y + footer.h, body.y + body.h);
+    }
+
+    #[test]
+    fn clipboard_header_shows_full_height_only_on_clipboard_page_history_row() {
+        let mut layout = SwitcherLayout::default_layout();
+        let main_id = layout.add_row(RowKind::Clipboard).expect("room");
+        let mut sources = SwitcherSources::default();
+        sources.clipboard.enabled = true;
+        let main_view = layout.view(&sources);
+        let main_row = main_view
+            .rows
+            .iter()
+            .find(|r| r.id == main_id)
+            .expect("main clipboard row");
+        let main_clip = clipboard_section_layout(main_row).expect("layout");
+        assert!(
+            main_clip.header.expect("header").full_height.is_none(),
+            "Main page clipboard row should not expose full-height toggle"
+        );
+
+        let clip_page = SwitcherLayout::clipboard_page(&layout, 0);
+        let clip_view = clip_page.view_page(&sources, &[String::new(), String::new()], 1);
+        let history_row = clip_view
+            .rows
+            .iter()
+            .find(|r| r.id == CLIPBOARD_PAGE_HISTORY_ROW)
+            .expect("history row");
+        let history_clip = clipboard_section_layout(history_row).expect("layout");
+        assert!(
+            history_clip.header.expect("header").full_height.is_some(),
+            "Clipboard page history row must expose full-height toggle"
+        );
+    }
+
+    #[test]
+    fn clipboard_labels_default_copy_button_is_copy() {
+        assert_eq!(ClipboardLabels::default().copy, "Copy");
+    }
 }
 
 #[cfg(test)]
 mod render_tests {
     use gpui::{Context, IntoElement, Render, TestAppContext, Window, div};
     use openlogi_core::switcher_layout::{
-        Appearance, Corners, SwitcherSources, Template, Theme, TileStyle,
+        Appearance, Corners, Presentation, SwitcherLayout, SwitcherSources, Template, Theme,
+        TileStyle,
     };
 
     use super::*;
@@ -4087,6 +4409,47 @@ mod render_tests {
                     }
                 }
             }
+        }
+    }
+
+    #[gpui::test]
+    fn sliding_tab_capsule_renders_across_fractional_deltas(cx: &mut TestAppContext) {
+        let mut layout = SwitcherLayout::default_layout();
+        let names = vec![
+            String::new(),
+            "Clipboard".to_owned(),
+            "Workspaces".to_owned(),
+        ];
+        layout.presentation = Presentation::Card;
+        let view = layout.view_page(&SwitcherSources::sample(), &names, 1);
+        for delta in [-0.5_f32, 0.35, 1.2, -0.08] {
+            let view = view.clone();
+            let window = cx.add_window(move |_, _| {
+                struct ShellHost {
+                    view: CanvasView,
+                    delta: f32,
+                }
+                impl Render for ShellHost {
+                    fn render(
+                        &mut self,
+                        _: &mut Window,
+                        _: &mut Context<Self>,
+                    ) -> impl IntoElement {
+                        canvas_card_shell(
+                            &self.view,
+                            1.0,
+                            &|idx, name| SharedString::from(format!("{idx} {name}")),
+                            self.delta,
+                        )
+                    }
+                }
+                ShellHost { view, delta }
+            });
+            cx.run_until_parked();
+            window
+                .update(cx, |_, _, cx| cx.notify())
+                .expect("tab shell window is open");
+            cx.run_until_parked();
         }
     }
 

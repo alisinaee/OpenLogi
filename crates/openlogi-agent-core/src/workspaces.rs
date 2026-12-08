@@ -62,6 +62,84 @@ pub struct WorkspaceRuntime {
     services: Mutex<Option<services::Services>>,
 }
 
+/// How long [`WorkspaceRuntime::wait_for_window`] gives a window to leave or
+/// enter native full screen, and the pause between its reads. One live scan
+/// takes about a second, so the pause only spaces the scans out.
+const FULL_SCREEN_TRANSITION_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+const FULL_SCREEN_TRANSITION_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long [`WorkspaceRuntime::launch_and_find_window`] waits for a launched
+/// app's first window, and how often it looks.
+const APP_WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const APP_WINDOW_POLL: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Reads in a row that must agree before a full-screen transition counts as
+/// over.
+const FULL_SCREEN_SETTLED_POLLS: u32 = 2;
+
+/// Whether a window read as `prev` and then `next` has finished a transition
+/// to the state `done` names: it meets `done`, is on a Space again, and its
+/// bounds did not move between the two reads.
+fn window_settled(
+    prev: &LiveWindow,
+    next: &LiveWindow,
+    done: impl Fn(&LiveWindow) -> bool,
+) -> bool {
+    done(next)
+        && !next.space_ids.is_empty()
+        && prev.frame == next.frame
+        && prev.server_bounds == next.server_bounds
+}
+
+/// Whether `spaces` lists the Spaces of `display`.
+fn spaces_of(
+    spaces: &DisplaySpaces,
+    display: &openlogi_workspaces_core::model::DisplayIdentity,
+) -> bool {
+    spaces
+        .display_identifier
+        .eq_ignore_ascii_case(&display.uuid)
+        || (display.is_main && spaces.display_identifier.eq_ignore_ascii_case("Main"))
+}
+
+/// The Desktops (not full-screen Spaces) of `display`, in Mission Control order.
+fn display_desktops<'a>(
+    spaces: &'a [DisplaySpaces],
+    display: &openlogi_workspaces_core::model::DisplayIdentity,
+) -> impl Iterator<Item = &'a openlogi_workspaces_core::model::SpaceInfo> {
+    spaces
+        .iter()
+        .filter(move |s| spaces_of(s, display))
+        .flat_map(|s| s.spaces.iter())
+        .filter(|sp| sp.kind == openlogi_workspaces_core::model::SpaceKind::Desktop)
+}
+
+/// The Desktop `display` shows now, or its first Desktop while it shows a
+/// full-screen Space: where a window moved onto `display` belongs.
+fn current_desktop(
+    spaces: &[DisplaySpaces],
+    display: &openlogi_workspaces_core::model::DisplayIdentity,
+) -> Option<u64> {
+    let current = spaces
+        .iter()
+        .find(|s| spaces_of(s, display))
+        .map(|s| s.current_space_id);
+    let mut desktops = display_desktops(spaces, display);
+    let first = desktops.next().map(|d| d.id);
+    current
+        .filter(|id| first == Some(*id) || desktops.any(|d| d.id == *id))
+        .or(first)
+}
+
+/// How many Desktops `display` has; at least 1, since every display has one.
+fn desktop_count(
+    spaces: &[DisplaySpaces],
+    display: &openlogi_workspaces_core::model::DisplayIdentity,
+) -> u32 {
+    u32::try_from(display_desktops(spaces, display).count())
+        .unwrap_or(u32::MAX)
+        .max(1)
+}
+
 impl WorkspaceRuntime {
     /// Construct the runtime backed by the default host data directory and OS platform.
     #[must_use]
@@ -261,11 +339,17 @@ impl WorkspaceRuntime {
             .snapshot
             .active_run
             .map(|r| format!("{} ({}/{})", r.profile_name, r.current_step, r.total_steps));
-        let mut displays: Vec<SwitcherDisplayItem> = obs
-            .snapshot
-            .live_displays
+        // Read live, not from the published snapshot: nothing republishes it
+        // when a display is plugged in or the screen unlocks, so an agent that
+        // started on a locked screen offered no displays at all.
+        let platform = self.manager.platform();
+        let spaces = platform.display_spaces().unwrap_or_default();
+        let mut displays: Vec<SwitcherDisplayItem> = platform
+            .live_displays()
+            .unwrap_or_default()
             .into_iter()
             .map(|d| SwitcherDisplayItem {
+                desktops: desktop_count(&spaces, &d),
                 uuid: d.uuid,
                 name: d.name,
                 is_main: d.is_main,
@@ -402,38 +486,8 @@ impl WorkspaceRuntime {
             .live_displays()
             .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
         let pointer = platform.pointer_location();
-        let (pid, window_id, current_frame, current_display) = match target {
-            WindowTarget::Frontmost => {
-                let win = self.frontmost_external_window()?;
-                (win.pid, win.window_id, win.frame, win.display_uuid)
-            }
-            WindowTarget::UnderPointer => {
-                let hit = pointer.and_then(|pt| platform.window_at_position(pt.x, pt.y));
-                let windows = self.windows_list().unwrap_or_default();
-                if let Some((hp, hw)) = hit
-                    && let Some(w) = windows
-                        .iter()
-                        .find(|w| w.pid == hp && w.window_id == hw && !is_own_openlogi_window(w))
-                {
-                    (w.pid, w.window_id, w.frame, w.display_uuid.clone())
-                } else {
-                    let win = self.frontmost_external_window()?;
-                    (win.pid, win.window_id, win.frame, win.display_uuid)
-                }
-            }
-            WindowTarget::Window { pid, window_id } => {
-                let found = self
-                    .windows_list()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|w| w.pid == pid && w.window_id == window_id);
-                if let Some(w) = found {
-                    (w.pid, w.window_id, w.frame, w.display_uuid)
-                } else {
-                    (pid, window_id, Rect::default(), None)
-                }
-            }
-        };
+        let (pid, window_id, mut current_frame, mut current_display) =
+            self.find_placement_target(target, pointer)?;
         let pick = resolve_display(
             &placement.display,
             &displays,
@@ -449,22 +503,36 @@ impl WorkspaceRuntime {
             usable_frame(&pick.display, st)
         };
 
-        if let DesktopTarget::Number(num) = placement.desktop
-            && num >= 1
-            && let Ok(spaces) = platform.display_spaces()
-            && let Some(ds) = spaces.iter().find(|s| {
-                s.display_identifier
-                    .eq_ignore_ascii_case(&pick.display.uuid)
-                    || (pick.display.is_main && s.display_identifier.eq_ignore_ascii_case("Main"))
-            })
-            && let Some(space) = ds
-                .spaces
-                .iter()
-                .filter(|sp| sp.kind == openlogi_workspaces_core::model::SpaceKind::Desktop)
-                .nth(usize::try_from(num).unwrap_or(1).saturating_sub(1))
-        {
-            let _ = platform.move_window_to_space(window_id, space.id);
+        // Resolve the target Desktop before touching the window, so a missing
+        // Desktop fails without having taken the window out of full screen.
+        let target_space = match placement.desktop {
+            DesktopTarget::Number(num) if num >= 1 => match platform.display_spaces() {
+                Ok(spaces) => Some(
+                    display_desktops(&spaces, &pick.display)
+                        .nth(usize::try_from(num).unwrap_or(1).saturating_sub(1))
+                        .map(|space| space.id)
+                        .ok_or_else(|| {
+                            WorkspaceError::NotFound(format!(
+                                "{} has no Desktop {num}",
+                                pick.display.name
+                            ))
+                        })?,
+                ),
+                Err(_) => None,
+            },
+            _ => None,
+        };
+        if let Ok(win) = self.leave_full_screen(pid, window_id) {
+            current_frame = win.frame;
+            current_display = win.display_uuid;
         }
+        if let Some(space_id) = target_space {
+            let _ = platform.move_window_to_space(window_id, space_id);
+        }
+        let changes_display = placement.desktop == DesktopTarget::Current
+            && current_display
+                .as_deref()
+                .is_some_and(|d| !d.eq_ignore_ascii_case(&pick.display.uuid));
 
         let is_native_full_screen = matches!(
             placement.size,
@@ -475,7 +543,7 @@ impl WorkspaceRuntime {
                     .is_some_and(|p| p.kind == WindowSizeKind::NativeFullScreen)
         );
         if is_native_full_screen {
-            let _ = platform.place_window(pid, window_id, usable, true);
+            self.place_on_stage(pid, window_id, usable);
             let _ = platform.set_full_screen(pid, window_id, true);
             return Ok(usable);
         }
@@ -495,7 +563,10 @@ impl WorkspaceRuntime {
             window_id,
             frame: current_frame,
         }]);
-        let _ = platform.place_window(pid, window_id, rect, true);
+        self.place_on_stage(pid, window_id, rect);
+        if changes_display {
+            self.join_current_desktop(window_id, &pick.display);
+        }
         let _ = platform.raise_window(pid, window_id);
         self.dismiss_live_overlays();
         Ok(rect)
@@ -553,12 +624,80 @@ impl WorkspaceRuntime {
             .or_else(|| displays.first())
             .ok_or_else(|| WorkspaceError::NotFound("no display found".into()))?;
         let win = self.frontmost_external_window()?;
-        let _ = platform.place_window(win.pid, win.window_id, target.visible_frame, true);
-        let _ = platform.raise_window(win.pid, win.window_id);
-        if full_screen {
-            let _ = platform.set_full_screen(win.pid, win.window_id, true);
+        self.move_window_to_display(&win, target, full_screen)
+    }
+
+    /// Take `win` out of full screen, place it on `target`'s visible frame,
+    /// join the Desktop there, raise it, and optionally re-enter full screen.
+    fn move_window_to_display(
+        &self,
+        win: &LiveWindow,
+        target: &openlogi_workspaces_core::model::DisplayIdentity,
+        full_screen: bool,
+    ) -> Result<(), WorkspaceError> {
+        let platform = self.manager.platform();
+        tracing::info!(
+            window_id = win.window_id, pid = win.pid, frame = ?win.frame,
+            from = ?win.display_uuid, to = %target.uuid, was_full_screen = win.is_full_screen,
+            full_screen, "move window to display: start"
+        );
+        let on_target = |w: &LiveWindow| {
+            w.display_uuid
+                .as_deref()
+                .is_some_and(|d| d.eq_ignore_ascii_case(&target.uuid))
+        };
+        if full_screen && win.is_full_screen && on_target(win) {
+            // Already where it was asked to be: leaving and re-entering full
+            // screen would only replay two animations.
+            let _ = platform.raise_window(win.pid, win.window_id);
+            return Ok(());
         }
-        Ok(())
+        let (pid, window_id) = (win.pid, win.window_id);
+        let win = self.leave_full_screen(pid, window_id)?;
+        let mut placed = None;
+        for _ in 0..2 {
+            self.place_on_stage(pid, window_id, target.visible_frame);
+            self.join_current_desktop(window_id, target);
+            placed = self.live_window(pid, window_id);
+            if placed.as_ref().is_some_and(on_target) {
+                break;
+            }
+        }
+        let raised = platform.raise_window(pid, window_id);
+        tracing::info!(
+            window_id, raised = ?raised,
+            frame = ?placed.as_ref().map(|w| w.frame),
+            display = ?placed.as_ref().and_then(|w| w.display_uuid.clone()),
+            "move window to display: placed"
+        );
+        if !placed.as_ref().is_some_and(on_target) {
+            return Err(WorkspaceError::Runtime(format!(
+                "window {window_id} of {} did not move onto {}",
+                win.app.name, target.name
+            )));
+        }
+        if !full_screen {
+            return Ok(());
+        }
+        let outcome = platform.set_full_screen(pid, window_id, true);
+        tracing::info!(window_id, outcome = ?outcome, "move window to display: full screen");
+        if let StepActionOutcome::Failed(reason) | StepActionOutcome::Skipped(reason) = outcome {
+            return Err(WorkspaceError::Runtime(reason));
+        }
+        // `AXFullScreen` reads back true as soon as the transition starts; a
+        // transition that macOS drops reads true and then false again. Only
+        // a window that holds full screen on the target display has arrived.
+        match self.wait_for_window(pid, window_id, |w| w.is_full_screen) {
+            Some(w) if on_target(&w) => Ok(()),
+            Some(w) => Err(WorkspaceError::Runtime(format!(
+                "{} entered full screen on {:?}, not {}",
+                win.app.name, w.display_uuid, target.name
+            ))),
+            None => Err(WorkspaceError::Runtime(format!(
+                "{} did not enter full screen on {}",
+                win.app.name, target.name
+            ))),
+        }
     }
 
     fn frontmost_external_window(&self) -> Result<LiveWindow, WorkspaceError> {
@@ -591,35 +730,191 @@ impl WorkspaceRuntime {
             .or_else(|| displays.first())
             .ok_or_else(|| WorkspaceError::NotFound("no connected display found".into()))?;
 
+        let win = self.launch_and_find_window(app_id, None)?;
+        self.move_window_to_display(&win, target, full_screen)
+    }
+
+    /// The window `target` names: its pid, id, frame and display. It is not
+    /// taken out of full screen here; the caller does that once the placement
+    /// is known to be valid.
+    fn find_placement_target(
+        &self,
+        target: WindowTarget,
+        pointer: Option<openlogi_workspaces_core::model::Point>,
+    ) -> Result<(i32, u32, Rect, Option<String>), WorkspaceError> {
+        let platform = self.manager.platform();
+        let (pid, window_id, current_frame, current_display) = match target {
+            WindowTarget::Frontmost => {
+                let win = self.frontmost_external_window()?;
+                (win.pid, win.window_id, win.frame, win.display_uuid)
+            }
+            WindowTarget::UnderPointer => {
+                let hit = pointer.and_then(|pt| platform.window_at_position(pt.x, pt.y));
+                let windows = self.windows_list().unwrap_or_default();
+                if let Some((hp, hw)) = hit
+                    && let Some(w) = windows
+                        .iter()
+                        .find(|w| w.pid == hp && w.window_id == hw && !is_own_openlogi_window(w))
+                {
+                    (w.pid, w.window_id, w.frame, w.display_uuid.clone())
+                } else {
+                    let win = self.frontmost_external_window()?;
+                    (win.pid, win.window_id, win.frame, win.display_uuid)
+                }
+            }
+            WindowTarget::Window { pid, window_id } => {
+                let found = self
+                    .windows_list()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|w| w.pid == pid && w.window_id == window_id);
+                if let Some(w) = found {
+                    (w.pid, w.window_id, w.frame, w.display_uuid)
+                } else {
+                    (pid, window_id, Rect::default(), None)
+                }
+            }
+        };
+        Ok((pid, window_id, current_frame, current_display))
+    }
+
+    /// Place a window the user picked. Under Stage Manager a window off stage
+    /// is only a thumbnail in the strip, which neither moves nor resizes, so
+    /// its app is brought on stage first.
+    fn place_on_stage(&self, pid: i32, window_id: u32, frame: Rect) {
+        let platform = self.manager.platform();
+        let _ = if platform.live_stage_manager() == Some(true) {
+            platform.activate_and_place_window(pid, window_id, frame, true)
+        } else {
+            platform.place_window(pid, window_id, frame, true)
+        };
+    }
+
+    /// Put window `window_id` on `display`'s current Desktop. Moving a window
+    /// between displays by its frame can leave it on a Space of the display it
+    /// came from (after leaving full screen, always), where it does not show.
+    fn join_current_desktop(
+        &self,
+        window_id: u32,
+        display: &openlogi_workspaces_core::model::DisplayIdentity,
+    ) {
+        let platform = self.manager.platform();
+        let Some(desktop) = platform
+            .display_spaces()
+            .ok()
+            .and_then(|spaces| current_desktop(&spaces, display))
+        else {
+            return;
+        };
+        let on_it = self
+            .windows_list()
+            .ok()
+            .and_then(|ws| ws.into_iter().find(|w| w.window_id == window_id))
+            .is_some_and(|w| w.space_ids.contains(&desktop));
+        if !on_it {
+            let _ = platform.move_window_to_space(window_id, desktop);
+        }
+    }
+
+    /// The live window `window_id` of `pid`, if it is still there.
+    fn live_window(&self, pid: i32, window_id: u32) -> Option<LiveWindow> {
+        self.windows_list()
+            .ok()?
+            .into_iter()
+            .find(|w| w.pid == pid && w.window_id == window_id)
+    }
+
+    /// Take window `window_id` of `pid` out of native full screen, where macOS
+    /// will neither move nor resize it, and answer it once it has left. A
+    /// window that is not full screen comes back as it is.
+    ///
+    /// # Errors
+    /// [`WorkspaceError::NotFound`] when no such window is live, and
+    /// [`WorkspaceError::Runtime`] when it does not leave full screen: moving
+    /// it then would be lost in the animation.
+    fn leave_full_screen(&self, pid: i32, window_id: u32) -> Result<LiveWindow, WorkspaceError> {
+        let win = self
+            .live_window(pid, window_id)
+            .ok_or_else(|| WorkspaceError::NotFound(format!("window {window_id} is gone")))?;
+        if !win.is_full_screen {
+            return Ok(win);
+        }
+        let outcome = self
+            .manager
+            .platform()
+            .set_full_screen(pid, window_id, false);
+        tracing::info!(window_id, outcome = ?outcome, "leave full screen");
+        self.wait_for_window(pid, window_id, |w| !w.is_full_screen)
+            .ok_or_else(|| {
+                WorkspaceError::Runtime(format!("{} did not leave full screen", win.app.name))
+            })
+    }
+
+    /// Read window `window_id` of `pid` back until it meets `done` and holds
+    /// still on a Space, within [`FULL_SCREEN_TRANSITION_WAIT`]; `None` if it
+    /// never does.
+    ///
+    /// A window in a full-screen transition is on no Space for about a
+    /// second, so the live scan leaves it out. That is the animation, not a
+    /// closed window: the wait goes on. Taking the first miss as the end sent
+    /// the move and the re-entry into the running animation, and macOS
+    /// dropped both, leaving the window out of full screen on its old
+    /// display. After the window reports the new state its bounds still move
+    /// for a while, and a move sent then freezes the window server on an
+    /// animation frame, so it must also read the same twice.
+    fn wait_for_window(
+        &self,
+        pid: i32,
+        window_id: u32,
+        done: impl Fn(&LiveWindow) -> bool,
+    ) -> Option<LiveWindow> {
+        let deadline = std::time::Instant::now() + FULL_SCREEN_TRANSITION_WAIT;
+        let mut prev: Option<LiveWindow> = None;
+        let mut still = 0;
+        while std::time::Instant::now() < deadline {
+            std::thread::sleep(FULL_SCREEN_TRANSITION_POLL);
+            let next = self.live_window(pid, window_id);
+            still = match (&prev, &next) {
+                (Some(p), Some(n)) if window_settled(p, n, &done) => still + 1,
+                (None, Some(n)) if window_settled(n, n, &done) => 1,
+                _ => 0,
+            };
+            if still >= FULL_SCREEN_SETTLED_POLLS {
+                return next;
+            }
+            prev = next;
+        }
+        tracing::warn!(window_id, last = ?prev.map(|w| (w.is_full_screen, w.frame)), "window did not settle");
+        None
+    }
+
+    /// Launch or focus `app_id` and answer its window once one shows up. An
+    /// app that was not running, or ran with no window, takes seconds to open
+    /// one (an Electron editor more than most); looking just once found
+    /// nothing, so the action failed and the app opened wherever it liked.
+    fn launch_and_find_window(
+        &self,
+        app_id: &str,
+        window_id: Option<u32>,
+    ) -> Result<LiveWindow, WorkspaceError> {
         let app_ref = AppRef {
             bundle_id: app_id.contains('.').then(|| app_id.to_owned()),
             name: app_id.to_owned(),
             path: None,
         };
-        let _ = platform.launch_app(&app_ref, 1);
-
-        let windows = platform
-            .live_windows()
-            .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
-        let matched = windows.into_iter().find(|w| {
-            w.app
-                .bundle_id
-                .as_deref()
-                .is_some_and(|b| b.eq_ignore_ascii_case(app_id))
-                || w.app.name.eq_ignore_ascii_case(app_id)
-        });
-        let Some(win) = matched else {
-            return Err(WorkspaceError::NotFound(format!(
-                "no live window found for '{app_id}'"
-            )));
-        };
-
-        let _ = platform.place_window(win.pid, win.window_id, target.visible_frame, true);
-        let _ = platform.raise_window(win.pid, win.window_id);
-        if full_screen {
-            let _ = platform.set_full_screen(win.pid, win.window_id, true);
+        let _ = self.manager.platform().launch_app(&app_ref, 1);
+        let deadline = std::time::Instant::now() + APP_WINDOW_WAIT;
+        loop {
+            if let Some(win) = self.live_app_window(app_id, window_id) {
+                return Ok(win);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(WorkspaceError::NotFound(format!(
+                    "no live window found for '{app_id}'"
+                )));
+            }
+            std::thread::sleep(APP_WINDOW_POLL);
         }
-        Ok(())
     }
 
     /// The live window `window_id`, or else the first live window of `app_id`
@@ -695,30 +990,13 @@ impl WorkspaceRuntime {
         presets: &[WindowSizePreset],
         gaps: WindowGaps,
     ) -> Result<Rect, WorkspaceError> {
-        let platform = self.manager.platform();
         let find_win = || self.live_app_window(app_id, window_id);
         let win = if app_id.trim().is_empty() && window_id.is_none() {
             self.frontmost_external_window()?
         } else if let Some(existing) = find_win() {
             existing
         } else {
-            let app_ref = AppRef {
-                bundle_id: app_id.contains('.').then(|| app_id.to_owned()),
-                name: app_id.to_owned(),
-                path: None,
-            };
-            let _ = platform.launch_app(&app_ref, 1);
-            let mut found = None;
-            for _ in 0..10 {
-                if let Some(w) = find_win() {
-                    found = Some(w);
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(80));
-            }
-            found.ok_or_else(|| {
-                WorkspaceError::NotFound(format!("no live window found for '{app_id}'"))
-            })?
+            self.launch_and_find_window(app_id, window_id)?
         };
         self.window_apply(
             WindowTarget::Window {
@@ -1576,8 +1854,22 @@ mod tests {
         windows: StdMutex<Vec<LiveWindow>>,
         limits: StdMutex<std::collections::BTreeMap<(i32, u32), WindowResizeLimits>>,
         placed: StdMutex<Vec<(i32, u32, Rect)>>,
+        placed_in_full_screen: StdMutex<u32>,
+        moved_to_space: StdMutex<Vec<(u32, u64)>>,
+        /// Stage Manager is on: `place_window` cannot move a window until
+        /// `activate_and_place_window` has brought its app on stage.
+        stage_manager: bool,
+        activated: StdMutex<Vec<i32>>,
+        /// Windows the app opens only once launched, a few reads later, as a
+        /// cold-started app does.
+        launched_windows: StdMutex<Vec<LiveWindow>>,
+        reads_until_window: StdMutex<Option<u32>>,
         pointer: Option<openlogi_workspaces_core::model::Point>,
         hit: Option<(i32, u32)>,
+        /// Reads a window spends off every Space after a full-screen change,
+        /// as a real one does during the animation.
+        transition_reads: u32,
+        in_transition: StdMutex<Option<(u32, u32)>>,
     }
 
     impl FakeLivePlatform {
@@ -1613,9 +1905,33 @@ mod tests {
                 windows: StdMutex::new(windows),
                 limits: StdMutex::new(std::collections::BTreeMap::new()),
                 placed: StdMutex::new(Vec::new()),
+                placed_in_full_screen: StdMutex::new(0),
+                moved_to_space: StdMutex::new(Vec::new()),
+                stage_manager: false,
+                activated: StdMutex::new(Vec::new()),
+                launched_windows: StdMutex::new(Vec::new()),
+                reads_until_window: StdMutex::new(None),
                 pointer: None,
                 hit: None,
+                transition_reads: 0,
+                in_transition: StdMutex::new(None),
             }
+        }
+
+        /// A second display, `SIDE`, right of `MAIN`, showing Desktop 7.
+        fn add_side_display(&mut self) {
+            let mut second = self.displays[0].clone();
+            second.uuid = "SIDE".to_owned();
+            second.name = "Side".to_owned();
+            second.is_main = false;
+            second.frame = Rect::new(1600.0, 0.0, 1200.0, 800.0);
+            second.visible_frame = Rect::new(1600.0, 0.0, 1200.0, 800.0);
+            self.displays.push(second);
+            let mut side_spaces = self.spaces[0].clone();
+            side_spaces.display_identifier = "SIDE".to_owned();
+            side_spaces.current_space_id = 7;
+            side_spaces.spaces[0].id = 7;
+            self.spaces.push(side_spaces);
         }
     }
 
@@ -1627,7 +1943,17 @@ mod tests {
             openlogi_workspaces_core::wire::SkyLightHealth::default()
         }
         fn live_stage_manager(&self) -> Option<bool> {
-            Some(false)
+            Some(self.stage_manager)
+        }
+        fn activate_and_place_window(
+            &self,
+            pid: i32,
+            window_id: u32,
+            target_frame: Rect,
+            unminimize: bool,
+        ) -> StepActionOutcome {
+            self.activated.lock().unwrap().push(pid);
+            self.place_window(pid, window_id, target_frame, unminimize)
         }
         fn live_displays(&self) -> Result<Vec<DisplayIdentity>, PlatformError> {
             Ok(self.displays.clone())
@@ -1639,9 +1965,35 @@ mod tests {
             Ok(Vec::new())
         }
         fn live_windows(&self) -> Result<Vec<LiveWindow>, PlatformError> {
-            Ok(self.windows.lock().unwrap().clone())
+            let mut countdown = self.reads_until_window.lock().unwrap();
+            if let Some(n) = countdown.as_mut() {
+                if *n == 0 {
+                    let opened = self
+                        .launched_windows
+                        .lock()
+                        .unwrap()
+                        .drain(..)
+                        .collect::<Vec<_>>();
+                    self.windows.lock().unwrap().extend(opened);
+                    *countdown = None;
+                } else {
+                    *n -= 1;
+                }
+            }
+            let mut wins = self.windows.lock().unwrap().clone();
+            let mut transition = self.in_transition.lock().unwrap();
+            if let Some((wid, left)) = transition.as_mut() {
+                let wid = *wid;
+                *left -= 1;
+                if *left == 0 {
+                    *transition = None;
+                }
+                wins.retain(|w| w.window_id != wid);
+            }
+            Ok(wins)
         }
         fn launch_app(&self, _: &AppRef, _: u32) -> StepActionOutcome {
+            *self.reads_until_window.lock().unwrap() = Some(3);
             StepActionOutcome::ok()
         }
         fn hide_app(&self, _: &AppRef) -> StepActionOutcome {
@@ -1650,7 +2002,8 @@ mod tests {
         fn quit_app(&self, _: &AppRef) -> StepActionOutcome {
             StepActionOutcome::ok()
         }
-        fn move_window_to_space(&self, _: u32, _: u64) -> StepActionOutcome {
+        fn move_window_to_space(&self, window_id: u32, space: u64) -> StepActionOutcome {
+            self.moved_to_space.lock().unwrap().push((window_id, space));
             StepActionOutcome::ok()
         }
         fn place_window(
@@ -1669,11 +2022,55 @@ mod tests {
                 .iter_mut()
                 .find(|w| w.pid == pid && w.window_id == window_id)
             {
+                let animating = self
+                    .in_transition
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|(wid, _)| wid == window_id);
+                if w.is_full_screen || animating {
+                    // macOS ignores a move of a full-screen window, and one
+                    // sent while the window animates in or out of it.
+                    *self.placed_in_full_screen.lock().unwrap() += 1;
+                    return StepActionOutcome::ok_frame(w.frame);
+                }
+                if self.stage_manager && !self.activated.lock().unwrap().contains(&pid) {
+                    // An off-stage window is a strip thumbnail AX cannot move.
+                    return StepActionOutcome::ok_frame(w.frame);
+                }
                 w.frame = target_frame;
+                let (cx, cy) = (
+                    target_frame.x + target_frame.width / 2.0,
+                    target_frame.y + target_frame.height / 2.0,
+                );
+                if let Some(d) = self.displays.iter().find(|d| {
+                    cx >= d.frame.x
+                        && cx < d.frame.x + d.frame.width
+                        && cy >= d.frame.y
+                        && cy < d.frame.y + d.frame.height
+                }) {
+                    w.display_uuid = Some(d.uuid.clone());
+                }
             }
             StepActionOutcome::ok_frame(target_frame)
         }
-        fn set_full_screen(&self, _: i32, _: u32, _: bool) -> StepActionOutcome {
+        fn set_full_screen(
+            &self,
+            pid: i32,
+            window_id: u32,
+            full_screen: bool,
+        ) -> StepActionOutcome {
+            if let Some(w) = self
+                .windows
+                .lock()
+                .unwrap()
+                .iter_mut()
+                .find(|w| w.pid == pid && w.window_id == window_id)
+            {
+                w.is_full_screen = full_screen;
+                if self.transition_reads > 0 {
+                    *self.in_transition.lock().unwrap() = Some((window_id, self.transition_reads));
+                }
+            }
             StepActionOutcome::ok()
         }
         fn raise_window(&self, _: i32, _: u32) -> StepActionOutcome {
@@ -1726,6 +2123,193 @@ mod tests {
     fn runtime_with(platform: Arc<FakeLivePlatform>) -> WorkspaceRuntime {
         let dir = std::env::temp_dir().join(format!("openlogi-live-test-{}", Uuid::new_v4()));
         WorkspaceRuntime::with_platform(WorkspaceStore::new(dir), platform)
+    }
+
+    #[test]
+    fn open_on_another_display_puts_the_window_on_that_displays_desktop() {
+        let mut plat = FakeLivePlatform::new(vec![live_win(1, 40.0, 500.0)]);
+        plat.add_side_display();
+        let plat = Arc::new(plat);
+        let rt = runtime_with(Arc::clone(&plat));
+        rt.open_app_on_display("com.apple.TextEdit", "SIDE", false)
+            .expect("open on display");
+        assert_eq!(*plat.moved_to_space.lock().unwrap(), [(1, 7)]);
+    }
+
+    #[test]
+    fn moving_to_a_desktop_that_does_not_exist_fails_and_leaves_the_window() {
+        let plat = Arc::new(FakeLivePlatform::new(vec![live_win(1, 40.0, 500.0)]));
+        let before = plat.windows.lock().unwrap()[0].frame;
+        let rt = runtime_with(Arc::clone(&plat));
+        let result = rt.window_apply(
+            WindowTarget::Window {
+                pid: 101,
+                window_id: 1,
+            },
+            &WindowPlacement {
+                display: DisplayRole::Current,
+                desktop: DesktopTarget::Number(2),
+                size: SizeTarget::KeepCurrent,
+            },
+            &openlogi_core::workspaces::default_window_size_presets(),
+            WindowGaps::default(),
+        );
+        assert!(
+            matches!(result, Err(WorkspaceError::NotFound(_))),
+            "Desktop 2 of a one-Desktop display is an error, got {result:?}"
+        );
+        assert_eq!(plat.windows.lock().unwrap()[0].frame, before);
+    }
+
+    #[test]
+    fn the_switcher_lists_displays_connected_after_the_last_snapshot() {
+        let plat = Arc::new(FakeLivePlatform::new(Vec::new()));
+        let rt = runtime_with(Arc::clone(&plat));
+        // A snapshot published while no display was readable (a locked screen).
+        let mut stale = rt.snapshot();
+        stale.live_displays.clear();
+        let _ = rt.tx.send(WorkspaceObservation {
+            generation: 7,
+            snapshot: Box::new(stale),
+        });
+        let names: Vec<String> = rt
+            .switcher_row_data()
+            .displays
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(names, ["Main"]);
+    }
+
+    #[test]
+    fn the_switcher_reports_each_displays_real_desktop_count() {
+        let plat = Arc::new(FakeLivePlatform::new(vec![live_win(1, 40.0, 500.0)]));
+        let count = super::desktop_count(&plat.spaces, &plat.displays[0]);
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn open_on_display_takes_a_full_screen_window_out_before_moving_it() {
+        let mut win = live_win(1, 40.0, 500.0);
+        win.is_full_screen = true;
+        let plat = Arc::new(FakeLivePlatform::new(vec![win]));
+        let rt = runtime_with(Arc::clone(&plat));
+        rt.open_app_on_display("com.apple.TextEdit", "MAIN", false)
+            .expect("open on display");
+        let moved = plat.windows.lock().unwrap()[0].clone();
+        assert!(!moved.is_full_screen, "the window left full screen");
+        assert_eq!(*plat.placed_in_full_screen.lock().unwrap(), 0);
+        assert_eq!(moved.frame, plat.displays[0].visible_frame);
+    }
+
+    /// A window in a full-screen transition drops out of the live scan for a
+    /// while. Taking that for the end of the exit moved the window while it
+    /// still animated, so macOS ignored the move and the re-entry: VS Code
+    /// came out of full screen on its old display.
+    #[test]
+    fn open_full_screen_on_another_display_waits_out_the_exit_animation() {
+        let mut win = live_win(1, 40.0, 500.0);
+        win.is_full_screen = true;
+        let mut plat = FakeLivePlatform::new(vec![win]);
+        plat.add_side_display();
+        plat.transition_reads = 2;
+        let plat = Arc::new(plat);
+        let rt = runtime_with(Arc::clone(&plat));
+        rt.open_app_on_display("com.apple.TextEdit", "SIDE", true)
+            .expect("open full screen on the side display");
+        let moved = plat.windows.lock().unwrap()[0].clone();
+        assert_eq!(*plat.placed_in_full_screen.lock().unwrap(), 0);
+        assert_eq!(moved.display_uuid.as_deref(), Some("SIDE"));
+        assert_eq!(moved.frame, plat.displays[1].visible_frame);
+        assert!(moved.is_full_screen);
+    }
+
+    #[test]
+    fn open_full_screen_where_the_window_already_is_full_screen_leaves_it() {
+        let mut win = live_win(1, 40.0, 500.0);
+        win.is_full_screen = true;
+        let plat = Arc::new(FakeLivePlatform::new(vec![win]));
+        let rt = runtime_with(Arc::clone(&plat));
+        rt.open_app_on_display("com.apple.TextEdit", "MAIN", true)
+            .expect("already there");
+        assert!(
+            plat.placed.lock().unwrap().is_empty(),
+            "no exit and re-entry"
+        );
+        assert!(plat.windows.lock().unwrap()[0].is_full_screen);
+    }
+
+    #[test]
+    fn open_on_display_waits_for_a_launched_apps_first_window() {
+        let plat = Arc::new(FakeLivePlatform::new(Vec::new()));
+        plat.launched_windows
+            .lock()
+            .unwrap()
+            .push(live_win(1, 40.0, 500.0));
+        let rt = runtime_with(Arc::clone(&plat));
+        rt.open_app_on_display("com.apple.TextEdit", "MAIN", true)
+            .expect("the window shows up a few reads after launch");
+        let win = plat.windows.lock().unwrap()[0].clone();
+        assert_eq!(win.frame, plat.displays[0].visible_frame);
+        assert!(win.is_full_screen);
+    }
+
+    #[test]
+    fn under_stage_manager_a_picked_window_is_brought_on_stage_before_it_moves() {
+        let mut fake = FakeLivePlatform::new(vec![live_win(1, 40.0, 500.0)]);
+        fake.stage_manager = true;
+        let plat = Arc::new(fake);
+        let rt = runtime_with(Arc::clone(&plat));
+        rt.open_app_on_display("com.apple.TextEdit", "MAIN", false)
+            .expect("open on display");
+        assert_eq!(*plat.activated.lock().unwrap(), [101]);
+        assert_eq!(
+            plat.windows.lock().unwrap()[0].frame,
+            plat.displays[0].visible_frame
+        );
+        rt.window_apply(
+            WindowTarget::Window {
+                pid: 101,
+                window_id: 1,
+            },
+            &WindowPlacement {
+                display: DisplayRole::Current,
+                desktop: DesktopTarget::Current,
+                size: SizeTarget::Preset(openlogi_core::workspaces::PRESET_MAXIMIZE_ID),
+            },
+            &openlogi_core::workspaces::default_window_size_presets(),
+            WindowGaps::default(),
+        )
+        .expect("size it");
+        assert_eq!(
+            plat.activated.lock().unwrap().len(),
+            2,
+            "a size brings it on stage too"
+        );
+    }
+
+    #[test]
+    fn a_size_on_a_full_screen_window_leaves_full_screen_first() {
+        let mut win = live_win(1, 40.0, 500.0);
+        win.is_full_screen = true;
+        let plat = Arc::new(FakeLivePlatform::new(vec![win]));
+        let rt = runtime_with(Arc::clone(&plat));
+        rt.window_apply(
+            WindowTarget::Window {
+                pid: 101,
+                window_id: 1,
+            },
+            &WindowPlacement {
+                display: DisplayRole::Current,
+                desktop: DesktopTarget::Current,
+                size: SizeTarget::Preset(openlogi_core::workspaces::PRESET_MAXIMIZE_ID),
+            },
+            &openlogi_core::workspaces::default_window_size_presets(),
+            WindowGaps::default(),
+        )
+        .expect("apply");
+        assert!(!plat.windows.lock().unwrap()[0].is_full_screen);
+        assert_eq!(*plat.placed_in_full_screen.lock().unwrap(), 0);
     }
 
     #[test]

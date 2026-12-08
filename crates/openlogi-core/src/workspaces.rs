@@ -803,32 +803,69 @@ impl WorkspaceSettings {
     /// keeps every existing pin on its number key. Returns `false` when the app
     /// is full and nothing changed.
     pub fn pin_setup(&mut self, app_id: &str, setup: TilePinnedSetup) -> bool {
-        let list = self
-            .app_pinned_setups
-            .entry(pinned_setup_key(app_id))
-            .or_default();
-        if let Some(slot) = list.iter_mut().find(|s| s.id == setup.id) {
-            *slot = setup;
-            return true;
-        }
-        if list.len() >= MAX_PINNED_SETUPS {
-            return false;
-        }
-        list.push(setup);
-        true
+        pin_setup_in(&mut self.app_pinned_setups, app_id, setup)
     }
 
     /// Remove the pin `setup_id` from `app_id`, dropping the app's entry once
-    /// it has no pins left so `config.toml` stays clean.
+    /// it has no pins left.
     pub fn unpin_setup(&mut self, app_id: &str, setup_id: Uuid) {
-        let key = pinned_setup_key(app_id);
-        if let Some(list) = self.app_pinned_setups.get_mut(&key) {
-            list.retain(|s| s.id != setup_id);
-            if list.is_empty() {
-                self.app_pinned_setups.remove(&key);
-            }
+        unpin_setup_in(&mut self.app_pinned_setups, app_id, setup_id);
+    }
+}
+
+/// [`WorkspaceSettings::pin_setup`] on a bare pin map, for a client keeping a
+/// copy of it in step with the agent: replace the pin with the same id, keep
+/// the one pin of a placement already pinned, or append while there is room.
+/// Returns `false` when the app is full and nothing changed.
+pub fn pin_setup_in(
+    map: &mut BTreeMap<String, Vec<TilePinnedSetup>>,
+    app_id: &str,
+    setup: TilePinnedSetup,
+) -> bool {
+    let list = map.entry(pinned_setup_key(app_id)).or_default();
+    if let Some(slot) = list.iter_mut().find(|s| s.id == setup.id) {
+        *slot = setup;
+        return true;
+    }
+    if list
+        .iter()
+        .any(|s| same_placement(&s.placement, &setup.placement))
+    {
+        return true;
+    }
+    if list.len() >= MAX_PINNED_SETUPS {
+        return false;
+    }
+    list.push(setup);
+    true
+}
+
+/// [`WorkspaceSettings::unpin_setup`] on a bare pin map.
+pub fn unpin_setup_in(
+    map: &mut BTreeMap<String, Vec<TilePinnedSetup>>,
+    app_id: &str,
+    setup_id: Uuid,
+) {
+    let key = pinned_setup_key(app_id);
+    if let Some(list) = map.get_mut(&key) {
+        list.retain(|s| s.id != setup_id);
+        if list.is_empty() {
+            map.remove(&key);
         }
     }
+}
+
+/// Whether two placements put a window in the same place. A specific display
+/// is the same display by UUID (case-insensitive) whatever name was cached with it.
+#[must_use]
+pub fn same_placement(a: &WindowPlacement, b: &WindowPlacement) -> bool {
+    let same_display = match (&a.display, &b.display) {
+        (DisplayRole::Specific { uuid: x, .. }, DisplayRole::Specific { uuid: y, .. }) => {
+            x.eq_ignore_ascii_case(y)
+        }
+        (x, y) => x == y,
+    };
+    same_display && a.desktop == b.desktop && a.size == b.size
 }
 
 /// Most pinned setups one app keeps: one per number key 1–6 in the App Switcher.
@@ -990,10 +1027,38 @@ mod tests {
             title: None,
             placement: WindowPlacement {
                 display: DisplayRole::Current,
-                desktop: DesktopTarget::Current,
+                desktop: DesktopTarget::Number(u32::try_from(n).expect("small") + 1),
                 size: SizeTarget::Preset(PRESET_FULL_SCREEN_ID),
             },
         }
+    }
+
+    #[test]
+    fn pinning_a_placement_already_pinned_keeps_one_pin() {
+        let mut ws = WorkspaceSettings::default();
+        assert!(ws.pin_setup("a", pin(1)));
+        let mut again = pin(1);
+        again.id = Uuid::from_u128(40);
+        again.placement.display = DisplayRole::Current;
+        assert!(ws.pin_setup("a", again), "a duplicate is not a failure");
+        assert_eq!(pinned_setups(&ws.app_pinned_setups, "a").len(), 1);
+    }
+
+    #[test]
+    fn a_specific_display_matches_by_uuid_whatever_its_cached_name() {
+        let on = |uuid: &str, name: &str| WindowPlacement {
+            display: DisplayRole::Specific {
+                uuid: uuid.to_owned(),
+                name: name.to_owned(),
+            },
+            desktop: DesktopTarget::Current,
+            size: SizeTarget::KeepCurrent,
+        };
+        assert!(same_placement(&on("ab-1", "Old"), &on("AB-1", "New")));
+        assert!(!same_placement(&on("ab-1", "X"), &on("ab-2", "X")));
+        let mut sized = on("ab-1", "X");
+        sized.size = SizeTarget::Preset(PRESET_FULL_SCREEN_ID);
+        assert!(!same_placement(&on("ab-1", "X"), &sized));
     }
 
     #[test]

@@ -949,6 +949,12 @@ fn switcher_group() -> SettingGroup {
             |s| s.switcher_page,
             |s, on| s.switcher_page = on,
         ))
+        .item(toggle(
+            tr!("clipboard.switcher_page_full_height"),
+            tr!("clipboard.switcher_page_full_height_hint"),
+            |s| s.switcher_page_full_height,
+            |s, on| s.switcher_page_full_height = on,
+        ))
         .item(SettingItem::render(|_, _, cx| {
             caption(tr!("clipboard.switcher_defaults_hint"), cx)
         }))

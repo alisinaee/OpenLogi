@@ -974,13 +974,13 @@ pub fn logical_px(value: u32) -> f32 {
 /// Height of one clipboard list row in logical px.
 pub const CLIPBOARD_LIST_ROW_H: u32 = 44;
 /// Vertical gap between clipboard list rows in logical px.
-pub const CLIPBOARD_LIST_GAP: u32 = 4;
+pub const CLIPBOARD_LIST_GAP: u32 = 6;
 /// Maximum visible list rows before the section scrolls internally.
 pub const MAX_CLIPBOARD_VISIBLE_LIST_ROWS: u32 = 10;
 /// Height of one clipboard grid card in logical px.
 pub const CLIPBOARD_GRID_CARD_H: u32 = 96;
 /// Gap between clipboard grid cards in logical px.
-pub const CLIPBOARD_GRID_GAP: u32 = 6;
+pub const CLIPBOARD_GRID_GAP: u32 = 8;
 /// Maximum visible grid lines before the section scrolls internally.
 pub const MAX_CLIPBOARD_VISIBLE_GRID_LINES: u32 = 4;
 /// The row id of the pinned items on [`SwitcherLayout::clipboard_page`].

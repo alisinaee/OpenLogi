@@ -224,7 +224,11 @@ pub(crate) fn render_workspaces_page(
         .h_full()
         .min_h_0()
         .overflow_y_scroll()
-        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .on_scroll_wheel(|event, _, cx| {
+            if !crate::app_switcher::is_horizontal_scroll(event) {
+                cx.stop_propagation();
+            }
+        })
         .pr(px(6.0 * scale))
         .flex()
         .flex_col()
@@ -1285,7 +1289,11 @@ fn render_profile_preview_stage(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|event, _, cx| {
+                    if !crate::app_switcher::is_horizontal_scroll(event) {
+                        cx.stop_propagation();
+                    }
+                })
                 .flex()
                 .items_center()
                 .justify_center()

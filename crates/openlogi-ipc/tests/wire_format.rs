@@ -570,12 +570,13 @@ fn switcher_canvas() {
                         page_scroll: openlogi_core::switcher_layout::PageScrollSettings::default(),
                         size_presets: Vec::new(),
                         app_pinned_setups: BTreeMap::new(),
+                        clipboard_full_height: false,
                     },
                 },
             }],
             language: None,
         },
-        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b00640000000178010100000000",
+        "06010c03fb1004fb100202000000000001000200014201010e0e141201010100000050010001003b82f610b981f59e0ba855f764748b0064000000017801010000000000",
     );
     assert_wire(
         &openlogi_core::switcher_layout::SwitcherSources::default(),
@@ -1991,6 +1992,7 @@ fn clipboard_history_wire() {
             pinned_only: true,
         },
         SwitcherClipboardAction::ShowMore { page: 2 },
+        SwitcherClipboardAction::ToggleFullHeight,
     ] {
         assert_round_trip(&action);
     }
@@ -2091,6 +2093,25 @@ fn workspaces_wire_round_trip() {
     assert_round_trip(&SwitcherWorkspaceAction::PinCurrentAppSetup {
         app_id: "com.apple.Safari".to_owned(),
     });
+    for command in [
+        openlogi_workspaces_core::menu::SwitcherAppCommand::Open,
+        openlogi_workspaces_core::menu::SwitcherAppCommand::Hide,
+        openlogi_workspaces_core::menu::SwitcherAppCommand::Quit,
+        openlogi_workspaces_core::menu::SwitcherAppCommand::Reveal,
+    ] {
+        assert_round_trip(&SwitcherWorkspaceAction::App {
+            app_id: "com.apple.Safari".to_owned(),
+            command,
+        });
+    }
+    // `App` is the last variant; pin its tag and the command's.
+    assert_wire(
+        &SwitcherWorkspaceAction::App {
+            app_id: "a".to_owned(),
+            command: openlogi_workspaces_core::menu::SwitcherAppCommand::Quit,
+        },
+        "16016102",
+    );
     assert_round_trip(&Action::RunLaunchShortcut(uuid::Uuid::nil()));
     assert_round_trip(&Action::ApplyWindowSizePreset(uuid::Uuid::nil()));
     assert_round_trip(&Action::AutoLayoutActiveDisplay(

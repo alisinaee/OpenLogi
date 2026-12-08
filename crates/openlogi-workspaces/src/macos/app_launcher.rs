@@ -7,8 +7,7 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
-    NSWorkspace, NSWorkspaceOpenConfiguration,
+    NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use openlogi_workspaces_core::model::AppRef;
@@ -42,14 +41,12 @@ pub fn is_app_hidden(pid: i32) -> bool {
 /// Bring the running application owning `pid` to the foreground (promotes Stage Manager stages).
 #[must_use]
 pub fn activate_pid(pid: i32) -> bool {
-    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
-        return false;
-    };
-    #[expect(
-        deprecated,
-        reason = "NSApplicationActivationOptions::ActivateIgnoringOtherApps matches openlogi-inject activation"
-    )]
-    app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps)
+    // `openlogi_inject::activate_pid` also reopens the app through
+    // LaunchServices: since macOS 14 a background process asking an app to
+    // activate is ignored, which left Stage Manager windows in the strip.
+    // It activates that pid's own instance, not the first one sharing its
+    // bundle id.
+    openlogi_inject::activate_pid(pid)
 }
 
 /// Resolve an [`AppRef`] for a running process `pid`.

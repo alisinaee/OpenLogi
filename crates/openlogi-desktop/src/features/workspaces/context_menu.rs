@@ -324,6 +324,7 @@ impl WorkspacesView {
             workspaces,
             shortcut: None,
             pinned_setups: Vec::new(),
+            pin_mode: false,
             can_paste_window: self.copied_window.is_some(),
             show_grid: active_tools.grid_enabled,
             show_legend: self.show_legend,

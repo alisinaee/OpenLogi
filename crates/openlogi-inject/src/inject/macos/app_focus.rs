@@ -60,6 +60,39 @@ pub(crate) fn activate_app(bundle_id: &str) -> bool {
     true
 }
 
+/// Bring the running app with process id `pid` to the front: that instance,
+/// not another one sharing its bundle id. `false` when no such process runs.
+#[expect(
+    deprecated,
+    reason = "ActivateIgnoringOtherApps is necessary to bring background apps forward"
+)]
+pub(crate) fn activate_pid(pid: i32) -> bool {
+    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+        return false;
+    };
+    app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+    reopen(&app);
+    true
+}
+
+/// Hide every window of every running instance of `bundle_id`. `false` when
+/// none runs or none hid.
+pub(crate) fn hide_app(bundle_id: &str) -> bool {
+    let id = NSString::from_str(bundle_id);
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&id)
+        .iter()
+        .fold(false, |any, app| app.hide() | any)
+}
+
+/// Ask every running instance of `bundle_id` to quit, as its Quit menu item
+/// does. `false` when none runs or every instance refused.
+pub(crate) fn quit_app(bundle_id: &str) -> bool {
+    let id = NSString::from_str(bundle_id);
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&id)
+        .iter()
+        .fold(false, |any, app| app.terminate() | any)
+}
+
 /// Whether an app with `bundle_id` is running now. Asking never starts it.
 pub(crate) fn app_is_running(bundle_id: &str) -> bool {
     let id = NSString::from_str(bundle_id);

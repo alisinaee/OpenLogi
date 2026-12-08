@@ -15,6 +15,9 @@ use openlogi_inject::{
     set_desktop_switch,
 };
 
+/// One observed position: ms since start, Desktop count, current, has schema.
+type Sample = (u128, u16, u16, bool);
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let steps: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(1);
@@ -29,15 +32,17 @@ fn main() {
     };
 
     let origin = Instant::now();
-    let log: Arc<Mutex<Vec<(u128, u16, u16, bool)>>> = Arc::default();
+    let log: Arc<Mutex<Vec<Sample>>> = Arc::default();
     let sink = Arc::clone(&log);
     set_desktop_observer(Some(Arc::new(move |p: DesktopPosition| {
-        sink.lock().unwrap().push((
-            origin.elapsed().as_millis(),
-            p.count,
-            p.current,
-            p.schema.is_some(),
-        ));
+        sink.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((
+                origin.elapsed().as_millis(),
+                p.count,
+                p.current,
+                p.schema.is_some(),
+            ));
     })));
     set_desktop_switch(DesktopSwitch::Animated);
     set_desktop_schema(true);
@@ -50,7 +55,11 @@ fn main() {
     }
     sleep(Duration::from_millis(1500));
     println!("--- observer timeline (ms since start) ---");
-    for (t, count, current, schema) in log.lock().unwrap().iter() {
+    for (t, count, current, schema) in log
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+    {
         println!("t={t:>5}ms  count={count} current={current} schema={schema}");
     }
 

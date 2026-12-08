@@ -1661,3 +1661,48 @@ fn the_clipboard_page_takes_a_shorter_card_without_growing_it() {
     let history = &view.rows[0];
     assert_eq!(history.body.y + history.body.h + view.tabs[0].y, short.h);
 }
+
+#[test]
+fn stretch_clipboard_height_extends_history_on_clipboard_page_and_noops_elsewhere() {
+    let first = SwitcherLayout::default_layout();
+    let page = SwitcherLayout::clipboard_page(&first, 2);
+    let names = vec![String::new(), String::new()];
+    let mut sources = SwitcherSources::default();
+    sources.clipboard.enabled = true;
+    sources.clipboard.items = (1..=30)
+        .map(|id| crate::clipboard::ClipSummary {
+            pin_key: (id <= 2).then_some(if id == 1 { 'a' } else { 'b' }),
+            ..clip(id)
+        })
+        .collect();
+
+    let mut view = page.view_page(&sources, &names, 1);
+    view.clipboard_page = Some(1);
+    let shared = CardSize {
+        w: view.w,
+        h: view.h,
+    };
+    view.finish_clipboard_page(shared);
+    let pad = view.tabs[0].y;
+    let pins_before = view.rows[0].body;
+    let tabs_before = view.tabs.clone();
+    let target_h = view.h + 320;
+
+    // Smaller or equal target is a no-op.
+    let original_h = view.h;
+    view.stretch_clipboard_height(original_h);
+    assert_eq!(view.h, original_h);
+
+    // Growing target stretches view.h and History row while leaving Pinned and tabs untouched.
+    view.stretch_clipboard_height(target_h);
+    assert_eq!(view.h, target_h);
+    assert_eq!(view.rows[0].body, pins_before);
+    assert_eq!(view.tabs, tabs_before);
+    let history = &view.rows[1];
+    assert_eq!(history.body.y + history.body.h + pad, target_h);
+
+    // Non-clipboard page is a no-op.
+    view.page = 0;
+    view.stretch_clipboard_height(target_h + 200);
+    assert_eq!(view.h, target_h);
+}

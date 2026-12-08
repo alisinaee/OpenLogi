@@ -61,6 +61,9 @@ pub struct ObservableState {
     /// `(page, row)`. See [`crate::switcher::ClipboardViewChoice`].
     clipboard_views:
         Mutex<std::collections::BTreeMap<(u8, u16), crate::switcher::ClipboardViewChoice>>,
+    /// Whether the overlay's dedicated Clipboard page was toggled to full height
+    /// directly in the overlay, paired with the saved setting it overrode.
+    clipboard_full_height: Mutex<Option<crate::switcher::ClipboardFullHeightChoice>>,
     /// The sources the switcher last read and when, for quick page turns.
     switcher_sources: Mutex<Option<(std::time::Instant, SwitcherSources)>>,
     /// The id the next showing takes.
@@ -125,6 +128,7 @@ impl ObservableState {
             live: LiveBoard::default(),
             shown_canvas: Mutex::default(),
             clipboard_views: Mutex::default(),
+            clipboard_full_height: Mutex::default(),
             switcher_sources: Mutex::default(),
             next_showing: AtomicU64::new(1),
         }
@@ -135,6 +139,13 @@ impl ObservableState {
         &self,
     ) -> &Mutex<std::collections::BTreeMap<(u8, u16), crate::switcher::ClipboardViewChoice>> {
         &self.clipboard_views
+    }
+
+    /// The overlay's full-height toggle override for the Clipboard page.
+    pub(crate) fn clipboard_full_height(
+        &self,
+    ) -> &Mutex<Option<crate::switcher::ClipboardFullHeightChoice>> {
+        &self.clipboard_full_height
     }
 
     /// The canvas a click-mode switcher left open, if any.

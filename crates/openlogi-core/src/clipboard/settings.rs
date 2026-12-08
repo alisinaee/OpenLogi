@@ -387,6 +387,10 @@ pub struct ClipboardSettings {
     /// where a section's Show more leads.
     #[serde(default = "default_true")]
     pub switcher_page: bool,
+    /// Expand the app switcher's Clipboard page vertically to fill the usable
+    /// screen height so more clipboard items show at once.
+    #[serde(default)]
+    pub switcher_page_full_height: bool,
 }
 
 const fn default_switcher_rows() -> u8 {
@@ -429,6 +433,7 @@ impl Default for ClipboardSettings {
             switcher_pinned_only: false,
             switcher_show_contents: true,
             switcher_page: true,
+            switcher_page_full_height: false,
         }
     }
 }

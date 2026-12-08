@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 use openlogi_core::binding::{ActionRingIcon, KeyCombo};
 use openlogi_core::workspaces::{
-    AutoLayoutPreset, CanvasTools, DesktopTarget, GridSpec, TilePinnedSetup, WindowSizePreset,
+    AutoLayoutPreset, CanvasTools, DesktopTarget, DisplayRole, GridSpec, MAX_PINNED_SETUPS,
+    PRESET_FULL_SCREEN_ID, SizeTarget, TilePinnedSetup, WindowPlacement, WindowSizePreset,
+    same_placement,
 };
 use uuid::Uuid;
 
@@ -80,6 +82,21 @@ pub enum TitleMatchKind {
     Regex,
     /// Prefer matching captured `AXDocument` path.
     DocumentPath,
+}
+
+/// What a switcher tile's menu does to its app as a whole.
+///
+/// Rides the wire inside `SwitcherWorkspaceAction::App`: append-only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SwitcherAppCommand {
+    /// Bring the app to the front, launching it when it is not running.
+    Open,
+    /// Hide every window of the app.
+    Hide,
+    /// Ask the app to quit.
+    Quit,
+    /// Show the app's bundle in Finder.
+    Reveal,
 }
 
 /// Typed action emitted when activating a menu entry or ⌘K palette command.
@@ -463,6 +480,13 @@ pub enum MenuCommand {
         /// App identity key.
         app_key: String,
     },
+    /// Open, hide, quit or reveal the app.
+    SwitcherApp {
+        /// App identity key.
+        app_key: String,
+        /// What to do with the app.
+        command: SwitcherAppCommand,
+    },
 
     // ── App Switcher Workspace card ──────────────────────────────────────────
     /// Run a saved workspace from the Switcher card.
@@ -505,6 +529,9 @@ pub struct MenuEntry {
     pub danger: bool,
     /// Child entries when `command == MenuCommand::Submenu`.
     pub children: Vec<MenuEntry>,
+    /// A second action on the same row, drawn as a trailing button
+    /// ("Full screen" beside a display).
+    pub alt: Option<Box<MenuEntry>>,
 }
 
 /// Display summary needed to populate display pickers in [`build`].
@@ -614,6 +641,9 @@ pub struct MenuContext {
     pub shortcut: Option<MenuShortcutInfo>,
     /// App-keyed pinned setups for `SwitcherAppTile`.
     pub pinned_setups: Vec<TilePinnedSetup>,
+    /// `SwitcherAppTile` in pin mode: placements toggle a pin instead of
+    /// applying, and each carries `checked` = whether it is pinned.
+    pub pin_mode: bool,
     /// Whether `Paste window` has a copied tile ready.
     pub can_paste_window: bool,
     /// Whether the grid is shown on the active monitor.
@@ -654,6 +684,7 @@ fn item(command: MenuCommand, label_key: &'static str) -> MenuEntry {
         enabled: true,
         danger: false,
         children: Vec::new(),
+        alt: None,
     }
 }
 
@@ -683,6 +714,7 @@ fn submenu(label_key: &'static str, children: Vec<MenuEntry>) -> MenuEntry {
         enabled,
         danger: false,
         children,
+        alt: None,
     }
 }
 
@@ -1580,10 +1612,105 @@ fn build_live_window(pid: i32, window_id: u32, ctx: &MenuContext) -> Vec<MenuEnt
     out
 }
 
+/// Open, Hide, Quit and Show in Finder for a switcher app tile.
+fn switcher_app_commands(app_key: &str) -> Vec<MenuEntry> {
+    // No "Open": a click on the tile already opens the app.
+    [
+        (SwitcherAppCommand::Hide, "workspaces.menu.app_hide"),
+        (SwitcherAppCommand::Quit, "workspaces.menu.app_quit"),
+        (SwitcherAppCommand::Reveal, "workspaces.menu.app_reveal"),
+    ]
+    .into_iter()
+    .map(|(command, label)| {
+        let mut e = item(
+            MenuCommand::SwitcherApp {
+                app_key: app_key.to_owned(),
+                command,
+            },
+            label,
+        );
+        e.danger = command == SwitcherAppCommand::Quit;
+        e
+    })
+    .collect()
+}
+
+/// The placement a `SwitcherAppTile` entry applies, or `None` for one that is
+/// not a placement (app commands, pins, separators). This is what pinning that
+/// entry stores.
+#[must_use]
+pub fn switcher_entry_placement(
+    command: &MenuCommand,
+    displays: &[MenuDisplayInfo],
+) -> Option<WindowPlacement> {
+    match command {
+        MenuCommand::SwitcherApplySize { preset_id, .. } => Some(WindowPlacement {
+            display: DisplayRole::Current,
+            desktop: DesktopTarget::Current,
+            size: SizeTarget::Preset(*preset_id),
+        }),
+        MenuCommand::SwitcherOpenOnDisplay {
+            display_uuid,
+            full_screen,
+            ..
+        } => Some(WindowPlacement {
+            display: DisplayRole::Specific {
+                uuid: display_uuid.clone(),
+                name: displays
+                    .iter()
+                    .find(|d| d.uuid == *display_uuid)
+                    .map_or_else(|| display_uuid.clone(), |d| d.name.clone()),
+            },
+            desktop: DesktopTarget::Current,
+            size: if *full_screen {
+                SizeTarget::Preset(PRESET_FULL_SCREEN_ID)
+            } else {
+                SizeTarget::KeepCurrent
+            },
+        }),
+        MenuCommand::SwitcherMoveToDesktop { desktop, .. } => Some(WindowPlacement {
+            display: DisplayRole::Current,
+            desktop: *desktop,
+            size: SizeTarget::KeepCurrent,
+        }),
+        _ => None,
+    }
+}
+
+/// The pin that `command` toggles off in pin mode: the pin it names, or the
+/// pin holding the same placement.
+#[must_use]
+pub fn switcher_entry_pin(command: &MenuCommand, ctx: &MenuContext) -> Option<Uuid> {
+    if let MenuCommand::SwitcherApplyPin { pin_id, .. } = command {
+        return Some(*pin_id);
+    }
+    let placement = switcher_entry_placement(command, &ctx.displays)?;
+    ctx.pinned_setups
+        .iter()
+        .find(|p| same_placement(&p.placement, &placement))
+        .map(|p| p.id)
+}
+
+/// In pin mode, mark a placement entry with whether it is pinned.
+fn pin_state(mut entry: MenuEntry, ctx: &MenuContext) -> MenuEntry {
+    if ctx.pin_mode {
+        entry.checked = Some(switcher_entry_pin(&entry.command, ctx).is_some());
+        if let Some(alt) = entry.alt.take() {
+            entry.alt = Some(Box::new(pin_state(*alt, ctx)));
+        }
+    }
+    entry
+}
+
+/// The right-click menu of an App Switcher app tile. Normal mode: pins (1–6),
+/// sizes, displays (with full screen as each row's second action), Desktops when
+/// there are several, then Hide / Quit / Show in Finder. Pin mode swaps the app
+/// commands for "Pin current window setup" and "Manage in Workspaces", and marks
+/// every placement with whether it is pinned.
 fn build_switcher_app_tile(app_key: &str, ctx: &MenuContext) -> Vec<MenuEntry> {
     let key = app_key.to_owned();
     let mut out = Vec::new();
-    for (idx, pin) in ctx.pinned_setups.iter().take(6).enumerate() {
+    for (idx, pin) in ctx.pinned_setups.iter().take(MAX_PINNED_SETUPS).enumerate() {
         let label = pin
             .title
             .clone()
@@ -1597,90 +1724,84 @@ fn build_switcher_app_tile(app_key: &str, ctx: &MenuContext) -> Vec<MenuEntry> {
             label,
         );
         e.key_hint = Some((idx + 1).to_string());
-        out.push(e);
+        out.push(pin_state(e, ctx));
+    }
+    if ctx.pin_mode {
+        let mut current = item(
+            MenuCommand::SwitcherPinCurrent {
+                app_key: key.clone(),
+            },
+            "workspaces.menu.pin_current_setup",
+        );
+        current.enabled = ctx.pinned_setups.len() < MAX_PINNED_SETUPS;
+        out.push(current);
     }
     if !out.is_empty() {
         out.push(sep());
     }
-    out.push(item(
-        MenuCommand::SwitcherPinCurrent {
-            app_key: key.clone(),
-        },
-        "workspaces.menu.pin_current_setup",
-    ));
 
     let sizes = ctx
         .size_presets
         .iter()
         .filter(|p| p.show_in_menus)
         .map(|p| {
-            dynamic_item(
+            let e = dynamic_item(
                 MenuCommand::SwitcherApplySize {
                     app_key: key.clone(),
                     preset_id: p.id,
                 },
                 "",
                 p.title.clone(),
-            )
+            );
+            pin_state(e, ctx)
         })
         .collect();
     out.push(submenu("workspaces.menu.size", sizes));
 
-    if !ctx.displays.is_empty() {
-        let open_on = ctx
-            .displays
-            .iter()
-            .map(|d| {
-                dynamic_item(
-                    MenuCommand::SwitcherOpenOnDisplay {
-                        app_key: key.clone(),
-                        display_uuid: d.uuid.clone(),
-                        full_screen: false,
-                    },
-                    "",
-                    d.name.clone(),
-                )
-            })
-            .collect();
-        out.push(submenu("workspaces.menu.open_on", open_on));
-
-        let fs_on = ctx
-            .displays
-            .iter()
-            .map(|d| {
-                dynamic_item(
-                    MenuCommand::SwitcherOpenOnDisplay {
-                        app_key: key.clone(),
-                        display_uuid: d.uuid.clone(),
-                        full_screen: true,
-                    },
-                    "",
-                    d.name.clone(),
-                )
-            })
-            .collect();
-        out.push(submenu("workspaces.menu.full_screen_on", fs_on));
+    let displays: Vec<MenuEntry> = ctx
+        .displays
+        .iter()
+        .map(|d| {
+            let open = |full_screen| MenuCommand::SwitcherOpenOnDisplay {
+                app_key: key.clone(),
+                display_uuid: d.uuid.clone(),
+                full_screen,
+            };
+            let mut e = dynamic_item(open(false), "", d.name.clone());
+            e.alt = Some(Box::new(item(open(true), "workspaces.menu.full_screen")));
+            pin_state(e, ctx)
+        })
+        .collect();
+    if !displays.is_empty() {
+        out.push(submenu("workspaces.menu.display", displays));
     }
 
     let desktop_count = ctx.displays.first().map_or(1, |d| d.desktop_count.max(1));
-    let desktops = (1..=desktop_count)
-        .map(|n| {
-            dynamic_item(
-                MenuCommand::SwitcherMoveToDesktop {
-                    app_key: key.clone(),
-                    desktop: DesktopTarget::Number(n),
-                },
-                "workspaces.menu.desktop_number",
-                n.to_string(),
-            )
-        })
-        .collect();
-    out.push(submenu("workspaces.menu.move_to_desktop", desktops));
+    if desktop_count > 1 {
+        let desktops = (1..=desktop_count)
+            .map(|n| {
+                let e = dynamic_item(
+                    MenuCommand::SwitcherMoveToDesktop {
+                        app_key: key.clone(),
+                        desktop: DesktopTarget::Number(n),
+                    },
+                    "workspaces.menu.desktop_number",
+                    n.to_string(),
+                );
+                pin_state(e, ctx)
+            })
+            .collect();
+        out.push(submenu("workspaces.menu.move_to_desktop", desktops));
+    }
     out.push(sep());
-    out.push(item(
-        MenuCommand::SwitcherEditPins { app_key: key },
-        "workspaces.menu.edit_pins",
-    ));
+    if ctx.pin_mode {
+        out.push(item(
+            MenuCommand::SwitcherEditPins { app_key: key },
+            "workspaces.menu.manage_pins",
+        ));
+    } else {
+        out.extend(switcher_app_commands(&key));
+    }
     out
 }
 
@@ -1796,8 +1917,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuTarget, MenuWindowInfo, build,
-        fuzzy_score,
+        MenuCommand, MenuContext, MenuDisplayInfo, MenuEntry, MenuTarget, MenuWindowInfo,
+        SwitcherAppCommand, build, fuzzy_score, switcher_entry_pin, switcher_entry_placement,
     };
 
     fn display(uuid: &str, name: &str, desktop_count: u32) -> MenuDisplayInfo {
@@ -2095,5 +2216,174 @@ mod tests {
         let subseq = fuzzy_score("rw", "Run Work").expect("subseq matches");
         assert!(prefix > subseq);
         assert!(fuzzy_score("xyz", "Run Work").is_none());
+    }
+
+    fn safari_menu(ctx: &MenuContext) -> Vec<MenuEntry> {
+        build(
+            MenuTarget::SwitcherAppTile {
+                app_key: "com.apple.safari".to_owned(),
+            },
+            ctx,
+        )
+    }
+
+    fn two_displays_ctx() -> MenuContext {
+        MenuContext {
+            displays: vec![display("D-A", "Studio", 1), display("D-B", "Built-in", 1)],
+            size_presets: default_window_size_presets(),
+            ..MenuContext::default()
+        }
+    }
+
+    /// Every action the menu can run, submenus and second actions included.
+    fn all_commands(entries: &[MenuEntry]) -> Vec<MenuCommand> {
+        let mut out = Vec::new();
+        for e in entries {
+            out.push(e.command.clone());
+            out.extend(all_commands(&e.children));
+            if let Some(alt) = &e.alt {
+                out.push(alt.command.clone());
+            }
+        }
+        out.retain(|c| !matches!(c, MenuCommand::Separator | MenuCommand::Submenu));
+        out
+    }
+
+    #[test]
+    fn switcher_app_tile_ends_with_hide_quit_and_reveal_but_no_open() {
+        let pin = TilePinnedSetup {
+            id: Uuid::from_u128(7),
+            title: Some("Reading".to_owned()),
+            placement: WindowPlacement {
+                display: DisplayRole::Current,
+                desktop: DesktopTarget::Current,
+                size: SizeTarget::KeepCurrent,
+            },
+        };
+        let ctx = MenuContext {
+            pinned_setups: vec![pin],
+            ..MenuContext::default()
+        };
+        let commands = all_commands(&safari_menu(&ctx));
+        assert!(matches!(commands[0], MenuCommand::SwitcherApplyPin { .. }));
+        let app_commands: Vec<SwitcherAppCommand> = commands
+            .iter()
+            .filter_map(|c| match c {
+                MenuCommand::SwitcherApp { command, .. } => Some(*command),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            app_commands,
+            [
+                SwitcherAppCommand::Hide,
+                SwitcherAppCommand::Quit,
+                SwitcherAppCommand::Reveal,
+            ],
+            "a click on the tile already opens the app"
+        );
+    }
+
+    #[test]
+    fn switcher_app_tile_offers_each_action_once() {
+        let commands = all_commands(&safari_menu(&two_displays_ctx()));
+        for (i, c) in commands.iter().enumerate() {
+            assert!(!commands[i + 1..].contains(c), "{c:?} is offered twice");
+        }
+        let display_rows = safari_menu(&two_displays_ctx())
+            .into_iter()
+            .filter(|e| e.command == MenuCommand::Submenu)
+            .filter(|e| {
+                e.children
+                    .iter()
+                    .any(|c| matches!(c.command, MenuCommand::SwitcherOpenOnDisplay { .. }))
+            })
+            .count();
+        assert_eq!(
+            display_rows, 1,
+            "one display list, full screen is its second action"
+        );
+    }
+
+    #[test]
+    fn switcher_app_tile_lists_desktops_only_when_there_are_several() {
+        let one = all_commands(&safari_menu(&two_displays_ctx()));
+        assert!(
+            !one.iter()
+                .any(|c| matches!(c, MenuCommand::SwitcherMoveToDesktop { .. }))
+        );
+        let mut ctx = two_displays_ctx();
+        ctx.displays[0].desktop_count = 3;
+        let moves = all_commands(&safari_menu(&ctx))
+            .into_iter()
+            .filter(|c| matches!(c, MenuCommand::SwitcherMoveToDesktop { .. }))
+            .count();
+        assert_eq!(moves, 3);
+    }
+
+    #[test]
+    fn pin_mode_marks_pinned_placements_and_swaps_app_commands_for_pin_tools() {
+        let mut ctx = two_displays_ctx();
+        let full_on_b = switcher_entry_placement(
+            &MenuCommand::SwitcherOpenOnDisplay {
+                app_key: String::new(),
+                display_uuid: "D-B".to_owned(),
+                full_screen: true,
+            },
+            &ctx.displays,
+        )
+        .expect("a placement");
+        ctx.pinned_setups = vec![TilePinnedSetup {
+            id: Uuid::from_u128(9),
+            title: None,
+            placement: full_on_b,
+        }];
+
+        let normal = safari_menu(&ctx);
+        assert!(normal.iter().all(|e| e.checked.is_none()));
+        assert!(find_by_key(&normal, "workspaces.menu.pin_current_setup").is_none());
+
+        ctx.pin_mode = true;
+        let menu = safari_menu(&ctx);
+        assert!(find_by_key(&menu, "workspaces.menu.pin_current_setup").is_some());
+        assert!(find_by_key(&menu, "workspaces.menu.manage_pins").is_some());
+        assert!(
+            !all_commands(&menu)
+                .iter()
+                .any(|c| matches!(c, MenuCommand::SwitcherApp { .. }))
+        );
+        let displays = menu
+            .iter()
+            .find(|e| e.label_key == "workspaces.menu.display")
+            .expect("display list");
+        let b = &displays.children[1];
+        assert_eq!(b.checked, Some(false), "a window on Built-in is not pinned");
+        let alt = b.alt.as_ref().expect("full screen");
+        assert_eq!(alt.checked, Some(true), "full screen on Built-in is pinned");
+        assert_eq!(
+            switcher_entry_pin(&alt.command, &ctx),
+            Some(Uuid::from_u128(9))
+        );
+        assert_eq!(menu[0].checked, Some(true), "the pin itself unpins");
+    }
+
+    #[test]
+    fn pin_current_is_disabled_once_every_number_key_is_taken() {
+        let mut ctx = two_displays_ctx();
+        ctx.pin_mode = true;
+        ctx.pinned_setups = (1..=6)
+            .map(|n| TilePinnedSetup {
+                id: Uuid::from_u128(n),
+                title: None,
+                placement: WindowPlacement {
+                    display: DisplayRole::Current,
+                    desktop: DesktopTarget::Number(u32::try_from(n).expect("small")),
+                    size: SizeTarget::KeepCurrent,
+                },
+            })
+            .collect();
+        let menu = safari_menu(&ctx);
+        let current = find_by_key(&menu, "workspaces.menu.pin_current_setup").expect("present");
+        assert!(!current.enabled);
     }
 }
