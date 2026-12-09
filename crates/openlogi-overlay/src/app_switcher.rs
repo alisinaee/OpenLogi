@@ -15,10 +15,9 @@
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, BoxShadow,
     Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Pixels, Render, ScrollDelta, ScrollWheelEvent, SharedString, Size, SpringAnimation,
-    SpringConfig, StatefulInteractiveElement as _, Styled, TouchPhase, Window,
-    WindowBackgroundAppearance, WindowHandle, div, hsla, point, prelude::FluentBuilder as _, px,
-    svg, white,
+    Pixels, Render, ScrollDelta, ScrollEvent, SharedString, Size, SpringAnimation, SpringConfig,
+    StatefulInteractiveElement as _, Styled, TouchPhase, Window, WindowBackgroundAppearance,
+    WindowHandle, div, hsla, point, prelude::FluentBuilder as _, px, svg, white,
 };
 use openlogi_core::switcher_layout::{
     CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CLIPBOARD_PAGE_RECENT_ROW, CanvasView,
@@ -89,7 +88,7 @@ fn spaces_ease(elapsed_s: f32, duration_s: f32) -> f32 {
 }
 
 /// Whether a scroll-wheel event is predominantly horizontal (matches `PageScrollState`).
-pub(crate) fn is_horizontal_scroll(event: &ScrollWheelEvent) -> bool {
+pub(crate) fn is_horizontal_scroll(event: &ScrollEvent) -> bool {
     let (dx, dy) = match event.delta {
         ScrollDelta::Pixels(d) => (f32::from(d.x).abs(), f32::from(d.y).abs()),
         ScrollDelta::Lines(d) => (d.x.abs(), d.y.abs()),
@@ -332,7 +331,7 @@ impl Render for Panel {
         let show_backdrop = self.view.presentation == Presentation::FullScreen;
         let commands = self.commands.clone();
         let interactive = self.view.interactive;
-        let wheel = cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+        let wheel = cx.listener(|this, event: &ScrollEvent, _, cx| {
             this.scroll_page(event);
             cx.notify();
         });
@@ -575,7 +574,7 @@ impl Render for Panel {
         div()
             .size_full()
             .when(interactive, |root| {
-                root.track_focus(&self.focus).on_scroll_wheel(wheel).on_key_down(cx.listener(
+                root.track_focus(&self.focus).on_scroll(wheel).on_key_down(cx.listener(
                     |this, event: &gpui::KeyDownEvent, _, cx| {
                         if event.keystroke.key == "escape" {
                             // The first Escape closes an open tile menu, the next the card.
@@ -685,7 +684,7 @@ impl Panel {
 
     /// A wheel or trackpad turn over the Clipboard section `row_id` scrolls
     /// it by the pixel, momentum included.
-    fn scroll_clipboard(&mut self, row_id: u16, event: &ScrollWheelEvent) {
+    fn scroll_clipboard(&mut self, row_id: u16, event: &ScrollEvent) {
         /// What one notch of a line-based mouse wheel moves, in logical px.
         const LINE_PX: f32 = 36.0;
         let Some(row) = self.view.rows.iter().find(|row| row.id == row_id) else {
@@ -821,7 +820,7 @@ impl Panel {
     /// Feed scroll/trackpad events through the configured [`PageScrollState`]
     /// threshold, updating pre-threshold pull / rubber-band feedback and
     /// committing a page change only when crossed.
-    fn scroll_page(&mut self, event: &ScrollWheelEvent) {
+    fn scroll_page(&mut self, event: &ScrollEvent) {
         let Ok(page_count) = u8::try_from(self.view.tabs.len()) else {
             return;
         };
@@ -956,7 +955,7 @@ impl Panel {
                 .top(at(body.y))
                 .w(at(body.w))
                 .h(at(body.h))
-                .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                     if !is_horizontal_scroll(event) && can_scroll_y {
                         cx.stop_propagation();
                         this.scroll_clipboard(row_id, event);
@@ -1798,8 +1797,8 @@ pub(crate) fn dismiss_interactive(cx: &mut App, commands: &UnboundedSender<Overl
 #[cfg(test)]
 mod tests {
     use gpui::{
-        Modifiers, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
-        VisualTestContext, point,
+        Modifiers, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
+        point,
     };
     use openlogi_core::switcher_layout::{
         ClockStyle, MAX_USABLE_SHARE, Presentation, Reading, ScriptWidget, SwitcherLayout,
@@ -2277,11 +2276,12 @@ mod tests {
         let (window, mut sent) = open(cx, view);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
-        let turn = ScrollWheelEvent {
+        let turn = ScrollEvent {
             position: point(px(50.0), px(50.0)),
             delta: ScrollDelta::Lines(point(0.0, -1.0)),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         };
         // One line notch (40 px) is below the 120 px threshold: no page change yet.
         cx.simulate_event(turn.clone());
@@ -2316,11 +2316,12 @@ mod tests {
         let (window, mut sent) = open(cx, view);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
-        let big_turn = ScrollWheelEvent {
+        let big_turn = ScrollEvent {
             position: point(px(50.0), px(50.0)),
             delta: ScrollDelta::Lines(point(0.0, -5.0)),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         };
         cx.simulate_event(big_turn);
         cx.run_until_parked();
@@ -2652,21 +2653,23 @@ mod tests {
         let scale = p.scale;
         let frame = p.frame;
 
-        let sub = ScrollWheelEvent {
+        let sub = ScrollEvent {
             position: point(px(50.0), px(50.0)),
             delta: ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         };
         p.scroll_page(&sub);
         p.visual_pull_frac = p.pull_frac;
         assert!(p.pending_page_turn.is_none());
 
-        let commit = ScrollWheelEvent {
+        let commit = ScrollEvent {
             position: point(px(50.0), px(50.0)),
             delta: ScrollDelta::Pixels(point(px(0.0), px(-80.0))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         };
         p.scroll_page(&commit);
         assert!(matches!(
@@ -2849,11 +2852,12 @@ mod tests {
         vcx.run_until_parked();
 
         // Vertical wheel scrolls clipboard items, not the switcher page.
-        vcx.simulate_event(ScrollWheelEvent {
+        vcx.simulate_event(ScrollEvent {
             position: over_body,
             delta: ScrollDelta::Lines(point(0.0, -3.0)),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         vcx.run_until_parked();
         sent.try_recv().unwrap_err();
@@ -2869,11 +2873,12 @@ mod tests {
         assert!(scrolled > 0.0, "vertical wheel must scroll clipboard list");
 
         // Predominantly horizontal scroll bubbles up to turn the switcher page back to 0.
-        vcx.simulate_event(ScrollWheelEvent {
+        vcx.simulate_event(ScrollEvent {
             position: over_body,
             delta: ScrollDelta::Pixels(point(px(150.0), px(0.0))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         vcx.run_until_parked();
         assert!(matches!(

@@ -6,7 +6,7 @@
 //! permission row uses), so no permission is queried from here.
 
 use gpui::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div};
-use gpui_component::{
+use gpui_kit::component::{
     Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,

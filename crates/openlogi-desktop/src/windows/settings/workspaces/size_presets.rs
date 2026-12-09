@@ -8,9 +8,9 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderOnce,
     SharedString, Styled as _, Window, div, px, rgba,
 };
-use gpui_component::input::{Input, InputState};
-use gpui_component::switch::Switch;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{IconName, h_flex, v_flex};
 use openlogi_core::workspaces::{
     Anchor9, PRESET_ALMOST_MAXIMIZE_ID, PRESET_BOTTOM_HALF_ID, PRESET_BOTTOM_LEFT_QUARTER_ID,
     PRESET_BOTTOM_RIGHT_QUARTER_ID, PRESET_CENTER_ID, PRESET_CENTER_THIRD_ID,

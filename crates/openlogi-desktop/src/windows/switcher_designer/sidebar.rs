@@ -11,7 +11,7 @@ use gpui::{
     MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, img, px,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex,
@@ -3016,7 +3016,7 @@ fn page_scroll_try_strip(
                 .border_color(pal.border)
                 .bg(pal.page)
                 .overflow_hidden()
-                .on_scroll_wheel(cx.listener(|this, event, _, cx| {
+                .on_scroll(cx.listener(|this, event, _, cx| {
                     cx.stop_propagation();
                     this.try_scroll_wheel(event, cx);
                 }))

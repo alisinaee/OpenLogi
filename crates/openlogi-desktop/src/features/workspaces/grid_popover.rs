@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgba,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
@@ -60,7 +60,7 @@ pub(super) fn render_grid_popover(
             .items_center()
             .cursor_pointer()
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
             })
             .hover(|el| el.bg(rgba(0x5c6b_f022)))
             .child(

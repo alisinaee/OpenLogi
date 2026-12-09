@@ -3,7 +3,7 @@
 //! on the stored history.
 
 use gpui::Div;
-use gpui_component::{
+use gpui_kit::component::{
     WindowExt as _, button::ButtonVariant, dialog::DialogButtonProps, input::InputState,
     setting::NumberFieldOptions,
 };

@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
     PathPromptOptions, SharedString, Styled as _, div, px, relative,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,

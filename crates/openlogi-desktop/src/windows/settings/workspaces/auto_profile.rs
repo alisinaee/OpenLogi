@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::AppContext as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{App, Context, Entity, ParentElement as _, SharedString, Styled as _, Window, div, px};
-use gpui_component::{
+use gpui_kit::component::{
     h_flex,
     select::{SelectItem, SelectState},
     v_flex,

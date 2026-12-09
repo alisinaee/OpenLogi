@@ -7,11 +7,11 @@ use gpui::{
     App, AppContext as _, ClipboardItem, Context, Focusable as _, IntoElement, ParentElement as _,
     RenderOnce, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, rgba,
 };
-use gpui_component::WindowExt as _;
-use gpui_component::button::ButtonVariant;
-use gpui_component::dialog::DialogButtonProps;
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use gpui_component::{h_flex, v_flex};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::dialog::DialogButtonProps;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::{h_flex, v_flex};
 use openlogi_core::workspaces::{
     CanvasTools, DesktopTarget, DisplayRole, SizeTarget, WindowGaps, WindowPlacement,
     WindowSizePreset, default_window_size_presets,
@@ -1569,7 +1569,7 @@ impl WorkspacesView {
         disp_uuid: &str,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        use gpui_component::menu::ContextMenuExt as _;
+        use gpui_kit::component::menu::ContextMenuExt as _;
         let ctx_menu =
             self.menu_context_for(Some(disp_uuid), Some(win_id), self.selected_profile_id, cx);
         let entries = menu::build(MenuTarget::WindowTile { window_id: win_id }, &ctx_menu);

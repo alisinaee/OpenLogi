@@ -2,7 +2,7 @@
 //! `Clipboard` tab (`MainSection::Clipboard`).
 
 use gpui::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px};
-use gpui_component::{IconName, Sizable as _, button::Button, h_flex, v_flex};
+use gpui_kit::component::{IconName, Sizable as _, button::Button, h_flex, v_flex};
 
 use crate::state::AppState;
 use crate::ui::theme::{self, Typography as _};

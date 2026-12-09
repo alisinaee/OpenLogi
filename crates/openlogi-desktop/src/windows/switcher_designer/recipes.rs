@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, IntoElement as _, ParentElement as _,
     Styled as _, Subscription, Task, Window, div, px,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,

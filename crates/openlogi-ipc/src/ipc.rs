@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use openlogi_core::app::ForegroundApp;
-use openlogi_core::binding::{ActionRingIcon, ActionRingSlot};
+use openlogi_core::binding::{ActionRingIcon, ActionRingSize, ActionRingSlot};
 use openlogi_core::clipboard::{
     ClearScope, ClipId, ClipSearchMode, ClipboardError, ClipboardPage, ClipboardPanelView,
     ClipboardPreviewData, ClipboardRuntimeStatus, CopyOnlyReason, MaccyImportError, PasteOutcome,
@@ -282,7 +282,24 @@ pub use succession::Identity;
 ///      `ClipboardSettings::switcher_page_full_height`, and
 ///      `SwitcherClipboardAction::ToggleFullHeight` appended last.
 ///      `ClipSummary::last_used_ms` and `ClipMeta::last_used_ms` appended last.
-pub const PROTOCOL_VERSION: u32 = 45;
+/// v46: `Agent::action_ring_unhover` appended — the ring's held trigger
+///      chooses on release, so the overlay reports the pointer leaving every
+///      slot as well as entering one. `ActionRingInvocation::size` appended,
+///      the size the overlay draws the ring at.
+/// v47: `Capabilities::{g_keys, m_keys, macro_record}` appended — a G-series
+///      keyboard's HID++ `0x8010` G-keys, `0x8020` M-keys and `0x8030` MR
+///      key. `ButtonId::{GKey, ModeKey}` appended — the G1–G5 slot of an M
+///      profile and M1–M3/MR. `Capabilities::change_host` appended after
+///      them — `0x1814` ChangeHost without `0x1815` HostsInfo.
+///      `Action::HoldModifier` appended for bare-modifier holds.
+///      `AgentSnapshot::config_revision` appended — the revision of
+///      `config.toml` the agent last loaded, so the settings app learns of
+///      a save another writer made.
+///      `Action::{EasySwitchChannel1, EasySwitchChannel2, EasySwitchChannel3}`
+///      and `ActionRingIcon::{Channel1, Channel2, Channel3}` appended after
+///      them — a device's move to another Easy-Switch channel, bound to a
+///      button or an Actions Ring slot.
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// Environment variable through which the agent hands a supervised helper the
 /// run token it will serve, so the helper knows which agent it belongs to
@@ -382,6 +399,27 @@ pub struct AgentStatus {
     pub virtual_keyboard: VirtualKeyboardStatus,
 }
 
+impl AgentStatus {
+    /// Whether Secure Event Input is pausing key bindings right now, and if
+    /// so the app macOS attributes it to (`None` inside when it names none).
+    /// `has_key_bindings` is whether the user bound any key through the OS
+    /// hook.
+    ///
+    /// Mouse buttons, scrolling, gestures and HID++-diverted controls keep
+    /// working under Secure Event Input, so it pauses something only when
+    /// such a binding exists and the hook that would run it is installed.
+    #[must_use]
+    pub fn secure_input_pausing_keys(
+        &self,
+        has_key_bindings: bool,
+    ) -> Option<Option<&ForegroundApp>> {
+        match &self.secure_input {
+            SecureInput::On(app) if has_key_bindings && self.hook_installed => Some(app.as_ref()),
+            SecureInput::On(_) | SecureInput::Off => None,
+        }
+    }
+}
+
 /// Status and inventory as one poll result. Kept together so the GUI never
 /// pairs inventory readiness from one orchestrator state with the inventory
 /// list from another.
@@ -407,6 +445,13 @@ pub struct AgentSnapshot {
     /// Whether cross-machine Flow is enabled, and the coarse link state of
     /// each configured peer. See [`FlowStatus`].
     pub flow: FlowStatus,
+    /// The revision of the `config.toml` the agent last loaded: it moves
+    /// when the agent reloads any writer's save — the settings app's,
+    /// `openlogi api --save`, Flow pairing, or the agent's own. The default
+    /// revision until the agent first reloads the file. A client holding the
+    /// file at another revision reads the file to tell whether it is the one
+    /// behind.
+    pub config_revision: ConfigRevision,
 }
 
 /// A standalone light as it reported itself to the agent.
@@ -893,6 +938,8 @@ pub struct ActionRingInvocation {
     pub slots: BTreeMap<ActionRingSlot, ActionRingPresentation>,
     /// Configured UI locale, or `None` to follow the overlay host's system locale.
     pub language: Option<String>,
+    /// How large the overlay draws this ring.
+    pub size: ActionRingSize,
 }
 
 /// The ring the overlay should be showing, stamped with its generation.
@@ -1803,4 +1850,9 @@ pub trait Agent {
         openlogi_workspaces_core::shortcut::ShortcutRunReport,
         openlogi_workspaces_core::wire::WorkspaceError,
     >;
+
+    /// Report that the pointer left every slot of the ring, so releasing the
+    /// held trigger cancels instead of choosing the slot last reported by
+    /// [`Agent::action_ring_hover`].
+    async fn action_ring_unhover(session_id: u64) -> Result<(), ActionRingCommandError>;
 }

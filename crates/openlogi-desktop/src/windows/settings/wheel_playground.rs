@@ -16,11 +16,11 @@ use gpui::{
     Context, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
-use gpui_component::input::InputState;
-use gpui_component::select::SelectState;
-use gpui_component::setting::{SettingGroup, SettingItem, SettingPage};
-use gpui_component::slider::SliderState;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::SelectState;
+use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};
+use gpui_kit::component::slider::SliderState;
+use gpui_kit::component::{IconName, h_flex, v_flex};
 use openlogi_core::config::{VerticalScrollSensitivity, WheelFeel};
 
 use super::general::{SliderWithEntry, WheelEasingOption};
@@ -117,7 +117,7 @@ impl Render for WheelSurface {
                     .rounded_md()
                     .border_1()
                     .border_color(pal.border)
-                    .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                         this.events += 1;
                         this.last_delta = Some(event.delta.pixel_delta(px(LINE_H)));
                         cx.notify();

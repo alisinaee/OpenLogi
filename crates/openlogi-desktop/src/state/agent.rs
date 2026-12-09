@@ -67,6 +67,9 @@ impl AppState {
         cameras: &[Camera],
     ) -> SnapshotChanges {
         let inventory_ready = snapshot.status.inventory == InventoryHealth::Ready;
+        // Before anything below saves: a save on top of a file another
+        // writer changed would conflict with it.
+        let config = self.adopt_saved_elsewhere(snapshot.config_revision);
         // Merge only completed enumerations. A scanning agent serves an empty
         // pre-enumeration list, which must not burn the GUI's miss grace or
         // replace the last known device set.
@@ -92,7 +95,8 @@ impl AppState {
 
         SnapshotChanges {
             inventory_ready,
-            events: inventory
+            events: config
+                .and(inventory)
                 .and(agent)
                 .and(camera)
                 .and(foreground)
@@ -147,10 +151,6 @@ impl AppState {
     /// CGEventTap, so the system dialog must name and authorize the *agent*
     /// binary; prompting in the GUI process (as the pre-split build did) would
     /// grant the wrong binary and the hook would never install.
-    #[cfg_attr(
-        target_os = "macos",
-        expect(dead_code, reason = "macOS shows the drag-and-drop helper instead")
-    )]
     pub fn request_accessibility_prompt(&self) {
         self.send_ipc(crate::services::ipc::RequestAccessibilityPrompt);
     }

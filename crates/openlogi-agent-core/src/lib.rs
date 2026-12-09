@@ -28,6 +28,8 @@ pub mod pointer_speed;
 pub mod receiver_access;
 pub mod runtime;
 pub mod switcher;
+#[cfg(test)]
+mod test_support;
 pub mod watchers;
 pub mod workspaces;
 

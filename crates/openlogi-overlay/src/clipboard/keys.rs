@@ -95,7 +95,7 @@ fn single(text: &str) -> Option<char> {
 mod tests {
     use super::*;
 
-    fn press(source: &str, typed: Option<&str>) -> Option<Key> {
+    fn press(source: &'static str, typed: Option<&str>) -> Option<Key> {
         let mut stroke = Keystroke::parse(source).expect("a keystroke");
         stroke.key_char = typed.map(str::to_owned);
         key(&stroke, false)

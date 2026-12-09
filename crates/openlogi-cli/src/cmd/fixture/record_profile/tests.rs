@@ -824,6 +824,15 @@ impl Agent for TestAgent {
     > {
         unreachable!("profile capture must not run shortcuts")
     }
+
+    async fn action_ring_unhover(
+        self,
+        _: TarpcContext,
+        _session_id: u64,
+    ) -> Result<(), ActionRingCommandError> {
+        unreachable!("profile capture must not drive the Actions Ring")
+    }
+
     async fn reload_saved_config(
         self,
         _: TarpcContext,
@@ -1002,6 +1011,7 @@ fn fixture_agent_with(edit: impl FnOnce(&mut DeviceProfile)) -> TestAgent {
         },
         lights: Vec::new(),
         flow: FlowStatus::default(),
+        config_revision: openlogi_core::config::ConfigRevision::default(),
     };
     TestAgent::from_profile(profile, snapshot)
 }

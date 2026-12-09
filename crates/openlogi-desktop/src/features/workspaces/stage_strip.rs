@@ -5,7 +5,7 @@ use gpui::{
     App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use openlogi_workspaces_core::stage_manager::{StageStripGroup, StripEdge};
 
 use crate::ui::theme::{self, Palette};

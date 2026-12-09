@@ -16,7 +16,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, img, prelude::FluentBuilder as _, px, rgba,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -469,13 +469,16 @@ pub(super) fn render_canvas(
                                     cx.stop_propagation();
                                 })
                                 .child(
-                                    gpui_component::button::Button::new(("hdr-grid", disp_idx))
-                                        .xsmall()
-                                        .when(grid_active, gpui_component::button::Button::primary)
-                                        .when(!grid_active, gpui_component::button::Button::ghost)
-                                        .label(grid_button_label(&mon_tools))
-                                        .tooltip(tr!("workspaces.tools.header_grid_tip"))
-                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                    gpui_kit::component::button::Button::new((
+                                        "hdr-grid", disp_idx,
+                                    ))
+                                    .xsmall()
+                                    .when(grid_active, gpui_kit::component::button::Button::primary)
+                                    .when(!grid_active, gpui_kit::component::button::Button::ghost)
+                                    .label(grid_button_label(&mon_tools))
+                                    .tooltip(tr!("workspaces.tools.header_grid_tip"))
+                                    .on_click(cx.listener(
+                                        move |v, _, _, cx| {
                                             let already_open = v
                                                 .grid_popover_display
                                                 .as_deref()
@@ -486,13 +489,20 @@ pub(super) fn render_canvas(
                                             }
                                             v.active_monitor_uuid = Some(du_grid.clone());
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .child(
-                                    gpui_component::button::Button::new(("hdr-mag", disp_idx))
+                                    gpui_kit::component::button::Button::new(("hdr-mag", disp_idx))
                                         .xsmall()
-                                        .when(mag_active, gpui_component::button::Button::primary)
-                                        .when(!mag_active, gpui_component::button::Button::ghost)
+                                        .when(
+                                            mag_active,
+                                            gpui_kit::component::button::Button::primary,
+                                        )
+                                        .when(
+                                            !mag_active,
+                                            gpui_kit::component::button::Button::ghost,
+                                        )
                                         .label(tr!("workspaces.tools.magnet_short"))
                                         .tooltip(tr!("workspaces.tools.magnet_tip"))
                                         .on_click(cx.listener(move |v, _, _, cx| {
@@ -504,25 +514,35 @@ pub(super) fn render_canvas(
                                         })),
                                 )
                                 .child(
-                                    gpui_component::button::Button::new(("hdr-link", disp_idx))
-                                        .xsmall()
-                                        .when(link_active, gpui_component::button::Button::primary)
-                                        .when(!link_active, gpui_component::button::Button::ghost)
-                                        .label(tr!("workspaces.tools.link_short"))
-                                        .tooltip(tr!("workspaces.tools.link_tip"))
-                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                    gpui_kit::component::button::Button::new((
+                                        "hdr-link", disp_idx,
+                                    ))
+                                    .xsmall()
+                                    .when(link_active, gpui_kit::component::button::Button::primary)
+                                    .when(!link_active, gpui_kit::component::button::Button::ghost)
+                                    .label(tr!("workspaces.tools.link_short"))
+                                    .tooltip(tr!("workspaces.tools.link_tip"))
+                                    .on_click(cx.listener(
+                                        move |v, _, _, cx| {
                                             v.mutate_display_tools(
                                                 &du_link,
                                                 |t| t.link_enabled = !t.link_enabled,
                                                 cx,
                                             );
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .child(
-                                    gpui_component::button::Button::new(("hdr-ovl", disp_idx))
+                                    gpui_kit::component::button::Button::new(("hdr-ovl", disp_idx))
                                         .xsmall()
-                                        .when(ovl_active, gpui_component::button::Button::primary)
-                                        .when(!ovl_active, gpui_component::button::Button::ghost)
+                                        .when(
+                                            ovl_active,
+                                            gpui_kit::component::button::Button::primary,
+                                        )
+                                        .when(
+                                            !ovl_active,
+                                            gpui_kit::component::button::Button::ghost,
+                                        )
                                         .label(tr!("workspaces.tools.overlap_short"))
                                         .tooltip(tr!("workspaces.tools.overlap_lock_tip"))
                                         .on_click(cx.listener(move |v, _, _, cx| {
@@ -544,7 +564,7 @@ pub(super) fn render_canvas(
                         let mc_note = tr!("workspaces.canvas.stage_add_desktop_unavailable");
                         let tip = format!("{edge_str} strip ({inset:.0} pt) · {mc_note}");
                         hdr.child(
-                            gpui_component::button::Button::new(("stage-chip", disp_idx))
+                            gpui_kit::component::button::Button::new(("stage-chip", disp_idx))
                                 .xsmall()
                                 .ghost()
                                 .label(tr!("workspaces.canvas.stage_manager_chip"))
@@ -1082,7 +1102,7 @@ fn render_floating_edit_pill(
         .child(
             tool_btn("ws-pill-grid", "⊞".to_owned(), mon_tools.grid_enabled, false)
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.grid_tip"))
+                    gpui_kit::component::tooltip::Tooltip::new(tr!("workspaces.tools.grid_tip"))
                         .build(window, cx)
                 })
                 .on_click(cx.listener(move |v, _, _, cx| {
@@ -1100,7 +1120,7 @@ fn render_floating_edit_pill(
                 false,
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.header_grid_tip"))
+                gpui_kit::component::tooltip::Tooltip::new(tr!("workspaces.tools.header_grid_tip"))
                     .build(window, cx)
             })
             .on_click(cx.listener(move |v, _, _, cx| {
@@ -1124,7 +1144,7 @@ fn render_floating_edit_pill(
                 false,
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.magnet_tip"))
+                gpui_kit::component::tooltip::Tooltip::new(tr!("workspaces.tools.magnet_tip"))
                     .build(window, cx)
             })
             .on_click(cx.listener(move |v, _, _, cx| {
@@ -1140,7 +1160,7 @@ fn render_floating_edit_pill(
                 false,
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.link_tip"))
+                gpui_kit::component::tooltip::Tooltip::new(tr!("workspaces.tools.link_tip"))
                     .build(window, cx)
             })
             .on_click(cx.listener(move |v, _, _, cx| {
@@ -1156,7 +1176,7 @@ fn render_floating_edit_pill(
                 false,
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(tr!("workspaces.tools.overlap_lock_tip"))
+                gpui_kit::component::tooltip::Tooltip::new(tr!("workspaces.tools.overlap_lock_tip"))
                     .build(window, cx)
             })
             .on_click(cx.listener(move |v, _, _, cx| {

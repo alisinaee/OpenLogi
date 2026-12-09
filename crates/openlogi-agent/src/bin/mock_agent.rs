@@ -998,6 +998,7 @@ fn snapshot_of(state: &State) -> AgentSnapshot {
         foreground: state.foreground(),
         lights: Vec::new(),
         flow: state.flow.status(),
+        config_revision: openlogi_core::config::ConfigRevision::default(),
     }
 }
 
@@ -2144,6 +2145,14 @@ impl Agent for MockAgent {
 
     async fn switcher_sources(self, _: Context, _icon_ids: Vec<String>) -> SwitcherSources {
         SwitcherSources::sample()
+    }
+
+    async fn action_ring_unhover(
+        self,
+        _: Context,
+        _session_id: u64,
+    ) -> Result<(), ActionRingCommandError> {
+        Err(ActionRingCommandError::SessionNotFound)
     }
 }
 

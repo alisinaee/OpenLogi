@@ -7,7 +7,7 @@ use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgba,
 };
-use gpui_component::{
+use gpui_kit::component::{
     IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,

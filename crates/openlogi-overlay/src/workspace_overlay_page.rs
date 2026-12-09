@@ -224,7 +224,7 @@ pub(crate) fn render_workspaces_page(
         .h_full()
         .min_h_0()
         .overflow_y_scroll()
-        .on_scroll_wheel(|event, _, cx| {
+        .on_scroll(|event, _, cx| {
             if !crate::app_switcher::is_horizontal_scroll(event) {
                 cx.stop_propagation();
             }
@@ -1289,7 +1289,7 @@ fn render_profile_preview_stage(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .on_scroll_wheel(|event, _, cx| {
+                .on_scroll(|event, _, cx| {
                     if !crate::app_switcher::is_horizontal_scroll(event) {
                         cx.stop_propagation();
                     }

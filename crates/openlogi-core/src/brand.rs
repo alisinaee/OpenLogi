@@ -10,7 +10,12 @@
 //! a helper is looked up at runtime by the name packaging gave it, and a rename
 //! touches one file.
 
+use std::borrow::Cow;
 use std::path::Path;
+
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+
+use crate::device_order::PhysicalDeviceKey;
 
 /// The OpenLogi GitHub repository.
 pub const REPO_URL: &str = "https://github.com/AprilNEA/OpenLogi";
@@ -301,12 +306,13 @@ pub fn release_tag_url(version: &str) -> String {
 }
 
 /// A GUI action the agent's tray (or any external caller) requests by opening
-/// an `openlogi://<name>` URL. macOS delivers it to the running GUI via an
-/// Apple Event; the GUI parses it back into this enum and dispatches.
+/// an `openlogi://<name>` URL, or `openlogi://<name>/<argument>` for a command
+/// that names its target. macOS delivers it to the running GUI via an Apple
+/// Event; the GUI parses it back into this enum and dispatches.
 ///
 /// The agent builds URLs with [`DeeplinkCommand::to_url`]; the GUI reads them
-/// with [`DeeplinkCommand::parse_url`]. The command names are defined once, in
-/// [`DeeplinkCommand::as_name`], so the two sides cannot disagree.
+/// with [`DeeplinkCommand::parse_url`]. Both go through this one type, so the
+/// command names and the argument encoding cannot drift apart.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeeplinkCommand {
     /// Show / foreground the main window.
@@ -320,6 +326,24 @@ pub enum DeeplinkCommand {
     CheckForUpdates,
     /// Quit the GUI.
     Quit,
+    /// Open one device's detail page. A GUI launched by the link opens it once
+    /// the agent's device list arrives.
+    OpenDevice(DeviceLink),
+    /// Open the Add Device window.
+    AddDevice,
+    /// Open the per-application profile the selected device runs this
+    /// application under — a [`ForegroundApp::id`], never empty.
+    ///
+    /// [`ForegroundApp::id`]: crate::app::ForegroundApp::id
+    OpenAppProfile(String),
+    /// Open the Flow window.
+    OpenFlow,
+    /// Open a camera's page on its device information, which leaves the
+    /// camera off — by the camera's settings key (`camera:…`), never empty.
+    OpenCamera(String),
+    /// Open a camera's live preview, which turns the camera on — by the
+    /// camera's settings key (`camera:…`), never empty.
+    PreviewCamera(String),
     /// Focus the main window on the native Workspaces tab.
     OpenWorkspaces,
     /// Focus the main window on the Switcher tab.
@@ -358,209 +382,218 @@ pub enum DeeplinkCommand {
     OpenSetup,
 }
 
+/// A device an `openlogi://` link may open: a [`PhysicalDeviceKey`] that names
+/// the device itself. A receiver's pairing-slot key is refused, because it
+/// passes to whichever device is paired into that slot next, and a link holding
+/// one could open the replacement.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeviceLink(PhysicalDeviceKey);
+
+impl DeviceLink {
+    /// `key` as a link target, or `None` for a pairing-slot key.
+    #[must_use]
+    pub fn new(key: PhysicalDeviceKey) -> Option<Self> {
+        (!key.names_pairing_slot()).then_some(Self(key))
+    }
+
+    /// The configuration key the link names.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// What a command argument escapes in its path segment: everything outside
+/// RFC 3986's unreserved set except `:`, so a `/`, `?`, `#` or `%` in a serial
+/// number or an executable path cannot end the segment early.
+const ARGUMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~')
+    .remove(b':');
+
 impl DeeplinkCommand {
     /// The URL scheme OpenLogi registers with LaunchServices.
     pub const SCHEME: &str = "openlogi";
 
-    /// The wire name for this command — the host component of its URL.
-    #[must_use]
-    pub fn as_name(&self) -> &'static str {
+    /// The command's wire name, which is its URL's host component, and the
+    /// argument that follows as the URL's one path segment.
+    ///
+    /// The workspace commands that carry several values build their own URL
+    /// under `workspaces/` in [`Self::to_url`]; here they share that host.
+    fn wire(&self) -> (&'static str, Option<&str>) {
         match self {
-            Self::Show => "show",
-            Self::OpenSettings => "open-settings",
-            Self::OpenAbout => "open-about",
-            Self::CheckForUpdates => "check-for-updates",
-            Self::Quit => "quit",
+            Self::Show => ("show", None),
+            Self::OpenSettings => ("open-settings", None),
+            Self::OpenAbout => ("open-about", None),
+            Self::CheckForUpdates => ("check-for-updates", None),
+            Self::Quit => ("quit", None),
+            Self::OpenDevice(device) => ("open-device", Some(device.as_str())),
+            Self::AddDevice => ("add-device", None),
+            Self::OpenAppProfile(app) => ("open-app-profile", Some(app)),
+            Self::OpenFlow => ("open-flow", None),
+            Self::OpenCamera(camera) => ("open-camera", Some(camera)),
+            Self::PreviewCamera(camera) => ("preview-camera", Some(camera)),
             Self::OpenWorkspaces
             | Self::RunWorkspace { .. }
             | Self::CaptureWorkspace { .. }
             | Self::OpenWorkspaceProfile { .. }
             | Self::RunWorkspaceShortcut { .. }
-            | Self::ChooseWorkspaceCapture => "workspaces",
-            Self::OpenSwitcher => "switcher",
-            Self::OpenClipboard => "clipboard",
-            Self::OpenSetup => "open-setup",
+            | Self::ChooseWorkspaceCapture => ("workspaces", None),
+            Self::OpenSwitcher => ("switcher", None),
+            Self::OpenClipboard => ("clipboard", None),
+            Self::OpenSetup => ("open-setup", None),
         }
+    }
+
+    /// The inverse of [`Self::wire`]. A command without an argument ignores
+    /// any it is given.
+    fn from_wire(name: &str, argument: Option<String>) -> Option<Self> {
+        Some(match (name, argument) {
+            ("show", _) => Self::Show,
+            ("open-settings", _) => Self::OpenSettings,
+            ("open-about", _) => Self::OpenAbout,
+            ("check-for-updates", _) => Self::CheckForUpdates,
+            ("quit", _) => Self::Quit,
+            ("open-device", Some(key)) => {
+                Self::OpenDevice(DeviceLink::new(PhysicalDeviceKey::parse(&key)?)?)
+            }
+            ("add-device", _) => Self::AddDevice,
+            ("open-app-profile", Some(app)) => Self::OpenAppProfile(app),
+            ("open-flow", _) => Self::OpenFlow,
+            ("open-camera", Some(camera)) => Self::OpenCamera(camera),
+            ("preview-camera", Some(camera)) => Self::PreviewCamera(camera),
+            ("workspaces", _) => Self::OpenWorkspaces,
+            ("switcher", _) => Self::OpenSwitcher,
+            ("clipboard", _) => Self::OpenClipboard,
+            ("open-setup", _) => Self::OpenSetup,
+            _ => return None,
+        })
     }
 
     /// Build the `openlogi://…` URL for this command.
     #[must_use]
     pub fn to_url(&self) -> String {
+        let scheme = Self::SCHEME;
         match self {
-            Self::Show
-            | Self::OpenSettings
-            | Self::OpenAbout
-            | Self::CheckForUpdates
-            | Self::Quit
-            | Self::OpenWorkspaces
-            | Self::OpenSwitcher
-            | Self::OpenClipboard
-            | Self::OpenSetup => format!("{}://{}", Self::SCHEME, self.as_name()),
-            Self::ChooseWorkspaceCapture => {
-                format!("{}://workspaces/choose-capture", Self::SCHEME)
-            }
+            Self::ChooseWorkspaceCapture => format!("{scheme}://workspaces/choose-capture"),
             Self::RunWorkspace {
                 profile,
                 monitor,
                 desktop,
                 app,
             } => {
-                let mut params = vec![format!("profile={}", percent_encode(profile))];
+                let mut params = vec![format!("profile={}", encode(profile))];
                 if let Some(monitor) = monitor {
-                    params.push(format!("monitor={}", percent_encode(monitor)));
+                    params.push(format!("monitor={}", encode(monitor)));
                 }
                 if let Some(desktop) = desktop {
                     params.push(format!("desktop={desktop}"));
                 }
                 if let Some(app) = app {
-                    params.push(format!("app={}", percent_encode(app)));
+                    params.push(format!("app={}", encode(app)));
                 }
-                format!("{}://workspaces/run?{}", Self::SCHEME, params.join("&"))
+                format!("{scheme}://workspaces/run?{}", params.join("&"))
             }
-            Self::CaptureWorkspace { name } => match name {
-                Some(name) => format!(
-                    "{}://workspaces/capture?name={}",
-                    Self::SCHEME,
-                    percent_encode(name)
-                ),
-                None => format!("{}://workspaces/capture", Self::SCHEME),
-            },
+            Self::CaptureWorkspace { name: Some(name) } => {
+                format!("{scheme}://workspaces/capture?name={}", encode(name))
+            }
+            Self::CaptureWorkspace { name: None } => format!("{scheme}://workspaces/capture"),
             Self::OpenWorkspaceProfile { id } => {
-                format!(
-                    "{}://workspaces/profile/{}",
-                    Self::SCHEME,
-                    percent_encode(id)
-                )
+                format!("{scheme}://workspaces/profile/{}", encode(id))
             }
             Self::RunWorkspaceShortcut { id } => {
-                format!(
-                    "{}://workspaces/shortcut/{}/run",
-                    Self::SCHEME,
-                    percent_encode(id)
-                )
+                format!("{scheme}://workspaces/shortcut/{}/run", encode(id))
             }
+            _ => match self.wire() {
+                (name, None) => format!("{scheme}://{name}"),
+                (name, Some(argument)) => format!("{scheme}://{name}/{}", encode(argument)),
+            },
         }
     }
 
-    /// Parse a simple host-only command from its wire name.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "show" => Some(Self::Show),
-            "open-settings" => Some(Self::OpenSettings),
-            "open-about" => Some(Self::OpenAbout),
-            "check-for-updates" => Some(Self::CheckForUpdates),
-            "quit" => Some(Self::Quit),
-            "workspaces" => Some(Self::OpenWorkspaces),
-            "switcher" => Some(Self::OpenSwitcher),
-            "clipboard" => Some(Self::OpenClipboard),
-            "open-setup" => Some(Self::OpenSetup),
-            _ => None,
-        }
-    }
-
-    /// Parse a full `openlogi://…` URL. Returns `None` for a foreign scheme or
-    /// an unknown command.
+    /// Parse a full `openlogi://…` URL. The command lives in the URL's host
+    /// component and its argument, if it takes one, in the single path segment
+    /// after it. A query or fragment is ignored, and so is the path of a
+    /// command that takes no argument (`openlogi://show/`,
+    /// `openlogi://show?x=1`). Returns `None` for a foreign scheme, an unknown
+    /// command, or a missing, empty, multi-segment or invalid argument.
+    ///
+    /// `workspaces/…` is the one host with sub-paths and a query: see
+    /// [`Self::parse_workspaces`].
     #[must_use]
     pub fn parse_url(url: &str) -> Option<Self> {
         let rest = url.strip_prefix(Self::SCHEME)?.strip_prefix("://")?;
-        let (path_part, query_part) = match rest.split_once('?') {
-            Some((path, query)) => (path, Some(query)),
-            None => (rest, None),
-        };
-        let mut segments = path_part.split('/').filter(|s| !s.is_empty());
-        let host = segments.next()?;
-        if host == "workspaces" {
-            return match segments.next() {
-                None => Some(Self::OpenWorkspaces),
-                Some("run") => {
-                    let query = parse_query(query_part.unwrap_or(""));
-                    let profile = query.get("profile")?.clone();
-                    if profile.is_empty() {
-                        return None;
-                    }
-                    let desktop = query.get("desktop").and_then(|v| v.parse::<u32>().ok());
-                    Some(Self::RunWorkspace {
-                        profile,
-                        monitor: query.get("monitor").cloned().filter(|s| !s.is_empty()),
-                        desktop,
-                        app: query.get("app").cloned().filter(|s| !s.is_empty()),
-                    })
-                }
-                Some("capture") => {
-                    let query = parse_query(query_part.unwrap_or(""));
-                    Some(Self::CaptureWorkspace {
-                        name: query.get("name").cloned().filter(|s| !s.is_empty()),
-                    })
-                }
-                Some("choose-capture") => Some(Self::ChooseWorkspaceCapture),
-                Some("profile") => {
-                    let id = percent_decode(segments.next()?);
-                    (!id.is_empty()).then_some(Self::OpenWorkspaceProfile { id })
-                }
-                Some("shortcut") => {
-                    let id = percent_decode(segments.next()?);
-                    let action = segments.next()?;
-                    (action == "run" && !id.is_empty()).then_some(Self::RunWorkspaceShortcut { id })
-                }
-                _ => None,
-            };
+        let rest = rest.split('#').next().unwrap_or(rest);
+        let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
+        if name == "workspaces" {
+            return Self::parse_workspaces(path, query);
         }
-        Self::from_name(host)
+        let segment = path.strip_suffix('/').unwrap_or(path);
+        let argument = (!segment.is_empty() && !segment.contains('/'))
+            .then(|| decode(segment))
+            .flatten();
+        Self::from_wire(name, argument)
     }
+
+    /// Parse the path and query after `openlogi://workspaces`.
+    fn parse_workspaces(path: &str, query: &str) -> Option<Self> {
+        let mut segments = path.split('/').filter(|s| !s.is_empty());
+        let query = parse_query(query);
+        match segments.next() {
+            None => Some(Self::OpenWorkspaces),
+            Some("run") => {
+                let profile = query.get("profile")?.clone();
+                if profile.is_empty() {
+                    return None;
+                }
+                Some(Self::RunWorkspace {
+                    profile,
+                    monitor: query.get("monitor").cloned().filter(|s| !s.is_empty()),
+                    desktop: query.get("desktop").and_then(|v| v.parse::<u32>().ok()),
+                    app: query.get("app").cloned().filter(|s| !s.is_empty()),
+                })
+            }
+            Some("capture") => Some(Self::CaptureWorkspace {
+                name: query.get("name").cloned().filter(|s| !s.is_empty()),
+            }),
+            Some("choose-capture") => Some(Self::ChooseWorkspaceCapture),
+            Some("profile") => {
+                let id = decode(segments.next()?)?;
+                (!id.is_empty()).then_some(Self::OpenWorkspaceProfile { id })
+            }
+            Some("shortcut") => {
+                let id = decode(segments.next()?)?;
+                (segments.next()? == "run" && !id.is_empty())
+                    .then_some(Self::RunWorkspaceShortcut { id })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `value` percent-encoded as one URL path segment or query value.
+fn encode(value: &str) -> String {
+    utf8_percent_encode(value, ARGUMENT).to_string()
+}
+
+/// `value` percent-decoded, or `None` when it is not UTF-8.
+fn decode(value: &str) -> Option<String> {
+    percent_decode_str(value)
+        .decode_utf8()
+        .ok()
+        .map(Cow::into_owned)
 }
 
 fn parse_query(query: &str) -> std::collections::BTreeMap<String, String> {
-    let mut out = std::collections::BTreeMap::new();
-    for pair in query.split('&') {
-        if let Some((key, val)) = pair.split_once('=')
-            && !key.is_empty()
-        {
-            out.insert(percent_decode(key), percent_decode(val));
-        }
-    }
-    out
-}
-
-fn percent_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-const fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .filter(|(key, _)| !key.is_empty())
+        .filter_map(|(key, value)| Some((decode(key)?, decode(value)?)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -568,17 +601,19 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        AGENT_ID, APP_ID, DeeplinkCommand, Helper, OVERLAY_ID, dev_id, helper_bundle_root,
-        is_dev_id, is_openlogi_foreground_id,
+        AGENT_ID, APP_ID, DeeplinkCommand, DeviceLink, Helper, OVERLAY_ID, dev_id,
+        helper_bundle_root, is_dev_id, is_openlogi_foreground_id,
     };
+    use crate::device_order::PhysicalDeviceKey;
 
-    const ALL: [DeeplinkCommand; 5] = [
-        DeeplinkCommand::Show,
-        DeeplinkCommand::OpenSettings,
-        DeeplinkCommand::OpenAbout,
-        DeeplinkCommand::CheckForUpdates,
-        DeeplinkCommand::Quit,
-    ];
+    fn device(key: &str) -> DeeplinkCommand {
+        let key = PhysicalDeviceKey::parse(key).expect("a physical key");
+        DeeplinkCommand::OpenDevice(DeviceLink::new(key).expect("names a device"))
+    }
+
+    fn app(id: &str) -> DeeplinkCommand {
+        DeeplinkCommand::OpenAppProfile(id.to_owned())
+    }
 
     #[test]
     fn a_helper_names_the_app_around_it() {
@@ -596,8 +631,30 @@ mod tests {
 
     #[test]
     fn url_round_trips() {
-        for cmd in ALL {
-            assert_eq!(DeeplinkCommand::parse_url(&cmd.to_url()), Some(cmd));
+        let commands = [
+            DeeplinkCommand::Show,
+            DeeplinkCommand::OpenSettings,
+            DeeplinkCommand::OpenAbout,
+            DeeplinkCommand::CheckForUpdates,
+            DeeplinkCommand::Quit,
+            DeeplinkCommand::AddDevice,
+            DeeplinkCommand::OpenFlow,
+            device("unit:4f4c4401"),
+            // A serial carries whatever the firmware reported, including the
+            // characters that would end a path segment or a URL.
+            device("serial:ab/c d?e#f%20g"),
+            device("direct:046d:b034:unit:4f4c4403"),
+            device("raw:046d:c900:ff43:0202:serial:litra 01"),
+            app("com.apple.Safari"),
+            app(r"c:\program files\adobe\photoshop 2026\photoshop.exe"),
+            app("/Applications/Zed.app/Contents/MacOS/zed"),
+            app("org.example.Ünïcødé"),
+            DeeplinkCommand::OpenCamera("camera:046d:0893:serial:a1/b2 c3".into()),
+            DeeplinkCommand::PreviewCamera("camera:046d:085e".into()),
+        ];
+        for command in commands {
+            let url = command.to_url();
+            assert_eq!(DeeplinkCommand::parse_url(&url), Some(command), "{url}");
         }
     }
 
@@ -629,6 +686,20 @@ mod tests {
     }
 
     #[test]
+    fn a_targeted_command_carries_its_argument_as_one_escaped_path_segment() {
+        assert_eq!(
+            device("unit:4f4c4401").to_url(),
+            "openlogi://open-device/unit:4f4c4401"
+        );
+        assert_eq!(
+            app(r"c:\apps\my app.exe").to_url(),
+            "openlogi://open-app-profile/c:%5Capps%5Cmy%20app.exe"
+        );
+        assert_eq!(DeeplinkCommand::AddDevice.to_url(), "openlogi://add-device");
+        assert_eq!(DeeplinkCommand::OpenFlow.to_url(), "openlogi://open-flow");
+    }
+
+    #[test]
     fn parse_url_ignores_trailing_path_and_query() {
         assert_eq!(
             DeeplinkCommand::parse_url("openlogi://show/"),
@@ -638,6 +709,10 @@ mod tests {
             DeeplinkCommand::parse_url("openlogi://open-settings?from=tray"),
             Some(DeeplinkCommand::OpenSettings)
         );
+        assert_eq!(
+            DeeplinkCommand::parse_url("openlogi://open-device/unit:4f4c4401/?from=tray#x"),
+            Some(device("unit:4f4c4401"))
+        );
     }
 
     #[test]
@@ -645,6 +720,41 @@ mod tests {
         assert_eq!(DeeplinkCommand::parse_url("https://example.com/show"), None);
         assert_eq!(DeeplinkCommand::parse_url("openlogi://bogus"), None);
         assert_eq!(DeeplinkCommand::parse_url("openlogi://"), None);
+    }
+
+    #[test]
+    fn a_link_never_names_a_pairing_slot() {
+        // Whoever is paired into slot 1 next would answer to this key.
+        let slot = PhysicalDeviceKey::parse("receiver:ol-bolt-uid-0001:slot:1")
+            .expect("a slot key is a physical key");
+        assert_eq!(DeviceLink::new(slot), None);
+        assert_eq!(
+            DeeplinkCommand::parse_url("openlogi://open-device/receiver:ol-bolt-uid-0001:slot:1"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_targeted_command_without_a_valid_argument_is_rejected() {
+        for url in [
+            "openlogi://open-device",
+            "openlogi://open-device/",
+            // Not a key that names one physical device.
+            "openlogi://open-device/wpid:b034",
+            "openlogi://open-device/unit:00000000",
+            // An unescaped `/` splits the argument; a guess at either half
+            // could open the wrong device or application.
+            "openlogi://open-device/serial:ab/cd",
+            "openlogi://open-app-profile",
+            "openlogi://open-app-profile/?app=com.apple.Safari",
+            "openlogi://open-app-profile//Applications/Zed.app",
+            // Not UTF-8 once unescaped.
+            "openlogi://open-app-profile/%FF",
+            "openlogi://open-camera",
+            "openlogi://preview-camera/",
+        ] {
+            assert_eq!(DeeplinkCommand::parse_url(url), None, "{url}");
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 ruleDirs:
   - .ast-grep/rules
   - crates/openlogi-agent-core/.ast-grep/rules
+  - crates/openlogi-agent/.ast-grep/rules
   - crates/openlogi-camera/.ast-grep/rules
   - crates/openlogi-cli/.ast-grep/rules
   - crates/openlogi-core/.ast-grep/rules
@@ -16,6 +17,7 @@ ruleDirs:
   - crates/openlogi-ipc/.ast-grep/rules
   - crates/openlogi-workspaces-core/.ast-grep/rules
   - crates/openlogi-workspaces/.ast-grep/rules
+  - crates/openlogi-ui/.ast-grep/rules
   - xtask/.ast-grep/rules
 # Guard fixtures (`valid` / `invalid` snippets) run with `ast-grep test`.
 testConfigs:

@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, IntoElement as _, ParentElement as _,
     Styled as _, Subscription, Window, div,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, h_flex,
     input::{InputEvent, InputState},
     v_flex,

@@ -15,7 +15,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowKind, WindowOptions,
     div, img, prelude::FluentBuilder as _, px, size,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Root, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
@@ -57,7 +57,7 @@ pub(crate) fn first_missing(status: &AgentStatus) -> Option<Permission> {
 
 /// The agent's app bundle: the thing System Settings must list.
 fn agent_bundle() -> Option<PathBuf> {
-    bundle_of(&crate::services::ipc::agent_executable()?)
+    bundle_of(&crate::services::ipc::agent_binary_path()?)
 }
 
 /// The innermost app bundle `executable` runs from.
@@ -267,7 +267,7 @@ mod tests {
 
     #[gpui::test]
     fn the_panel_draws_the_app_to_drag(cx: &mut gpui::TestAppContext) {
-        cx.update(gpui_component::init);
+        cx.update(gpui_kit::init);
         cx.update(theme::register_builtin_themes);
         let (_, cx) = cx.add_window_view(|window, cx| {
             PermissionHelper::new(

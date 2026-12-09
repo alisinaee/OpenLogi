@@ -34,7 +34,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, Window, actions, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{
+use gpui_kit::component::{
     WindowExt as _,
     button::ButtonVariant,
     dialog::DialogButtonProps,
@@ -2940,7 +2940,7 @@ impl Render for WorkspacesView {
                 |el, checks| el.child(onboarding::render_card(&pal, checks, cx)),
             )
             .when_some(self.countdown_secs, |el, secs| {
-                use gpui_component::Sizable as _;
+                use gpui_kit::component::Sizable as _;
                 el.child(
                     h_flex()
                         .w_full()
@@ -2956,7 +2956,7 @@ impl Render for WorkspacesView {
                             seconds => secs.to_string()
                         )))
                         .child(
-                            gpui_component::button::Button::new("ws-countdown-cancel")
+                            gpui_kit::component::button::Button::new("ws-countdown-cancel")
                                 .outline()
                                 .xsmall()
                                 .label(tr!("workspaces.common.cancel"))

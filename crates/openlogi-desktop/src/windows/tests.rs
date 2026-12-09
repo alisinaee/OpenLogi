@@ -1,9 +1,9 @@
-//! Window sizing and singleton lifecycles.
+//! Window sizing, titles and singleton lifecycles.
 
-use gpui::{AppContext as _, Bounds, Pixels, Size, TestAppContext, point, px, size};
+use gpui::{AppContext as _, Bounds, Pixels, SharedString, Size, TestAppContext, point, px, size};
 
 use super::main_window::{MIN_SIZE, PREFERRED_SIZE};
-use super::{FRAME_ALLOWANCE, WindowFit, WindowRegistry, settings};
+use super::{FRAME_ALLOWANCE, WindowFit, WindowRegistry, settings, titlebar_options};
 use crate::app::menu::{self, OpenAbout, OpenSettings};
 use crate::services::{assets::AssetResolver, i18n::LOCALE_LOCK};
 use crate::state::{AppState, Sources};
@@ -13,7 +13,7 @@ use openlogi_core::config::Config;
 fn settings_commands_reuse_the_live_window_and_reopen_after_close(cx: &mut TestAppContext) {
     let _locale = LOCALE_LOCK.lock().unwrap();
     cx.update(|cx| {
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         crate::ui::theme::register_builtin_themes(cx);
         let (commands, _) = tokio::sync::mpsc::unbounded_channel();
         let state = cx.new(|_| {
@@ -178,4 +178,17 @@ fn a_bottom_panel_never_rises_above_a_short_work_area() {
     assert_eq!(fit.bounds.top(), area.top());
     assert!(fit.bounds.right() <= area.right());
     assert!(fit.bounds.bottom() <= area.bottom());
+}
+
+#[test]
+fn every_window_opens_already_named() {
+    // gpui sends the Wayland title before the initial commit only when the
+    // options carry it. niri resolves a window's `default-*` size rules at
+    // that commit, so a title stamped after `open_window` returned left a
+    // Settings rule unmatched and the window at its tiled size (#2342).
+    let options = titlebar_options("Settings");
+
+    assert_eq!(options.title, Some(SharedString::from("Settings")));
+    // Linux keeps the transparent chrome its client-side titlebar draws on.
+    assert_eq!(options.appears_transparent, cfg!(target_os = "linux"));
 }

@@ -7,7 +7,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
     Window, div, px,
 };
-use gpui_component::{
+use gpui_kit::component::{
     WindowExt as _,
     button::ButtonVariant,
     dialog::DialogButtonProps,

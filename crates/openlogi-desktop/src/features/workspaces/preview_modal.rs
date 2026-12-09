@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, rgba,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,

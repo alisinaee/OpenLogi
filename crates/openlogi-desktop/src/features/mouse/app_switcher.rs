@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::{
     App, Context, IntoElement, ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _,
 };
-use gpui_component::{
+use gpui_kit::component::{
     Selectable as _,
     button::{Button, ButtonGroup},
     v_flex,

@@ -55,7 +55,7 @@ impl DeviceStore {
     }
 
     fn observe_connections(&mut self) {
-        for record in self.records.iter().filter(|record| record.online) {
+        for record in self.records.iter().filter(|record| record.is_online()) {
             let transport = match record.attachment() {
                 Some(Attachment::Direct { product_id }) => record
                     .model_info

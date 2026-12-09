@@ -415,7 +415,7 @@ mod render {
     use gpui::{
         AppContext as _, Bounds, MouseButton, Pixels, Size, TestAppContext, VisualTestContext, px,
     };
-    use gpui_component::{Theme, ThemeMode};
+    use gpui_kit::component::{Theme, ThemeMode};
     use openlogi_core::config::Config;
     use openlogi_core::switcher_layout::{
         Appearance, CellSize, FullScale, Material, Presentation, Rect, RowAlign, RowKind, StartOn,
@@ -434,7 +434,7 @@ mod render {
     use crate::ui::theme;
 
     fn init_state(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
+        cx.update(gpui_kit::init);
         cx.update(theme::register_builtin_themes);
         cx.update(|cx| {
             let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();

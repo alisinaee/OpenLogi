@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex,
@@ -102,7 +102,7 @@ pub(super) fn toolbar(
                         })
                         .whitespace_nowrap()
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tr!(
+                            gpui_kit::component::tooltip::Tooltip::new(tr!(
                                 "switcher_designer.size_tooltip"
                             ))
                             .build(window, cx)

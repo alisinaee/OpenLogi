@@ -2,7 +2,7 @@
 //! wheel is bound to Previous / Next Desktop.
 
 use gpui::{App, IntoElement, ParentElement, Styled, div};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Selectable as _,
     radio::{Radio, RadioGroup},
     v_flex,

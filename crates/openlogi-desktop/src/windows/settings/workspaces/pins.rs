@@ -7,7 +7,7 @@
 use gpui::AppContext as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{App, Context, Entity, ParentElement as _, SharedString, Styled as _, Window, div, px};
-use gpui_component::{
+use gpui_kit::component::{
     h_flex,
     input::InputState,
     select::{SelectItem, SelectState},
@@ -92,7 +92,7 @@ impl PinDraft {
         let target = cx.new(|cx| {
             SelectState::new(
                 target_options(),
-                Some(gpui_component::IndexPath::default()),
+                Some(gpui_kit::component::IndexPath::default()),
                 window,
                 cx,
             )

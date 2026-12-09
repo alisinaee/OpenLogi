@@ -185,7 +185,7 @@ impl Panel {
                 (f32::from(card_size.height - top) - 8.0 * scale).max(120.0 * scale)
             ))
             .overflow_y_scroll()
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .p(s(MENU_PAD))
             .flex()
             .flex_col()

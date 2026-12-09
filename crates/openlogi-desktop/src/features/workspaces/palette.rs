@@ -5,9 +5,9 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rgba,
 };
-use gpui_component::Sizable as _;
-use gpui_component::input::Input;
-use gpui_component::{h_flex, v_flex};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{h_flex, v_flex};
 use openlogi_core::workspaces::default_window_size_presets;
 use openlogi_workspaces_core::menu::{
     self, MenuCommand, MenuTarget, PaletteEntry, flatten_entries_for_palette, fuzzy_score,

@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::commit_slider::{SliderRange, SliderUnit};
 
@@ -106,7 +106,7 @@ mod tests {
     use std::cell::RefCell;
 
     use gpui::{Context, Empty, IntoElement, Render, TestAppContext, Window};
-    use gpui_component::input::InputEvent;
+    use gpui_kit::component::input::InputEvent;
 
     use super::{NumberEntry, SliderRange, parse};
 
@@ -155,7 +155,7 @@ mod tests {
 
     #[gpui::test]
     fn enter_and_blur_commit_a_clamped_value_once(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
+        cx.update(gpui_kit::init);
         let (owner, cx) = cx.add_window_view(Owner::new);
         let input = owner.read_with(cx, |owner, _| owner.entry.input().clone());
         let type_text = |text: &str, event: InputEvent, cx: &mut gpui::VisualTestContext| {

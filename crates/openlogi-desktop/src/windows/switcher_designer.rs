@@ -29,12 +29,11 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, AppContext as _, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, PathPromptOptions, Render, ScrollDelta, ScrollWheelEvent, SharedString,
-    Size, Styled as _, Subscription, Task, TouchPhase, Window, div, prelude::FluentBuilder as _,
-    px,
+    ParentElement as _, PathPromptOptions, Render, ScrollDelta, ScrollEvent, SharedString, Size,
+    Styled as _, Subscription, Task, TouchPhase, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::input::{InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use openlogi_core::binding::{Action, ActionRingEntry, ApplicationTarget, RingAction};
 use openlogi_core::switcher_layout::{
     Accent, Appearance, Geometry, LayoutError, MAX_OPACITY, MAX_PAGE_SCROLL_THRESHOLD_PX,
@@ -964,7 +963,7 @@ impl SwitcherDesignerView {
     }
 
     /// Feed scroll wheel events inside the inspector's "Try it" strip through [`PageScrollState`].
-    pub(super) fn try_scroll_wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    pub(super) fn try_scroll_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         self.try_page_scroll.set_settings(self.draft().page_scroll);
         let (dx, dy, unit, phase) = match event.delta {
             ScrollDelta::Pixels(delta) => {
@@ -2139,9 +2138,6 @@ impl Render for SwitcherDesignerView {
                     .child(sidebar::sidebar(self, cx)),
             )
             .children(stage::floating_tile(self, Instant::now()))
-            .children(gpui_component::Root::render_sheet_layer(window, cx))
-            .children(gpui_component::Root::render_dialog_layer(window, cx))
-            .children(gpui_component::Root::render_notification_layer(window, cx))
     }
 }
 

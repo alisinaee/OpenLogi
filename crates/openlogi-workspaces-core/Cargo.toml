@@ -10,7 +10,7 @@ description = "Pure, host-free, wasm32-portable data models and planning engines
 publish = false
 
 [dependencies]
-openlogi-core = { path = "../openlogi-core", version = "0.8.20", default-features = false }
+openlogi-core = { path = "../openlogi-core", version = "0.9.0", default-features = false }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
