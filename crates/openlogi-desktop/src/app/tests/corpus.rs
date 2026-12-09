@@ -154,12 +154,12 @@ fn reviewed_detail_tabs(id: &str) -> Vec<DetailTab> {
         // standard buttons: the OS hook remaps them, and it gets no Actions
         // Ring. Its DPI (0x2201) adds Pointer and its DPI LED (0x8070) adds
         // Lighting.
-        "g305-001" => vec![
+        "g305-001" => with_switcher(vec![
             DetailTab::Buttons,
             DetailTab::Pointer,
             DetailTab::Lighting,
             DetailTab::Device,
-        ],
+        ]),
         // The G915, G915 TKL and G512 are the same kind of keyboard. The
         // RGB effect engine (0x8071) and per-key lighting (0x8081) of the
         // G915 and G915 TKL add the Lighting tab; the G512 reaches it
@@ -173,7 +173,11 @@ fn reviewed_detail_tabs(id: &str) -> Vec<DetailTab> {
         // The G502 X has no 0x1b04, but its 0x8100/0x8110 gaming tables give
         // it the Buttons panel (the OS hook remaps middle, back and forward)
         // and, being a gaming mouse, no ring. Its DPI feature adds Pointer.
-        "g502-x-lightspeed-001" => vec![DetailTab::Buttons, DetailTab::Pointer, DetailTab::Device],
+        "g502-x-lightspeed-001" => with_switcher(vec![
+            DetailTab::Buttons,
+            DetailTab::Pointer,
+            DetailTab::Device,
+        ]),
         // The PRO keyboard has the G512's 0x8070/0x8080 lighting pair but no
         // 0x1b04, so it has no HID++ controls for a Keys tab. Once its asset
         // depot is downloaded, Keys (the OS-hook F-row) and the ring follow.

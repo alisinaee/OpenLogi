@@ -5,6 +5,7 @@
 //! launches the app, then delivers the URL) and warm (delivered to the running
 //! app).
 
+use crate::features::workspaces::WorkspacesView;
 use gpui::App;
 use openlogi_core::brand::{DeeplinkCommand, DeviceLink};
 use openlogi_core::device::DeviceKind;
@@ -125,33 +126,15 @@ impl Deeplinks {
             }
             Cmd::ChooseWorkspaceCapture => {
                 windows::main_window::with_workspaces_view(
-                    crate::features::workspaces::WorkspacesView::open_selective_capture,
+                    WorkspacesView::open_selective_capture,
                     cx,
                 );
             }
             Cmd::OpenWorkspaceProfile { id } => {
-                let parsed = uuid::Uuid::parse_str(&id).ok();
-                windows::main_window::with_workspaces_view(
-                    move |ws, cx| {
-                        ws.refresh_from_agent(cx);
-                        if let Some(uuid) = parsed {
-                            ws.select_profile(uuid, cx);
-                        }
-                    },
-                    cx,
-                );
+                with_fresh_workspace(&id, WorkspacesView::select_profile, cx);
             }
             Cmd::RunWorkspaceShortcut { id } => {
-                let parsed = uuid::Uuid::parse_str(&id).ok();
-                windows::main_window::with_workspaces_view(
-                    move |ws, cx| {
-                        ws.refresh_from_agent(cx);
-                        if let Some(uuid) = parsed {
-                            ws.run_shortcut_by_id(uuid, cx);
-                        }
-                    },
-                    cx,
-                );
+                with_fresh_workspace(&id, WorkspacesView::run_shortcut_by_id, cx);
             }
             Cmd::OpenSetup => {
                 windows::main_window::ensure(cx);
@@ -195,6 +178,25 @@ impl Deeplinks {
             self.pending = Some(page);
         }
     }
+}
+
+/// Show the Workspaces section with a fresh profile list, then apply `act`
+/// to the profile `id` names. An id that is not a UUID only refreshes.
+fn with_fresh_workspace(
+    id: &str,
+    act: fn(&mut WorkspacesView, uuid::Uuid, &mut gpui::Context<WorkspacesView>),
+    cx: &mut App,
+) {
+    let parsed = uuid::Uuid::parse_str(id).ok();
+    windows::main_window::with_workspaces_view(
+        move |ws, cx| {
+            ws.refresh_from_agent(cx);
+            if let Some(uuid) = parsed {
+                act(ws, uuid, cx);
+            }
+        },
+        cx,
+    );
 }
 
 impl Page {

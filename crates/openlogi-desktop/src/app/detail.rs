@@ -256,10 +256,7 @@ fn detail_navigation(
                 .items_center()
                 .map(|row| {
                     if compact {
-                        let label = tab.label();
-                        row.justify_center().tooltip(move |window, cx| {
-                            Tooltip::new(label.clone()).build(window, cx)
-                        })
+                        row.justify_center()
                     } else {
                         row.justify_start().gap_2p5().px_3()
                     }

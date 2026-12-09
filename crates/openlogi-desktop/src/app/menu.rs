@@ -163,35 +163,54 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("cmd-h", Hide, None),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-alt-h", HideOthers, None),
-        KeyBinding::new("secondary-m", Minimize, None),
-        KeyBinding::new("secondary-w", CloseWindow, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
-        KeyBinding::new("secondary-1", SelectDevices, Some(APP_KEY_CONTEXT)),
-        KeyBinding::new("secondary-2", SelectWorkspaces, Some(APP_KEY_CONTEXT)),
-        KeyBinding::new("secondary-3", SelectSwitcher, Some(APP_KEY_CONTEXT)),
-        KeyBinding::new("secondary-4", SelectClipboard, Some(APP_KEY_CONTEXT)),
+        secondary("secondary-1", SelectDevices, Some(APP_KEY_CONTEXT), cx),
+        secondary("secondary-2", SelectWorkspaces, Some(APP_KEY_CONTEXT), cx),
+        secondary("secondary-3", SelectSwitcher, Some(APP_KEY_CONTEXT), cx),
+        secondary("secondary-4", SelectClipboard, Some(APP_KEY_CONTEXT), cx),
         KeyBinding::new("alt-left", NavigateBack, Some(APP_KEY_CONTEXT)),
         KeyBinding::new("escape", Dismiss, Some(DIALOG_KEY_CONTEXT)),
-        KeyBinding::new("secondary-s", SaveDraft, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-r", RunSelected, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-enter", RunSelected, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-e", EnterEdit, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-z", UndoEdit, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new("secondary-shift-z", RedoEdit, Some(WORKSPACES_KEY_CONTEXT)),
-        KeyBinding::new(
+    ]);
+    cx.bind_keys(workspaces_bindings(cx));
+
+    cx.set_menus(menus(cx));
+}
+
+/// The Workspaces editor's shortcuts, active only inside its key context.
+fn workspaces_bindings(cx: &App) -> Vec<KeyBinding> {
+    vec![
+        secondary("secondary-s", SaveDraft, Some(WORKSPACES_KEY_CONTEXT), cx),
+        secondary("secondary-r", RunSelected, Some(WORKSPACES_KEY_CONTEXT), cx),
+        secondary(
+            "secondary-enter",
+            RunSelected,
+            Some(WORKSPACES_KEY_CONTEXT),
+            cx,
+        ),
+        secondary("secondary-e", EnterEdit, Some(WORKSPACES_KEY_CONTEXT), cx),
+        secondary("secondary-z", UndoEdit, Some(WORKSPACES_KEY_CONTEXT), cx),
+        secondary(
+            "secondary-shift-z",
+            RedoEdit,
+            Some(WORKSPACES_KEY_CONTEXT),
+            cx,
+        ),
+        secondary(
             "secondary-shift-a",
             OpenAddApp,
             Some(WORKSPACES_KEY_CONTEXT),
+            cx,
         ),
-        KeyBinding::new(
+        secondary(
             "secondary-k",
             OpenCommandPalette,
             Some(WORKSPACES_KEY_CONTEXT),
+            cx,
         ),
-        KeyBinding::new(
+        secondary(
             "secondary-shift-p",
             PreviewSelected,
             Some(WORKSPACES_KEY_CONTEXT),
+            cx,
         ),
         KeyBinding::new("enter", PaletteConfirm, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("escape", DismissOverlay, Some(WORKSPACES_KEY_CONTEXT)),
@@ -222,9 +241,23 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("shift-down", NudgeDownFast, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("shift-left", NudgeLeftFast, Some(WORKSPACES_KEY_CONTEXT)),
         KeyBinding::new("shift-right", NudgeRightFast, Some(WORKSPACES_KEY_CONTEXT)),
-    ]);
+    ]
+}
 
-    cx.set_menus(menus(cx));
+/// Load a `secondary-…` binding: `secondary` is Cmd on macOS and Ctrl
+/// elsewhere, which only the host-aware [`KeyBinding::load`] resolves.
+#[expect(
+    clippy::expect_used,
+    reason = "every call site passes a fixed, valid literal"
+)]
+fn secondary<A: gpui::Action>(key: &str, action: A, context: Option<&str>, cx: &App) -> KeyBinding {
+    let predicate = context.map(|context| {
+        std::rc::Rc::new(
+            gpui::KeyBindingContextPredicate::parse(context).expect("static key contexts parse"),
+        )
+    });
+    KeyBinding::load(key, Box::new(action), predicate, false, None, cx)
+        .expect("static application shortcuts are valid for the host OS")
 }
 
 /// Re-publish the menu bar with the current locale's titles. Called after a

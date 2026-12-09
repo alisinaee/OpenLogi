@@ -1004,12 +1004,18 @@ fn the_model_and_full_values_fit_the_canvas_area_below_the_chrome(cx: &mut TestA
     ] {
         let shown = cx.debug_bounds(selector).expect(selector);
         let full = cx.update(|window, _| {
+            // Measure in the value row's own body style, not a fixed size,
+            // so a type-scale change cannot make the check stale.
+            use crate::ui::theme::Typography as _;
+            use gpui::Refineable as _;
+            let mut style = window.text_style();
+            style.refine(gpui::div().text_body().text_style());
             window
                 .text_system()
                 .shape_line(
                     value.into(),
-                    px(15.),
-                    &[window.text_style().to_run(value.len())],
+                    style.font_size.to_pixels(window.rem_size()),
+                    &[style.to_run(value.len())],
                     None,
                 )
                 .width

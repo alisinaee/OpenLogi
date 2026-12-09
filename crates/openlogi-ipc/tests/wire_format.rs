@@ -728,8 +728,8 @@ fn action_ring_types() {
     );
     assert_wire(&ActionRingCommandError::SessionNotFound, "00");
     assert_wire(&ActionRingCommandError::SlotEmpty, "01");
-    // Appended after the Flow pairing methods.
-    assert_wire(&AgentRequest::ActionRingUnhover { session_id: 7 }, "3907");
+    // Appended after the Flow pairing and fork workspace methods.
+    assert_wire(&AgentRequest::ActionRingUnhover { session_id: 7 }, "6e07");
     assert_wire(&HidppOperation::WriteFnLock, "0c");
     assert_wire(&HidppOperation::PlayHaptic, "0e");
     assert_wire(&HidppOperation::ReadFnLock, "0f");
@@ -2004,7 +2004,7 @@ fn clipboard_history_wire() {
     use openlogi_ipc::SwitcherClipboardAction;
 
     assert_wire(&AgentRequest::ObserveClipboard { since: 7 }, "3d07");
-    assert_wire(&Action::ClipboardHistory, "3e");
+    assert_wire(&Action::ClipboardHistory, "42");
     assert_wire(&RowKind::Clipboard, "04");
     assert_round_trip(&ClipboardSectionMode::List);
     assert_round_trip(&ClipboardSectionMode::Grid);
