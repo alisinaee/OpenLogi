@@ -77,6 +77,11 @@ Things OpenLogi does that Options+ won't:
 - **Plain-text config.** Everything is one TOML file you can sync between machines however you like.
 - **Script it.** A real CLI alongside the GUI: a JSON [automation API](docs/USAGE.md#automation-api) for DPI, SmartShift, Fn-lock, and report rate, plus hardware diagnostics.
 
+> [!NOTE]
+> This fork adds an App Switcher, Desktop Switcher, clipboard history,
+> Workspaces, and per-app button controls on top of upstream OpenLogi. See
+> [docs/FORK.md](docs/FORK.md) for what it adds and how it tracks upstream.
+
 ## Features
 
 <p align="center">
