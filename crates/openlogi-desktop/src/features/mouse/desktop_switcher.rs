@@ -35,9 +35,8 @@ pub(crate) fn desktop_switcher_panel(pal: Palette, cx: &App) -> impl IntoElement
 /// The overlay that Previous and Next Desktop show: whether it is shown, its
 /// apps, whether the desktop switch animates, and its size.
 pub(crate) fn desktop_switcher_settings(pal: Palette, cx: &App) -> impl IntoElement {
-    let app: AppSettings = AppState::try_read(cx)
-        .map(|state| state.app_settings().clone())
-        .unwrap_or_default();
+    let app: AppSettings =
+        AppState::try_read(cx).map_or_default(|state| state.app_settings().clone());
     let size_index = DesktopSwitcherSize::ALL
         .iter()
         .position(|choice| *choice == app.desktop_switcher_size)

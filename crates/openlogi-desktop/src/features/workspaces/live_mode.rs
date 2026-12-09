@@ -620,8 +620,7 @@ pub(super) fn render_live_canvas(
     let hovered_outlines: Vec<Rect> = view
         .hovered_live_suggestion
         .and_then(|preset| view.live_suggestions.iter().find(|s| s.preset == preset))
-        .map(|s| s.frames.iter().map(|(_, r)| *r).collect())
-        .unwrap_or_default();
+        .map_or_default(|s| s.frames.iter().map(|(_, r)| *r).collect());
 
     for (disp_idx, (disp, rect)) in displays.iter().zip(placed.iter()).enumerate() {
         let is_active_mon = disp.uuid.eq_ignore_ascii_case(&active_mon_uuid);

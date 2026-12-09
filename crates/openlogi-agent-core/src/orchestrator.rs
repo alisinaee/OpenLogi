@@ -916,14 +916,7 @@ impl Orchestrator {
             hardware,
             hook_maps: Arc::new(RwLock::new(HookMaps::default())),
             keyboard_bindings: Arc::new(RwLock::new(config.keyboard.bindings.clone())),
-            scroll_preferences: {
-                let preferences = ScrollPreferences::new(
-                    config.app_settings.smooth_scroll,
-                    config.app_settings.vertical_scroll_sensitivity,
-                );
-                preferences.publish_wheel_feel(config.app_settings.wheel_feel());
-                Arc::new(preferences)
-            },
+            scroll_preferences: initial_scroll_preferences(&config.app_settings),
             dpi_cycle: Arc::new(RwLock::new(DpiCycles::default())),
             capture_plans,
             capture_channel: Arc::new(RwLock::new(None)),
@@ -2985,6 +2978,17 @@ fn publish_arc_if_changed<T: PartialEq>(publication: &watch::Sender<Arc<T>>, val
         *current = Arc::new(value);
         true
     });
+}
+
+/// The scroll preferences the hook starts with, the wheel feel already
+/// published from the persisted settings.
+fn initial_scroll_preferences(
+    settings: &openlogi_core::config::AppSettings,
+) -> Arc<ScrollPreferences> {
+    let preferences =
+        ScrollPreferences::new(settings.smooth_scroll, settings.vertical_scroll_sensitivity);
+    preferences.publish_wheel_feel(settings.wheel_feel());
+    Arc::new(preferences)
 }
 
 #[cfg(test)]

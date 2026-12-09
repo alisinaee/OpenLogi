@@ -1,6 +1,7 @@
 //! Fixed binding inspector for the Buttons workspace.
 
 use crate::ui::theme::FocusRingStyle as _;
+use crate::ui::theme::PressableStyle as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -204,6 +205,7 @@ pub(super) fn binding_inspector(
     };
 
     v_flex()
+        .debug_selector(|| "binding-inspector".into())
         .w(px(INSPECTOR_W))
         .h_full()
         .min_h_0()
@@ -271,8 +273,7 @@ fn app_dpi_block((dpi, own): (Dpi, bool), pal: Palette, cx: &Context<MouseModelV
             (
                 state
                     .active_dpi_capabilities()
-                    .map(|caps| caps.values().to_vec())
-                    .unwrap_or_default(),
+                    .map_or_default(|caps| caps.values().to_vec()),
                 state.dpi_presets(),
             )
         },
@@ -1149,7 +1150,7 @@ fn selection_card(
         .bg(pal.control)
         .p_3()
         .cursor_pointer()
-        .hover(move |card| card.bg(pal.control_hover))
+        .pressable_fill(false, pal)
         .focus_visible(move |card| card.focus_ring(pal))
         .child(
             div()

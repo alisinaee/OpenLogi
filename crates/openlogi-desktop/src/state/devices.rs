@@ -184,6 +184,20 @@ impl DeviceRecord {
             .map(|route| Attachment::of(route, self.receiver_brand))
     }
 
+    /// The connection type the Diagnostics report names for this device,
+    /// decided by [`ConnectionKind::of`](openlogi_core::diagnostics::ConnectionKind::of).
+    #[must_use]
+    pub(crate) fn connection_kind(
+        &self,
+        model: Option<&openlogi_core::device::DeviceModelInfo>,
+    ) -> openlogi_core::diagnostics::ConnectionKind {
+        openlogi_core::diagnostics::ConnectionKind::of(
+            self.route.as_ref(),
+            self.receiver_brand,
+            model,
+        )
+    }
+
     /// [`Self::capabilities`], or the set presumed when none is measured:
     /// from the kind, or only the host-side set for a HID++ 1.0 device, whose
     /// DPI or lighting control would have no effect (#2161).

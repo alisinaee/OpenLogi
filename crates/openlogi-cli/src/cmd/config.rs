@@ -127,8 +127,7 @@ fn finish_edit(
 fn device_keys(doc: &Value) -> Vec<(&String, &Value)> {
     doc.get("devices")
         .and_then(Value::as_object)
-        .map(|devices| devices.iter().collect())
-        .unwrap_or_default()
+        .map_or_default(|devices| devices.iter().collect())
 }
 
 /// Resolve `selector` (a config key, custom name, model name or codename) to a

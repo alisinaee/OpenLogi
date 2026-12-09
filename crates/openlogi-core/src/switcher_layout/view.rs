@@ -1275,7 +1275,7 @@ mod tests {
         view.rows
             .iter()
             .find(|row| row.kind == RowKind::Windows)
-            .map(|row| {
+            .map_or_default(|row| {
                 row.tiles
                     .iter()
                     .filter_map(|tile| match &tile.entry {
@@ -1284,7 +1284,6 @@ mod tests {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     #[test]

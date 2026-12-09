@@ -25,7 +25,7 @@ use openlogi_core::clipboard::{
     ClearScope, ClipId, ClipSearchMode, ClipboardError, ClipboardPage, ClipboardPreviewData,
     ClipboardRuntimeStatus, MaccyImportError, PasteOutcome, PasteboardPermission,
 };
-use openlogi_core::config::{ClipboardSettings, ConfigFile, ConfigRevision, Lighting};
+use openlogi_core::config::{ClipboardSettings, ConfigEdit, ConfigFile, ConfigRevision, Lighting};
 use openlogi_core::device::DeviceInventory;
 use openlogi_hid::{
     BacklightChange, BacklightState, DeviceRoute, Dpi, DpiInfo, EasySwitchHosts, FnLockState,
@@ -2289,7 +2289,7 @@ fn workspace_settings() -> Result<
 }
 
 /// Apply one change to the workspace settings and save it through
-/// [`ConfigFile`], so a broken file is reported instead of being replaced by
+/// [`ConfigEdit`], so a broken file is reported instead of being replaced by
 /// defaults, and a concurrent edit is merged instead of overwritten: on a
 /// revision conflict the change is applied once more to the newest file.
 fn update_workspace_settings(
@@ -2300,15 +2300,16 @@ fn update_workspace_settings(
     use openlogi_core::config::ConfigError;
     let runtime =
         |e: ConfigError| openlogi_workspaces_core::wire::WorkspaceError::Runtime(e.to_string());
-    let (mut config, mut file) = ConfigFile::load_or_default().map_err(runtime)?;
-    change(&mut config.app_settings.workspaces)?;
-    match file.save(&config) {
+    let path = openlogi_core::paths::config_path().map_err(|e| runtime(e.into()))?;
+    let mut edit = ConfigEdit::load(&path).map_err(runtime)?;
+    change(&mut edit.config_mut().app_settings.workspaces)?;
+    match edit.commit() {
         Err(ConfigError::Conflict { .. }) => {
-            let (mut config, mut file) = file.reload().map_err(runtime)?;
-            change(&mut config.app_settings.workspaces)?;
-            file.save(&config).map_err(runtime)
+            let mut edit = ConfigEdit::load(&path).map_err(runtime)?;
+            change(&mut edit.config_mut().app_settings.workspaces)?;
+            edit.commit().map(drop).map_err(runtime)
         }
-        other => other.map_err(runtime),
+        other => other.map(drop).map_err(runtime),
     }
 }
 

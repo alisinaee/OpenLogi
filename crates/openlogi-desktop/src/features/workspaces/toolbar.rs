@@ -65,10 +65,7 @@ pub(super) fn render_toolbar(
         )
     };
 
-    let problems = view
-        .active_profile()
-        .map(validate_profile_draft)
-        .unwrap_or_default();
+    let problems = view.active_profile().map_or_default(validate_profile_draft);
 
     // Left zone: sidebar toggle + active profile title & summary.
     let left = h_flex()

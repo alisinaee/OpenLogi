@@ -3,6 +3,7 @@
 //! the active tab (plus right-click on any tab), and a button to add a page.
 //! Every change of the page list is one step of the model's shared history.
 
+use crate::ui::theme::PressableStyle as _;
 use std::sync::Arc;
 
 use gpui::{
@@ -302,13 +303,7 @@ fn page_tab(
         } else {
             pal.text_muted
         })
-        .when(!selected, |tab| {
-            tab.hover(|s| {
-                s.bg(pal.control_hover)
-                    .border_color(theme::accent().opacity(0.45))
-                    .text_color(pal.text_primary)
-            })
-        })
+        .pressable_fill(selected, pal)
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             if event.click_count() >= 2 && index > 0 {

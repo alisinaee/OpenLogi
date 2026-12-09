@@ -19,7 +19,7 @@ openlogi-camera = { path = "../openlogi-camera", version = "0.9.0" }
 openlogi-assets = { path = "../openlogi-assets", version = "0.9.0" }
 openlogi-ipc = { path = "../openlogi-ipc", version = "0.9.0" }
 openlogi-workspaces-core = { workspace = true }
-openlogi-workspaces = { path = "../openlogi-workspaces" }
+openlogi-workspaces.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 atomic-write-file = { workspace = true }
 tarpc = { workspace = true }

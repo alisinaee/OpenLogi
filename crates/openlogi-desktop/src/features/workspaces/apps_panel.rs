@@ -519,8 +519,7 @@ pub(super) fn render_apps_panel(
     let launch_only: Vec<&LaunchItem> = profile
         .launch_plan
         .as_ref()
-        .map(|lp| lp.items.iter().filter(|i| i.without_windows).collect())
-        .unwrap_or_default();
+        .map_or_default(|lp| lp.items.iter().filter(|i| i.without_windows).collect());
     if !launch_only.is_empty() {
         let mut lo_col = v_flex()
             .w_full()

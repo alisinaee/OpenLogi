@@ -443,16 +443,12 @@ mod tests {
     }
 
     fn order(profile: &WorkspaceProfile) -> Vec<String> {
-        profile
-            .launch_plan
-            .as_ref()
-            .map(|plan| {
-                plan.items
-                    .iter()
-                    .map(|item| item.app.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
+        profile.launch_plan.as_ref().map_or_default(|plan| {
+            plan.items
+                .iter()
+                .map(|item| item.app.name.clone())
+                .collect()
+        })
     }
 
     fn args(values: &[&str]) -> Vec<String> {

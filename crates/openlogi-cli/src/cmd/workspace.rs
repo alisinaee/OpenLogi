@@ -576,8 +576,7 @@ async fn cmd_status(backend: &Backend, json: bool) -> u8 {
                 .platform()
                 .live_displays()
                 .ok()
-                .map(|d| m.platform().stage_geometry(&d))
-                .unwrap_or_default(),
+                .map_or_default(|d| m.platform().stage_geometry(&d)),
             shortcuts: m.store().list_shortcut_summaries().unwrap_or_default(),
         },
     };

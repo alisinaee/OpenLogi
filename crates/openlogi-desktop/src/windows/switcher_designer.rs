@@ -675,9 +675,7 @@ impl SwitcherDesignerView {
     /// Add a row of `kind` at the bottom and select it.
     pub(super) fn add_row_of(&mut self, kind: RowKind, cx: &mut Context<Self>) {
         let clip_defaults = (kind == RowKind::Clipboard).then(|| {
-            AppState::try_read(cx)
-                .map(|state| state.clipboard_settings().clone())
-                .unwrap_or_default()
+            AppState::try_read(cx).map_or_default(|state| state.clipboard_settings().clone())
         });
         if let Ok(id) = self.edit(cx, |layout| {
             let id = layout.add_row(kind)?;
@@ -808,10 +806,7 @@ impl SwitcherDesignerView {
         if key == self.row_name_sync {
             return;
         }
-        let text = key
-            .as_ref()
-            .map(|(_, name)| name.clone())
-            .unwrap_or_default();
+        let text = key.as_ref().map_or_default(|(_, name)| name.clone());
         self.row_name_input
             .update(cx, |input, cx| input.set_value(text, window, cx));
         self.row_name_sync = key;

@@ -107,10 +107,7 @@ fn clipboard_reading(clipboard: &ClipboardManager) -> Reading {
         truncate_graphemes(&one_line, CLIPBOARD_PREVIEW_GRAPHEMES)
     };
     let mut reading = fresh(
-        items
-            .first()
-            .map(|item| preview(&item.preview))
-            .unwrap_or_default(),
+        items.first().map_or_default(|item| preview(&item.preview)),
         count.to_string(),
         None,
     );

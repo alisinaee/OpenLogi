@@ -35,9 +35,7 @@ fn parse_vpns(output: &str) -> Vec<Vpn> {
 }
 
 fn vpns() -> Vec<Vpn> {
-    run_limited("/usr/sbin/scutil", &["--nc", "list"])
-        .map(|output| parse_vpns(&output))
-        .unwrap_or_default()
+    run_limited("/usr/sbin/scutil", &["--nc", "list"]).map_or_default(|output| parse_vpns(&output))
 }
 
 /// `(port name, device)` pairs of `networksetup -listallhardwareports`.
@@ -58,8 +56,7 @@ fn parse_ports(output: &str) -> Vec<(String, String)> {
 
 fn ports() -> Vec<(String, String)> {
     run_limited("/usr/sbin/networksetup", &["-listallhardwareports"])
-        .map(|output| parse_ports(&output))
-        .unwrap_or_default()
+        .map_or_default(|output| parse_ports(&output))
 }
 
 fn wifi_device() -> Option<String> {

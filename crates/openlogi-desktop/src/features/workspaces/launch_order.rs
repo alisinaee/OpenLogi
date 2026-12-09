@@ -26,8 +26,7 @@ pub(super) fn effective_launch_order(profile: &WorkspaceProfile) -> Vec<LaunchIt
     let mut items: Vec<LaunchItem> = profile
         .launch_plan
         .as_ref()
-        .map(|plan| plan.items.clone())
-        .unwrap_or_default();
+        .map_or_default(|plan| plan.items.clone());
     let mut seen: BTreeSet<String> = items.iter().map(LaunchItem::id).collect();
     for win in &profile.windows {
         if seen.insert(win.app.identity_key()) {
@@ -45,8 +44,7 @@ fn edit_launch_items(profile: &mut WorkspaceProfile, edit: impl FnOnce(&mut Vec<
     let mode = profile
         .launch_plan
         .as_ref()
-        .map(|plan| plan.mode)
-        .unwrap_or_default();
+        .map_or_default(|plan| plan.mode);
     profile.launch_plan = Some(LaunchPlan { mode, items });
 }
 
@@ -102,8 +100,7 @@ pub(super) fn render_launch_order(
     let mode = profile
         .launch_plan
         .as_ref()
-        .map(|plan| plan.mode)
-        .unwrap_or_default();
+        .map_or_default(|plan| plan.mode);
     let last = items.len().saturating_sub(1);
 
     let mode_label = match mode {

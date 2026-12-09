@@ -819,18 +819,14 @@ impl ClipboardManager {
         let guard = self.lock();
         let paused = guard.paused;
         let settings = guard.settings.clone();
-        let items = guard
-            .session
-            .as_ref()
-            .map(|s| {
-                s.index
-                    .ordered(&settings)
-                    .into_iter()
-                    .take(limit)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+        let items = guard.session.as_ref().map_or_default(|s| {
+            s.index
+                .ordered(&settings)
+                .into_iter()
+                .take(limit)
+                .cloned()
+                .collect()
+        });
         (settings, paused, items)
     }
 

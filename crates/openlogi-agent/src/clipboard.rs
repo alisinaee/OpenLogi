@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use openlogi_agent_core::clipboard::ClipboardManager;
 use openlogi_agent_core::observable::ObservableState;
 use openlogi_core::clipboard::{ClipId, ClipboardError, PasteOutcome};
-use openlogi_core::config::{ClipboardSettings, Config, ConfigError, ConfigFile};
+use openlogi_core::config::{ClipboardSettings, Config, ConfigEdit, ConfigError};
 use openlogi_ipc::{ClipboardObservation, Generation, NoticeKind, OBSERVE_HOLD};
 use tracing::warn;
 
@@ -179,14 +179,14 @@ pub(crate) async fn ignore_app_of(
 fn save_ignored_app(app: &str) -> Result<Option<ClipboardSettings>, ConfigError> {
     let mut retries = 0;
     loop {
-        let (mut config, mut file) = ConfigFile::load_or_default()?;
-        let settings = &mut config.app_settings.clipboard;
+        let mut edit = ConfigEdit::load(&openlogi_core::paths::config_path()?)?;
+        let settings = &mut edit.config_mut().app_settings.clipboard;
         if !settings.stop_recording(app) {
             return Ok(None);
         }
         let saved = settings.clone();
-        match file.save(&config) {
-            Ok(()) => return Ok(Some(saved)),
+        match edit.commit() {
+            Ok(_) => return Ok(Some(saved)),
             Err(ConfigError::Conflict { .. }) if retries < SAVE_RETRIES => retries += 1,
             Err(error) => return Err(error),
         }

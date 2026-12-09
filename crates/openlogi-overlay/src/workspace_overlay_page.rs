@@ -89,7 +89,7 @@ pub(crate) fn render_workspaces_page(
 
     let surface_bg = hsla(palette.card.h, palette.card.s, palette.card.l, 0.96);
     let well_bg = if palette.light {
-        hsla(0.0, 0.0, 0.94, 0.92)
+        openlogi_ui::color::neutral(0.94, 0.92)
     } else {
         rgba(0x0a0b_10ee).into()
     };
@@ -1696,8 +1696,7 @@ fn render_bottom_control_dock(
         .iter()
         .find(|d| d.is_main)
         .or_else(|| displays.first())
-        .map(|d| d.uuid.clone())
-        .unwrap_or_default();
+        .map_or_default(|d| d.uuid.clone());
 
     let mut presets_row = div()
         .flex()

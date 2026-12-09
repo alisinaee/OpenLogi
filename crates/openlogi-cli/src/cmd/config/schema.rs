@@ -465,8 +465,7 @@ fn listed_fields(message: &str) -> Vec<String> {
 fn scraped(config_probe: Value) -> Vec<String> {
     serde_json::from_value::<Config>(config_probe)
         .err()
-        .map(|error| listed_fields(&error.to_string()))
-        .unwrap_or_default()
+        .map_or_default(|error| listed_fields(&error.to_string()))
 }
 
 fn default_document(scope: Scope) -> Value {
@@ -590,8 +589,7 @@ pub(super) fn default_of(scope: Scope, rest: &[String]) -> Option<Value> {
 fn action_names() -> Vec<String> {
     serde_json::from_value::<Action>(json!("__probe__"))
         .err()
-        .map(|error| listed_fields(&error.to_string()))
-        .unwrap_or_default()
+        .map_or_default(|error| listed_fields(&error.to_string()))
 }
 
 /// The complete machine-readable schema.

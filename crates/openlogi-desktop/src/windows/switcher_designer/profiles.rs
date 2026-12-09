@@ -101,8 +101,7 @@ impl SwitcherDesignerView {
 /// The saved profiles, in stored order.
 fn saved_profiles(cx: &App) -> Vec<SwitcherProfile> {
     AppState::try_read(cx)
-        .map(|state| state.app_settings().app_switcher_profiles.clone())
-        .unwrap_or_default()
+        .map_or_default(|state| state.app_settings().app_switcher_profiles.clone())
 }
 
 /// The Profiles button: Save as profile…, then one item per saved profile

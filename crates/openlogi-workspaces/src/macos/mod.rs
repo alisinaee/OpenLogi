@@ -80,9 +80,8 @@ impl WorkspacePlatform for MacOsWorkspacePlatform {
             .map_or(StripEdge::Left, |s| s.strip_edge);
         // AX cannot read `AXFullScreen` for a window parked on a full-screen Space
         // that is not showing, so the Space's own kind is the second witness.
-        let full_screen_spaces = skylight::read_display_spaces()
-            .map(|spaces| full_screen_space_ids(&spaces))
-            .unwrap_or_default();
+        let full_screen_spaces =
+            skylight::read_display_spaces().map_or_default(|spaces| full_screen_space_ids(&spaces));
 
         // Group catalog windows by PID so each app is scanned once via AX.
         let mut by_pid: BTreeMap<i32, Vec<&CatalogWindow>> = BTreeMap::new();

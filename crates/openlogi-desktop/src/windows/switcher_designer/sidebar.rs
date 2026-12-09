@@ -2,6 +2,7 @@
 //! tooltips (Apps, Actions, Widgets, Inspector, Look), a contextual panel
 //! header, and a scrollable body built with OpenLogi's shared controls.
 
+use crate::ui::theme::PressableStyle as _;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -223,9 +224,7 @@ fn sidebar_tab_bar(
                 } else {
                     pal.text_muted
                 })
-                .when(!active, |el| {
-                    el.hover(|s| s.bg(pal.control_hover).text_color(pal.text_primary))
-                })
+                .pressable_fill(false, pal)
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tab = tab;
@@ -578,7 +577,7 @@ fn action_tile_button(
         .border_1()
         .border_color(pal.border)
         .bg(pal.page)
-        .hover(|style| style.bg(pal.control_hover))
+        .pressable_fill(false, pal)
         .cursor_grab()
         .on_mouse_down(
             MouseButton::Left,
@@ -691,7 +690,7 @@ fn widget_row(
         .border_1()
         .border_color(pal.border)
         .bg(pal.page)
-        .hover(|style| style.bg(pal.control_hover))
+        .pressable_fill(false, pal)
         .cursor_grab()
         .on_mouse_down(
             MouseButton::Left,
@@ -969,8 +968,7 @@ fn app_icon_thumb(view: &SwitcherDesignerView, _pal: Palette, id: &str, name: &s
             .child(
                 name.chars()
                     .next()
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or_default(),
+                    .map_or_default(|c| c.to_uppercase().to_string()),
             )
             .into_any_element(),
     }
@@ -996,7 +994,7 @@ fn app_row(
         .gap_2()
         .items_center()
         .rounded(pal.control_radius)
-        .hover(|style| style.bg(pal.control_hover))
+        .pressable_fill(false, pal)
         .cursor_grab()
         .on_mouse_down(
             MouseButton::Left,
@@ -1311,7 +1309,7 @@ fn theme_swatch_grid(
                 .bg(pal.page)
                 .selected_border(selected, pal)
                 .selected_fill(selected)
-                .when(!selected, |card| card.hover(|s| s.bg(pal.control_hover)))
+                .pressable_fill(selected, pal)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.change_appearance(next.clone(), cx);
                 }))
@@ -2172,7 +2170,7 @@ fn action_style_editor(
                 .bg(pal.page)
                 .selected_border(selected, pal)
                 .selected_fill(selected)
-                .when(!selected, |el| el.hover(|s| s.bg(pal.control_hover)))
+                .pressable_fill(selected, pal)
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.restyle_tile(
@@ -2687,7 +2685,7 @@ fn when_section(
                     .gap_2()
                     .items_center()
                     .rounded(pal.control_radius)
-                    .hover(|style| style.bg(pal.control_hover))
+                    .pressable_fill(false, pal)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {

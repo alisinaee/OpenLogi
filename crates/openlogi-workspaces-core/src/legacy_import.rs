@@ -168,7 +168,9 @@ pub fn map_sf_symbol_to_icon(symbol: &str) -> ActionRingIcon {
 }
 
 /// Parse a legacy lowercase shortcut string (e.g. `"ctrl+opt+cmd+1"` or
-/// `"ctrl+opt+right"`) into OpenLogi's native [`KeyCombo`].
+/// `"ctrl+opt+right"`) into OpenLogi's native [`KeyCombo`]. Modifier names
+/// pass through to [`KeyCombo`]'s parser, which owns them; only the legacy
+/// `opt` spelling and the lowercase key names are translated here.
 #[must_use]
 pub fn parse_legacy_hotkey(raw: &str) -> Option<KeyCombo> {
     let trimmed = raw.trim();
@@ -178,10 +180,7 @@ pub fn parse_legacy_hotkey(raw: &str) -> Option<KeyCombo> {
     let normalized = trimmed
         .split('+')
         .map(|part| match part.trim().to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => "Ctrl".to_owned(),
-            "opt" | "option" | "alt" => "Alt".to_owned(),
-            "cmd" | "command" | "super" | "meta" => "Cmd".to_owned(),
-            "shift" => "Shift".to_owned(),
+            "opt" => "Alt".to_owned(),
             "return" | "enter" => "Enter".to_owned(),
             "esc" | "escape" => "Escape".to_owned(),
             "left" => "Left".to_owned(),
@@ -679,5 +678,9 @@ mod tests {
         assert!(parse_legacy_hotkey("ctrl+opt+cmd+right").is_some());
         assert!(parse_legacy_hotkey("cmd+shift+1").is_some());
         assert!(parse_legacy_hotkey("").is_none());
+        assert_eq!(
+            parse_legacy_hotkey("control+option+command+1"),
+            parse_legacy_hotkey("ctrl+opt+cmd+1"),
+        );
     }
 }

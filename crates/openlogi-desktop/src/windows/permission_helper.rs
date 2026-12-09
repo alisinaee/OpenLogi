@@ -170,8 +170,7 @@ impl Render for PermissionHelper {
         let name: SharedString = self
             .bundle
             .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_default(|stem| stem.to_string_lossy().into_owned())
             .into();
         let step = STEPS
             .iter()

@@ -484,8 +484,7 @@ fn icon_element(
         let letter = name
             .chars()
             .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_default();
+            .map_or_else(String::new, |c| c.to_uppercase().to_string());
         div()
             .w(px(icon_px))
             .h(px(icon_px))
@@ -3725,7 +3724,7 @@ fn render_clipboard_item(
                             .bottom_0()
                             .px(px((5.0 * scale).max(2.0)))
                             .py(px((2.0 * scale).max(1.0)))
-                            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.55))
+                            .bg(crate::color::neutral(0.0, 0.55))
                             .truncate()
                             .text_size(px((9.5 * scale).max(4.5)))
                             .text_color(gpui::white())

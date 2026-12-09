@@ -148,8 +148,7 @@ fn run_json(tool: &Path, args: &[&str]) -> Option<Value> {
 fn antigravity() -> Vec<ReadingRow> {
     tool_path("agy")
         .and_then(|agy| run_json(&agy, &["-p", "/usage", "--output-format", "json"]))
-        .map(|report| antigravity_rows(&report, Utc::now()))
-        .unwrap_or_default()
+        .map_or_default(|report| antigravity_rows(&report, Utc::now()))
 }
 
 /// The used share of every limit in `agy`'s report.
@@ -190,8 +189,7 @@ fn codexbar(provider: &str) -> Vec<ReadingRow> {
                 &["usage", "--provider", provider, "--format", "json"],
             )
         })
-        .map(|report| codexbar_rows(&report, Utc::now()))
-        .unwrap_or_default()
+        .map_or_default(|report| codexbar_rows(&report, Utc::now()))
 }
 
 /// The limits of `CodexBar`'s report: the session, the week, and a third one.
@@ -233,12 +231,11 @@ fn limit_row(label: String, percent: u8, reset: Option<&str>, now: DateTime<Utc>
         .and_then(|reset| DateTime::parse_from_rfc3339(reset).ok())
         .map(|reset| reset.with_timezone(&Utc) - now)
         .filter(|left| left.num_minutes() > 0)
-        .map(|left| match (left.num_days(), left.num_hours()) {
+        .map_or_default(|left| match (left.num_days(), left.num_hours()) {
             (0, 0) => format!(" · {}m", left.num_minutes()),
             (0, hours) => format!(" · {hours}h"),
             (days, _) => format!(" · {days}d"),
-        })
-        .unwrap_or_default();
+        });
     ReadingRow {
         label,
         value: format!("{percent}%{left}"),

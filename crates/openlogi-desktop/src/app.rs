@@ -16,8 +16,7 @@ use openlogi_ipc::InventoryHealth;
 use tracing::info;
 
 use self::menu::{
-    APP_KEY_CONTEXT, CloseWindow, Minimize, NavigateBack, SelectClipboard, SelectDevices,
-    SelectSwitcher, SelectWorkspaces, Zoom,
+    APP_KEY_CONTEXT, NavigateBack, SelectClipboard, SelectDevices, SelectSwitcher, SelectWorkspaces,
 };
 use crate::features::action_ring::ActionRingPanel;
 use crate::features::audio::AudioPanel;
@@ -816,9 +815,6 @@ impl AppView {
             .tab_group()
             .track_focus(&self.focus_handle)
             .key_context(APP_KEY_CONTEXT)
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
-            .on_action(|_: &Minimize, window, _| window.minimize_window())
-            .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(cx.listener(|this, _: &SelectDevices, window, cx| {
                 this.select_section(MainSection::Devices, window, cx);
             }))

@@ -55,24 +55,9 @@ const MIN_OUTLINE: f32 = 3.0;
 /// boxes stay plain numbers.
 const MAX_MAPPED_BOXES: u16 = 10;
 
-const CARD: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.10,
-    a: 0.94,
-};
-const IDLE_BOX: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.24,
-    a: 1.0,
-};
-const IDLE_TEXT: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.70,
-    a: 1.0,
-};
+const CARD: Hsla = openlogi_ui::color::neutral(0.10, 0.94);
+const IDLE_BOX: Hsla = openlogi_ui::color::neutral(0.24, 1.0);
+const IDLE_TEXT: Hsla = openlogi_ui::color::neutral(0.70, 1.0);
 const CURRENT_BOX: Hsla = Hsla {
     h: 0.58,
     s: 0.75,
@@ -80,25 +65,10 @@ const CURRENT_BOX: Hsla = Hsla {
     a: 1.0,
 };
 /// Behind a desktop's window outlines.
-const MAP_BACKDROP: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.15,
-    a: 1.0,
-};
+const MAP_BACKDROP: Hsla = openlogi_ui::color::neutral(0.15, 1.0);
 /// Behind an idle box's number, in a mapped box.
-const IDLE_TEXT_BACKING: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.32,
-    a: 1.0,
-};
-const CURRENT_TEXT: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 1.0,
-    a: 1.0,
-};
+const IDLE_TEXT_BACKING: Hsla = openlogi_ui::color::neutral(0.32, 1.0);
+const CURRENT_TEXT: Hsla = openlogi_ui::color::neutral(1.0, 1.0);
 
 /// What the switcher shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,26 +219,24 @@ fn contents(schema: &DesktopSchema, index: usize) -> Contents {
             icon: icon_of(app),
         };
     }
-    let outlines = space
-        .map(|space| {
-            // The schema is front-most first; painted back to front.
-            space
-                .windows
-                .iter()
-                .rev()
-                .filter_map(|window| {
-                    let app = schema.app(window.app)?;
-                    let palette = try_icon_palette(app.icon.as_deref());
-                    let hue = palette.map_or_else(|| tint_hue(&app.id), |(primary, _)| primary.h);
-                    Some(Outline {
-                        hue,
-                        palette,
-                        rect: window.frame.scaled(MAP_W, MAP_H, MIN_OUTLINE),
-                    })
+    let outlines = space.map_or_default(|space| {
+        // The schema is front-most first; painted back to front.
+        space
+            .windows
+            .iter()
+            .rev()
+            .filter_map(|window| {
+                let app = schema.app(window.app)?;
+                let palette = try_icon_palette(app.icon.as_deref());
+                let hue = palette.map_or_else(|| tint_hue(&app.id), |(primary, _)| primary.h);
+                Some(Outline {
+                    hue,
+                    palette,
+                    rect: window.frame.scaled(MAP_W, MAP_H, MIN_OUTLINE),
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect()
+    });
     Contents::Windows {
         outlines,
         icons: top.into_iter().map(icon_of).collect(),
@@ -378,12 +346,7 @@ fn window_outline_element(outline: &Outline, is_current: bool, scale: Scale) -> 
         // the map's and the tile's, reads as boxes in boxes.
         .bg(fill)
         .when(height >= 8.0, |window_box| {
-            window_box.child(div().w_full().h(px(1.0)).bg(hsla(
-                0.0,
-                0.0,
-                1.0,
-                if is_current { 0.30 } else { 0.16 },
-            )))
+            window_box.child(div().w_full().h(px(1.0)).bg(openlogi_ui::color::neutral(1.0, if is_current { 0.30 } else { 0.16 })))
         })
 }
 
@@ -568,7 +531,7 @@ fn mapped_tile(
             ..c1
         })
     } else {
-        dominant.map_or(hsla(0.0, 0.0, 1.0, 0.09), |(c1, _)| Hsla {
+        dominant.map_or(openlogi_ui::color::neutral(1.0, 0.09), |(c1, _)| Hsla {
             s: (c1.s * 0.35).clamp(0.12, 0.40),
             l: 0.34,
             a: 0.28,
@@ -650,7 +613,7 @@ impl Render for SwitcherView {
             .p(scale.px(CARD_PAD))
             .rounded(scale.px(15.0))
             .border_1()
-            .border_color(hsla(0.0, 0.0, 1.0, 0.13))
+            .border_color(openlogi_ui::color::neutral(1.0, 0.13))
             .bg(CARD)
             .shadow(vec![
                 BoxShadow {
@@ -675,7 +638,7 @@ impl Render for SwitcherView {
                     .right(scale.px(12.0))
                     .top(px(0.0))
                     .h(px(1.0))
-                    .bg(hsla(0.0, 0.0, 1.0, 0.20)),
+                    .bg(openlogi_ui::color::neutral(1.0, 0.20)),
             )
             .children((1..=boxes(&self.switcher)).map(|number| {
                 let is_current = number == current;

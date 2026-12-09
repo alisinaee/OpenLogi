@@ -17,7 +17,7 @@ use gpui::{
     Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
     Pixels, Render, ScrollDelta, ScrollEvent, SharedString, Size, SpringAnimation, SpringConfig,
     StatefulInteractiveElement as _, Styled, TouchPhase, Window, WindowBackgroundAppearance,
-    WindowHandle, div, hsla, point, prelude::FluentBuilder as _, px, svg, white,
+    WindowHandle, div, point, prelude::FluentBuilder as _, px, svg, white,
 };
 use openlogi_core::switcher_layout::{
     CLIPBOARD_PAGE_HISTORY_ROW, CLIPBOARD_PAGE_PINNED_ROW, CLIPBOARD_PAGE_RECENT_ROW, CanvasView,
@@ -603,7 +603,7 @@ impl Render for Panel {
             .items_center()
             .justify_center()
             .when(show_backdrop, |backdrop| {
-                backdrop.bg(hsla(0.0, 0.0, 0.0, backdrop_alpha))
+                backdrop.bg(openlogi_ui::color::neutral(0.0, backdrop_alpha))
             })
             .when(has_margin && interactive, |backdrop| {
                 backdrop.on_mouse_down(MouseButton::Left, move |_, _, _| {

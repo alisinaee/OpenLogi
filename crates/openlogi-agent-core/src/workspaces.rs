@@ -323,8 +323,7 @@ impl WorkspaceRuntime {
                     .manager
                     .store()
                     .load_profile(p.id)
-                    .map(|full| build_profile_preview(&full))
-                    .unwrap_or_default();
+                    .map_or_default(|full| build_profile_preview(&full));
                 WorkspaceRowItem {
                     id: p.id,
                     name: p.name,

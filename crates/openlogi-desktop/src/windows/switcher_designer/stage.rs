@@ -1,6 +1,7 @@
 //! The stage: the docked page strip above a centered, scrollable studio canvas
 //! drawing the real overlay card with a quiet editing layer on top.
 
+use crate::ui::theme::PressableStyle as _;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -638,14 +639,13 @@ fn context_row_title(
         .rows
         .iter()
         .find(|candidate| candidate.id == row.id)
-        .map(|candidate| {
+        .map_or_default(|candidate| {
             candidate
                 .when
                 .iter()
                 .map(|id| super::sidebar::app_name(view, id))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     if apps.is_empty() {
         title
     } else {
@@ -1074,7 +1074,7 @@ fn title_layers(
                     } else {
                         theme::accent()
                     })
-                    .hover(|s| s.bg(pal.control_hover).text_color(pal.text_primary))
+                    .pressable_fill(false, pal)
                     .tooltip(move |window, cx| Tooltip::new(toggle_tip.clone()).build(window, cx))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1877,8 +1877,7 @@ fn delete_row_item(weak: &WeakEntity<SwitcherDesignerView>, id: u16) -> PopupMen
 /// The automatic rows the shown page does not have.
 fn missing_rows(weak: &WeakEntity<SwitcherDesignerView>, cx: &gpui::App) -> Vec<RowKind> {
     weak.upgrade()
-        .map(|view| view.read(cx).missing_rows())
-        .unwrap_or_default()
+        .map_or_default(|view| view.read(cx).missing_rows())
 }
 
 /// A menu item for every row that can be added: a list, and each automatic row

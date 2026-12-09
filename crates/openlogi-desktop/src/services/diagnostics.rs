@@ -4,8 +4,8 @@ use std::path::Path;
 
 use gpui::App;
 use openlogi_core::diagnostics::{
-    AppInfo, AssetInfo, AssetSource, ConnectionKind, DeviceDiag, DiagnosticsReport, InstallSource,
-    InventoryState, ReceiverDiag, RenderState,
+    AppInfo, AssetInfo, AssetSource, DeviceDiag, DiagnosticsReport, InstallSource, InventoryState,
+    ReceiverDiag, RenderState,
 };
 use openlogi_core::update_feed::UpdateChannel;
 use openlogi_ipc::{InventoryHealth, PROTOCOL_VERSION, VirtualKeyboardStatus};
@@ -165,7 +165,7 @@ fn collect_devices(state: &AppState) -> Vec<DeviceDiag> {
                 display_name: record.display_name.clone(),
                 kind: record.kind,
                 codename: record.codename.clone(),
-                connection: ConnectionKind::of(record.route.as_ref(), record.receiver_brand, model),
+                connection: record.connection_kind(model),
                 online: record.is_online(),
                 battery: record.battery.clone(),
                 capabilities: record.capabilities,
@@ -229,7 +229,9 @@ mod collect_devices_tests {
         DeviceInventory, DeviceKind, DeviceModelInfo, DeviceTransports, PairedDevice, ReceiverInfo,
     };
 
-    use super::{ConnectionKind, collect_devices};
+    use openlogi_core::diagnostics::ConnectionKind;
+
+    use super::collect_devices;
     use crate::services::assets::AssetResolver;
     use crate::state::{AppState, Sources};
 

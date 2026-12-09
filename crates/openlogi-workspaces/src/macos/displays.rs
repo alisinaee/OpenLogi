@@ -221,8 +221,7 @@ pub fn display_uuid_for_frame(displays: &[DisplayIdentity], frame: Rect) -> Stri
         .iter()
         .find(|d| d.is_main)
         .or_else(|| displays.first())
-        .map(|d| d.uuid.clone())
-        .unwrap_or_default()
+        .map_or_default(|d| d.uuid.clone())
 }
 
 #[cfg(test)]

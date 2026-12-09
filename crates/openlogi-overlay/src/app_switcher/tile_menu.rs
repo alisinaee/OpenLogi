@@ -445,7 +445,7 @@ impl Panel {
             .border_color(if pinned {
                 palette.accent
             } else {
-                hsla(0.0, 0.0, 0.0, 0.0)
+                openlogi_ui::color::neutral(0.0, 0.0)
             })
             .bg(if pinned {
                 palette.accent_soft
@@ -509,7 +509,7 @@ impl Panel {
             .border_color(if pinned {
                 palette.accent
             } else {
-                hsla(0.0, 0.0, 0.0, 0.0)
+                openlogi_ui::color::neutral(0.0, 0.0)
             })
             .cursor_pointer()
             .hover(move |r| r.bg(selected))

@@ -2,14 +2,14 @@
 //! `config.toml` under `[app_settings.workspaces]`.
 //!
 //! Edits load the config file, change only the Workspace settings, save it
-//! atomically through [`ConfigFile`], and ask a running agent to reload, the
+//! atomically through [`ConfigEdit`], and ask a running agent to reload, the
 //! same way `openlogi config set` does.
 
 use std::path::PathBuf;
 
 use clap::Subcommand;
 use openlogi_core::binding::KeyCombo;
-use openlogi_core::config::ConfigFile;
+use openlogi_core::config::{ConfigEdit, ConfigFile};
 use openlogi_core::workspaces::{AutoProfileConfig, WorkspaceSettings};
 use openlogi_workspaces_core::wire::WorkspaceError;
 use serde::Serialize;
@@ -332,10 +332,11 @@ fn load_settings() -> Result<WorkspaceSettings, WorkspaceError> {
 async fn edit_settings<T>(
     edit: impl FnOnce(&mut WorkspaceSettings) -> Result<T, WorkspaceError>,
 ) -> Result<T, WorkspaceError> {
-    let (mut config, mut file) = ConfigFile::load_from_path(&config_path()?)
-        .map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
-    let value = edit(&mut config.app_settings.workspaces)?;
-    file.save(&config)
+    let mut config_edit =
+        ConfigEdit::load(&config_path()?).map_err(|e| WorkspaceError::Runtime(e.to_string()))?;
+    let value = edit(&mut config_edit.config_mut().app_settings.workspaces)?;
+    config_edit
+        .commit()
         .map_err(|e| WorkspaceError::Runtime(format!("failed to save config: {e}")))?;
     reload_agent().await;
     Ok(value)

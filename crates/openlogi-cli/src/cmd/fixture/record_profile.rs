@@ -98,8 +98,14 @@ fn safe_connect_error(error: &ConnectError) -> anyhow::Error {
 }
 
 async fn capture_connected(args: RecordProfileArgs, client: AgentClient) -> Result<()> {
-    let captured =
-        capture_connected_profile(&client, args.device.as_deref(), args.id, args.name).await?;
+    // The capture's state machine is ~16 KiB; keep it off every caller's stack.
+    let captured = Box::pin(capture_connected_profile(
+        &client,
+        args.device.as_deref(),
+        args.id,
+        args.name,
+    ))
+    .await?;
     let profile = captured.profile;
     super::output::write_json_atomically(&args.output, &profile, args.force, "device profile")?;
 

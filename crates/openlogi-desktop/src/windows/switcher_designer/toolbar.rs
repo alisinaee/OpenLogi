@@ -2,6 +2,7 @@
 //! contextual height stepper when a row is selected, Add row, and a View
 //! popover. Right: the size readout, save status, undo, redo and reset.
 
+use crate::ui::theme::PressableStyle as _;
 use std::sync::Arc;
 
 use gpui::{
@@ -92,7 +93,7 @@ pub(super) fn toolbar(
                         .py_0p5()
                         .rounded(pal.control_radius)
                         .cursor_pointer()
-                        .hover(|s| s.bg(pal.control_hover))
+                        .pressable_fill(false, pal)
                         .text_caption()
                         .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                         .text_color(if fit.capped {

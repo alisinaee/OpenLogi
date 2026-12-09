@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use openlogi_core::config::{Config, ConfigFile};
+use openlogi_core::config::{Config, ConfigEdit};
 use serde_json::{Map, Value};
 
 use crate::cmd::api::{ApiError, save_failure_code};
@@ -165,16 +165,20 @@ pub(super) fn candidates(input: &str) -> Vec<Value> {
 /// the revision-tracked file that saves it.
 pub(super) struct Session {
     pub(super) doc: Value,
-    file: ConfigFile,
+    /// Taken by the one save a session makes.
+    edit: Option<ConfigEdit>,
 }
 
 impl Session {
     pub(super) fn open(path: &Path) -> Result<Self, ApiError> {
-        let (config, file) = ConfigFile::load_from_path(path)
+        let edit = ConfigEdit::load(path)
             .map_err(|error| ApiError::new("config_error", error.to_string()))?;
-        let doc = serde_json::to_value(&config)
+        let doc = serde_json::to_value(edit.config())
             .map_err(|error| ApiError::new("config_error", error.to_string()))?;
-        Ok(Self { doc, file })
+        Ok(Self {
+            doc,
+            edit: Some(edit),
+        })
     }
 
     /// Save `config` (the validated form of `edited`) unless `edited` changes
@@ -183,9 +187,17 @@ impl Session {
         if *edited == self.doc {
             return Ok(false);
         }
-        self.file.save(config).map_err(|error| {
+        let Some(mut edit) = self.edit.take() else {
+            return Err(ApiError::new(
+                "config_error",
+                "this session has already saved the config",
+            ));
+        };
+        *edit.config_mut() = config.clone();
+        edit.commit().map_err(|error| {
             ApiError::new(save_failure_code(&error), error.to_string()).after_write("not_saved")
         })?;
+        self.doc = edited.clone();
         Ok(true)
     }
 }
