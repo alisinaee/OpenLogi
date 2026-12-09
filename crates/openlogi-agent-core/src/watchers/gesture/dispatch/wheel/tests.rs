@@ -457,6 +457,36 @@ fn a_repeatable_action_fires_once_per_threshold_crossed_in_one_swipe() {
 }
 
 #[test]
+fn one_continuous_roll_steps_across_several_desktops() {
+    // Regression: a desktop switch used the one-flick cooldown, which every
+    // event of a roll restarted, so 1 to 3 needed a pause at desktop 2.
+    let scale = unscaled(ThumbwheelSensitivity::DEFAULT);
+    let threshold = ThumbwheelSensitivity::DEFAULT.action_threshold();
+    for action in [
+        Action::NextDesktop,
+        Action::PreviousDesktop,
+        Action::NextVirtualWorkspace,
+        Action::PrevVirtualWorkspace,
+    ] {
+        let mut direction = WheelDirection::default();
+        let start = Instant::now();
+        let fired: u32 = (0..2 * threshold)
+            .map(|tick| {
+                let now = start + Duration::from_millis(8 * u64::from(tick.cast_unsigned()));
+                match direction.advance(&action, 1, scale, now) {
+                    WheelOutput::FireAction(times) => times,
+                    _ => 0,
+                }
+            })
+            .sum();
+        assert_eq!(
+            fired, 2,
+            "{action:?}: two thresholds of one unbroken roll must step two desktops"
+        );
+    }
+}
+
+#[test]
 fn a_single_event_never_fires_more_than_the_repeat_cap() {
     // A maximum report at threshold 1 must still respect the per-event cap.
     let mut direction = WheelDirection::default();

@@ -283,9 +283,20 @@ fn advance_non_repeatable(
     }
 }
 
-/// Only volume actions repeat with thumb-wheel distance.
+/// Actions that step with thumb-wheel distance instead of firing once per
+/// flick: volume, and desktop switches, so one continuous roll crosses several
+/// desktops (1 to 3) without pausing at each. The Space switcher queues and
+/// caps the steps of a roll, so a fast spin cannot run away.
 fn is_repeatable(action: &Action) -> bool {
-    matches!(action, Action::VolumeUp | Action::VolumeDown)
+    matches!(
+        action,
+        Action::VolumeUp
+            | Action::VolumeDown
+            | Action::PreviousDesktop
+            | Action::NextDesktop
+            | Action::PrevVirtualWorkspace
+            | Action::NextVirtualWorkspace
+    )
 }
 
 /// Mutually exclusive state for one physical wheel direction.
@@ -381,7 +392,8 @@ pub(super) enum WheelOutput {
     Idle,
     /// Typed fractional distance for the smooth-scroll runtime or injector.
     Scroll(ScrollDelta),
-    /// Fire the bound action this many times; only volume actions may repeat.
+    /// Fire the bound action this many times; only [`is_repeatable`] actions
+    /// fire more than once.
     FireAction(u32),
 }
 
