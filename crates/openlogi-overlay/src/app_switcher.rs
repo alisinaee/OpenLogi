@@ -1564,21 +1564,21 @@ fn prepare_view(cx: &App, view: CanvasView) -> (CanvasView, f32, Size<Pixels>) {
 /// [`prepare_view`] with the usable area already known.
 fn prepare_view_in(mut view: CanvasView, usable: Size<Pixels>) -> (CanvasView, f32, Size<Pixels>) {
     let (scale, mut wanted) = frame_in(&view, usable);
-    if view.clipboard_page.is_some() && view.clipboard_full_height {
+    // Only the Clipboard page grows: the other pages keep their own size, so
+    // opening the Clipboard tab is what makes the switcher tall.
+    if view.clipboard_full_height && view.clipboard_page == Some(view.page) {
         let tallest = f32::from(usable.height) * CLIPBOARD_FULL_HEIGHT_SHARE;
         if view.presentation == Presentation::Card {
             wanted.height = wanted.height.max(px(tallest));
         }
-        if view.clipboard_page == Some(view.page) {
-            let target_px = tallest.max(logical_px(view.h) * scale);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "bounded screen height divided by positive scale fits u32"
-            )]
-            let target_logical_h = (target_px / scale.max(0.1)).floor() as u32;
-            view.stretch_clipboard_height(target_logical_h);
-        }
+        let target_px = tallest.max(logical_px(view.h) * scale);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "bounded screen height divided by positive scale fits u32"
+        )]
+        let target_logical_h = (target_px / scale.max(0.1)).floor() as u32;
+        view.stretch_clipboard_height(target_logical_h);
     }
     (view, scale, wanted)
 }
@@ -2272,7 +2272,8 @@ mod tests {
 
     #[gpui::test]
     fn the_wheel_turns_one_page_per_step(cx: &mut TestAppContext) {
-        let view = sample_view(Presentation::Card);
+        let mut view = sample_view(Presentation::Card);
+        view.page_scroll.enabled = true;
         let (window, mut sent) = open(cx, view);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
@@ -2646,8 +2647,10 @@ mod tests {
         let (commands, mut sent) = mpsc::unbounded_channel();
         let layout = SwitcherLayout::default_layout();
         let names = vec![String::new(), "Work".to_owned()];
-        let page0 = layout.view_page(&SwitcherSources::sample(), &names, 0);
-        let page1 = layout.view_page(&SwitcherSources::sample(), &names, 1);
+        let mut page0 = layout.view_page(&SwitcherSources::sample(), &names, 0);
+        let mut page1 = layout.view_page(&SwitcherSources::sample(), &names, 1);
+        page0.page_scroll.enabled = true;
+        page1.page_scroll.enabled = true;
 
         let mut p = panel(page0, commands, cx.update(|cx| cx.focus_handle()));
         let scale = p.scale;
@@ -2803,7 +2806,7 @@ mod tests {
     }
 
     #[test]
-    fn prepare_view_in_stretches_clipboard_page_to_80_percent_and_keeps_card_frame_consistent() {
+    fn prepare_view_in_stretches_only_the_clipboard_page_to_80_percent() {
         let usable = Size::new(px(1440.0), px(900.0));
         let mut clip_view = clipboard_page_view(5);
         clip_view.presentation = Presentation::Card;
@@ -2817,9 +2820,11 @@ mod tests {
         let (prepared_clip, clip_scale, clip_frame) = prepare_view_in(clip_view, usable);
 
         assert!((main_scale - clip_scale).abs() < f32::EPSILON);
-        assert_eq!(main_frame, clip_frame);
-        // Expanded, the page takes 80% of the screen's height, not all of it.
-        assert_eq!(main_frame.height, px(720.0));
+        // On the Clipboard tab the card takes 80% of the screen's height; the
+        // other pages keep their own size.
+        assert_eq!(clip_frame.height, px(720.0));
+        assert!(main_frame.height < clip_frame.height);
+        assert_eq!(main_frame.width, clip_frame.width);
         assert_eq!(prepared_main.h, orig_h);
         assert!(prepared_clip.h > orig_h);
         assert!(logical_px(prepared_clip.h) * clip_scale <= 720.0);
@@ -2835,7 +2840,8 @@ mod tests {
     fn horizontal_scroll_over_clipboard_section_turns_page_while_vertical_scrolls_items(
         cx: &mut TestAppContext,
     ) {
-        let view = clipboard_page_view(30);
+        let mut view = clipboard_page_view(30);
+        view.page_scroll.enabled = true;
         let row = view
             .rows
             .iter()

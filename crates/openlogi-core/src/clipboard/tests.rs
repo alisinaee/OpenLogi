@@ -593,19 +593,20 @@ fn imported_pin_letter_already_taken_falls_back_and_duplicates_merge() {
 }
 
 #[test]
-fn clipboard_settings_switcher_page_full_height_defaults_false_and_roundtrips() {
+fn clipboard_settings_switcher_page_full_height_defaults_true_and_roundtrips() {
     let parsed: ClipboardSettings =
         toml::from_str("enabled = true\n").expect("minimal clipboard settings must parse");
-    assert!(!parsed.switcher_page_full_height);
+    assert!(parsed.switcher_page_full_height);
+    assert!(ClipboardSettings::default().switcher_page_full_height);
 
     let settings = ClipboardSettings {
-        switcher_page_full_height: true,
+        switcher_page_full_height: false,
         ..ClipboardSettings::default()
     };
     let toml_text = toml::to_string_pretty(&settings).expect("serialize");
-    assert!(toml_text.contains("switcher_page_full_height = true"));
+    assert!(toml_text.contains("switcher_page_full_height = false"));
     let back: ClipboardSettings = toml::from_str(&toml_text).expect("roundtrip");
-    assert!(back.switcher_page_full_height);
+    assert!(!back.switcher_page_full_height);
 }
 
 #[test]

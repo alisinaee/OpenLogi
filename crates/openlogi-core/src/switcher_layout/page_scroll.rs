@@ -44,8 +44,9 @@ pub enum PageAnimation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PageScrollSettings {
-    /// Whether scrolling turns pages in the App Switcher.
-    #[serde(default = "default_true")]
+    /// Whether scrolling turns pages in the App Switcher. Off by default:
+    /// the wheel scrolls a page's contents, and the tabs turn pages.
+    #[serde(default)]
     pub enabled: bool,
     /// Accumulated scroll pixels required to commit a page turn (`20..=400`).
     #[serde(default = "default_threshold_px")]
@@ -64,7 +65,7 @@ pub struct PageScrollSettings {
 impl Default for PageScrollSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             threshold_px: DEFAULT_PAGE_SCROLL_THRESHOLD_PX,
             one_page_per_gesture: true,
             natural_direction: true,
@@ -356,6 +357,14 @@ impl PageScrollState {
 mod tests {
     use super::*;
 
+    /// A pager with scroll paging switched on; the default has it off.
+    fn enabled() -> PageScrollState {
+        PageScrollState::new(PageScrollSettings {
+            enabled: true,
+            ..PageScrollSettings::default()
+        })
+    }
+
     fn px_input(dx: f32, dy: f32, phase: ScrollPhase, now_ms: u64) -> ScrollInput {
         ScrollInput {
             dx,
@@ -368,7 +377,7 @@ mod tests {
 
     #[test]
     fn sub_threshold_scroll_never_commits_and_reports_pull() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let step = state.feed(px_input(0.0, -60.0, ScrollPhase::Moved, 10), 0, 3);
         assert_eq!(step.commit_delta, None);
         assert!(step.is_dragging);
@@ -378,7 +387,7 @@ mod tests {
 
     #[test]
     fn crossing_threshold_commits_exactly_once_and_absorbs_momentum() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let s1 = state.feed(px_input(0.0, -70.0, ScrollPhase::Moved, 10), 0, 3);
         assert_eq!(s1.commit_delta, None);
 
@@ -410,7 +419,7 @@ mod tests {
 
     #[test]
     fn momentum_after_release_expires_after_a_quiet_gap() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let s1 = state.feed(px_input(0.0, -130.0, ScrollPhase::Moved, 10), 0, 3);
         assert_eq!(s1.commit_delta, Some(1));
         let _ = state.feed(px_input(0.0, 0.0, ScrollPhase::Ended, 20), 1, 3);
@@ -424,7 +433,7 @@ mod tests {
 
     #[test]
     fn quiet_gap_expires_momentum_absorption() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let s1 = state.feed(px_input(0.0, -130.0, ScrollPhase::Moved, 100), 0, 3);
         assert_eq!(s1.commit_delta, Some(1));
         let s2 = state.feed(px_input(0.0, -150.0, ScrollPhase::Momentum, 200), 1, 3);
@@ -436,7 +445,7 @@ mod tests {
 
     #[test]
     fn reversing_direction_subtracts_accumulator() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let _ = state.feed(px_input(0.0, -90.0, ScrollPhase::Moved, 10), 1, 3);
         let s2 = state.feed(px_input(0.0, 60.0, ScrollPhase::Moved, 20), 1, 3);
         assert_eq!(s2.commit_delta, None);
@@ -445,14 +454,14 @@ mod tests {
 
     #[test]
     fn horizontal_swipe_wins_when_dominant() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let step = state.feed(px_input(-130.0, -50.0, ScrollPhase::Moved, 10), 0, 3);
         assert_eq!(step.commit_delta, Some(1));
     }
 
     #[test]
     fn wheel_lines_count_40px_per_notch() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let line = ScrollInput {
             dx: 0.0,
             dy: -1.0,
@@ -477,7 +486,7 @@ mod tests {
 
     #[test]
     fn rubber_band_clamps_at_first_and_last_page_without_commit() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         // Trying to go before page 0 rubber-bands right (positive) and never commits.
         let at_first = state.feed(px_input(0.0, 200.0, ScrollPhase::Moved, 10), 0, 3);
         assert_eq!(at_first.commit_delta, None);
@@ -494,7 +503,7 @@ mod tests {
 
     #[test]
     fn idle_spring_back_clears_pull_after_140ms() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let s1 = state.feed(px_input(0.0, -50.0, ScrollPhase::Moved, 100), 0, 3);
         assert!(s1.is_dragging);
         assert_eq!(state.tick_idle(200), None);
@@ -516,7 +525,7 @@ mod tests {
 
     #[test]
     fn began_phase_with_non_zero_delta_accumulates_and_commits() {
-        let mut state = PageScrollState::default();
+        let mut state = enabled();
         let pull = state.feed(px_input(0.0, -60.0, ScrollPhase::Began, 10), 0, 3);
         assert!(pull.is_dragging);
         assert_eq!(pull.commit_delta, None);
